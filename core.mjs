@@ -400,6 +400,9 @@ const PAGE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><m
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Fredoka:wght@600;700&display=swap">
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}
+/* the desktop window can be dragged by any empty spot; buttons and fields stay clickable */
+html{-webkit-app-region:drag}
+button,a,input,select,label,.lnk,.tg,#upd,#u,.in{-webkit-app-region:no-drag}
 html,body{margin:0;min-height:100%}
 body{font:600 15px/1.45 Inter,system-ui,sans-serif;color:#fff;background:radial-gradient(90% 60% at 20% 0%,rgba(155,123,255,.35),transparent 70%),radial-gradient(80% 60% at 100% 100%,rgba(255,122,217,.22),transparent 70%),#0d0820;display:flex;justify-content:center;padding:22px 18px 28px;-webkit-user-select:none;user-select:none}
 .app{width:100%;max-width:440px;display:flex;flex-direction:column;gap:14px}
