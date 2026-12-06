@@ -20,13 +20,14 @@ export function makeFx({ HOME, send, getUser }) {
   try { lib = JSON.parse(fs.readFileSync(LIB, 'utf8')) } catch {}
   for (const i of lib.items) if (i.state === 'converting' || i.state === 'queued') i.state = 'error'
   const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h }))
+  const syncSound = () => { try { const L = globalThis.LLD; if (L && L.setSoundWindow) L.setSoundWindow(isDev() && (lib.sound || 'computer') === 'computer' && lib.items.some(i => i.ready), getUser()) } catch {} }
   const play = id => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub() }); syncKeys() }
+  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
   const isDev = () => DEVS.includes(String(getUser() || '').toLowerCase())
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
-  let learn = false, learnN = 0
+  let learn = false, learnN = 0, soundBlocked = false
   const LEARN = path.join(os.homedir(), 'Desktop', 'LiveLobbi Battle Log.jsonl')
   const COMMON = new Set(['WebcastChatMessage', 'WebcastLikeMessage', 'WebcastMemberMessage', 'WebcastGiftMessage', 'WebcastRoomUserSeqMessage', 'WebcastSocialMessage', 'WebcastEmoteChatMessage'])
   const safe = (k, v) => typeof v === 'bigint' ? v.toString() : (v && v.type === 'Buffer' ? undefined : v)
@@ -108,7 +109,7 @@ export function makeFx({ HOME, send, getUser }) {
     const m = p.match(/^\/ov\/(o[a-z0-9]+)\.(webm|png)$/); if (m) { file(m[1], '.' + m[2], res); return true }
     if (p === '/api/fx' && req.method === 'GET') {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ dev: isDev(), ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
+      res.end(JSON.stringify({ dev: isDev(), sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
     if (p === '/api/fx/play' && req.method === 'GET') {
       const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
@@ -126,9 +127,10 @@ export function makeFx({ HOME, send, getUser }) {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       const ok = (o = {}) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...o })) }
       if (p === '/api/fx/play') { play(j.id); return ok() }
+      if (p === '/api/fx/blocked') { soundBlocked = !!j.on; return ok() }
       if (!isDev() || !fromApp(req)) { res.writeHead(403, cors); return res.end() }
       if (p === '/api/fx/pick') { const files = DESK ? await DESK.pickVideos() : []; if (files.length) add(files); return ok({ n: files.length }) }
-      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key']) if (u[k] !== undefined) it[k] = u[k] } save(); return ok() }
+      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound; save(); return ok() }
       if (p === '/api/fx/delete') { const i = lib.items.findIndex(x => x.id === j.id); if (i >= 0) { const [it] = lib.items.splice(i, 1); for (const e of ['.webm', '.png']) try { fs.unlinkSync(path.join(DIR, it.id + e)) } catch {} } save(); return ok() }
       if (p === '/api/fx/retry') { const it = lib.items.find(i => i.id === j.id); if (it && it.src && fs.existsSync(it.src)) { it.state = 'queued'; it.error = ''; queue.push({ item: it, src: it.src }); next() } return ok() }
       if (p === '/api/fx/learn') { learn = !!j.on; if (learn) { learnN = 0; try { fs.appendFileSync(LEARN, JSON.stringify({ t: new Date().toISOString(), method: 'learning started', user: getUser() }) + '\n') } catch {} } return ok({ learn }) }
@@ -137,8 +139,8 @@ export function makeFx({ HOME, send, getUser }) {
     })
     return true
   }
-  setTimeout(() => { send({ type: 'fxLibrary', items: pub() }); syncKeys() }, 3000)
-  setInterval(syncKeys, 15000)  // picks up the dev login once the username is known
+  setTimeout(() => { send({ type: 'fxLibrary', items: pub(), sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
+  setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
   return { route, onDecoded, pub, isDev }
 }
 
@@ -187,6 +189,7 @@ h1{margin:0;font-size:24px}
 </style></head><body>
 <div class="top"><div><h1>Overlay FX</h1><p>Your animations, played automatically by what happens in your LIVE. Dev preview.</p></div><span class="sp"></span><button class="btn gold" id="add">Add animations</button></div>
 <div class="learn"><i class="dot" id="ldot"></i><div><b>Battle learning</b><br><span id="ltxt">Records TikTok’s battle messages during your next battle so 2x, 3x and boosters can trigger the right overlay.</span></div><span class="sp"></span><button class="btn sm" id="lbtn">Start learning</button><button class="btn sm" id="lshow" hidden>Show the file</button></div>
+<div class="learn"><div><b>Sound</b><br><span id="sndtxt"></span></div><span class="sp"></span><select id="snd"><option value="computer">Play sound from this computer</option><option value="overlay">Play sound inside the stream overlay</option></select></div>
 <div class="learn"><div><b>Keys and Stream Deck</b><br><span>Give any animation a key, then press it anytime, even while TikTok LIVE Studio is in front. On a Stream Deck, use the Hotkey action with the same keys, or the Website action with the controller link (turn on GET request in background). F13 to F24 are great Stream Deck keys since no app uses them.</span></div></div>
 <div id="list"></div>
 <script>
@@ -255,6 +258,7 @@ async function load(){
   $('#ldot').classList.toggle('on',r.learn);$('#lbtn').textContent=r.learn?'Stop learning':'Start learning';$('#lshow').hidden=!r.learnN&&!r.learn
   $('#ltxt').textContent=r.learn?('Recording battle messages: '+r.learnN+' so far. Do a battle, then stop and send me the file “LiveLobbi Battle Log” from your Desktop.'):(r.learnN?'Saved '+r.learnN+' messages to “LiveLobbi Battle Log” on your Desktop.':'Records TikTok’s battle messages during your next battle so 2x, 3x and boosters can trigger the right overlay.')
   if(!r.ffmpeg)$('#add').disabled=true
+  S.sound=r.sound;S.blocked=r.blocked;if(document.activeElement!==$('#snd'))sndUI()
 }
 function itemOf(el){return S.items.find(i=>i.id===el.closest('.card').dataset.id)}
 function queueSave(it,el){dirty[it.id]=it;clearTimeout(timer);timer=setTimeout(async()=>{const items=Object.values(dirty);await post('/api/fx/save',{items});dirty={};timer=0;const s=el&&el.closest('.card')&&el.closest('.card').querySelector('.saved');if(s){s.classList.add('on');setTimeout(()=>s.classList.remove('on'),1200)}},500)}
@@ -274,6 +278,8 @@ $('#list').addEventListener('click',async e=>{
   const cp=e.target.closest('[data-copy]');if(cp){const u=location.origin+'/api/fx/play?name='+encodeURIComponent(it.name);try{await navigator.clipboard.writeText(u);cp.textContent='Copied'}catch{cp.textContent=u}setTimeout(()=>cp.textContent='Stream Deck link',2000)}
   const del=e.target.closest('[data-delete]');if(del){if(del.dataset.arm){await post('/api/fx/delete',{id:it.id});S.items=S.items.filter(x=>x!==it);render()}else{del.dataset.arm=1;del.textContent='Tap again to delete';setTimeout(()=>{del.dataset.arm='';del.textContent='Delete'},2500)}}
 })
+function sndUI(){const v=S.sound||'computer';$('#snd').value=v;$('#sndtxt').textContent=v==='computer'?'The Bridge plays each animation’s sound on this computer, so you always hear it. Make sure TikTok LIVE Studio or OBS captures your computer audio so viewers hear it too.':(S.blocked?'Your streaming app blocked the overlay’s sound. In OBS, right click the overlay, choose Interact and click once. Or switch to this computer.':'Sound plays inside the overlay. In OBS turn on Control audio via OBS for the browser source.')}
+$('#snd').onchange=async e=>{S.sound=e.target.value;sndUI();await post('/api/fx/save',{items:[],sound:S.sound})}
 $('#add').onclick=async()=>{await post('/api/fx/pick');load()}
 $('#lbtn').onclick=async()=>{await post('/api/fx/learn',{on:!S.learn});load()}
 $('#lshow').onclick=()=>post('/api/fx/reveal')

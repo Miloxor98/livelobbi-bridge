@@ -38,7 +38,7 @@ function create() {
   else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
 }
 
-let studio = null, LLKEYS = ''
+let studio = null, LLKEYS = '', sound = null, soundUser = ''
 function openStudio() {
   if (studio && !studio.isDestroyed()) { studio.show(); studio.focus(); return }
   studio = new BrowserWindow({ width: 1100, height: 820, minWidth: 420, minHeight: 500, title: 'Overlay FX', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
@@ -149,6 +149,18 @@ app.whenReady().then(async () => {
       const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want
       globalShortcut.unregisterAll()
       for (const { key, id } of list) { try { globalShortcut.register(key, () => play(id)) } catch {} }
+    },
+    // Overlay FX sound: a hidden player that is allowed to play audio, so you always hear your animations
+    setSoundWindow: (on, user) => {
+      user = String(user || '').toLowerCase()
+      if (!on || !user) { if (sound && !sound.isDestroyed()) sound.destroy(); sound = null; soundUser = ''; return }
+      if (sound && !sound.isDestroyed() && soundUser === user) return
+      if (sound && !sound.isDestroyed()) sound.destroy()
+      soundUser = user
+      sound = new BrowserWindow({ show: false, width: 540, height: 960, webPreferences: { autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false, contextIsolation: true, sandbox: true } })
+      sound.webContents.setAudioMuted(false)
+      sound.loadURL('http://localhost:' + port + '/play/fx/?u=' + encodeURIComponent(user) + '&audio=1&relay=local')
+      sound.on('closed', () => { sound = null })
     },
     open: url => shell.openExternal(url === 'update' ? (UPD.url || 'https://livelobbi.com/bridge/') : url),
     blocked: () => {
