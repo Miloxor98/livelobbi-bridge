@@ -1,9 +1,10 @@
 # Builds the Mac .dmg and Windows installer and publishes them as a GitHub Release.
-# Run it by pushing a tag like v3.0.0, or from the Actions tab (Run workflow).
+# Runs whenever the version in package.json changes on main, or from the Actions tab (Run workflow).
 name: Release
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['package.json', '.github/workflows/release.yml']
   workflow_dispatch:
 permissions:
   contents: write
