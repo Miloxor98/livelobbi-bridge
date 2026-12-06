@@ -39,13 +39,18 @@ function create() {
 }
 
 let studio = null, LLKEYS = '', sound = null, soundUser = ''
-function openStudio() {
-  if (studio && !studio.isDestroyed()) { studio.show(); studio.focus(); return }
-  studio = new BrowserWindow({ width: 1100, height: 820, minWidth: 420, minHeight: 500, title: 'Overlay FX', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
+// Control Center: every game's controls, Overlay FX and LobbiArcade in one window
+function openControl(tab) {
+  const url = 'http://localhost:' + port + '/control' + (tab ? '#' + tab : '')
+  if (studio && !studio.isDestroyed()) { if (tab) studio.webContents.executeJavaScript('location.hash=' + JSON.stringify(tab)).catch(() => {}); studio.show(); studio.focus(); return }
+  studio = new BrowserWindow({ width: 1240, height: 860, minWidth: 420, minHeight: 500, title: 'LiveLobbi Control Center', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
   studio.webContents.setUserAgent(studio.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   studio.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
-  studio.loadURL('http://localhost:' + port + '/studio')
+  studio.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u) } })
+  studio.webContents.session.setPermissionRequestHandler((wc, perm, cb) => cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm)))
+  studio.loadURL(url)
 }
+const openStudio = () => openControl('fx')
 function makeTray() {
   const f = path.join(__dirname, 'icons', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')
   let img = nativeImage.createFromPath(f)
@@ -54,6 +59,7 @@ function makeTray() {
   tray.setToolTip('LiveLobbi Bridge')
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open LiveLobbi Bridge', click: show },
+    { label: 'Control Center', click: () => openControl('') },
     { label: 'Open my games', click: () => shell.openExternal('https://livelobbi.com/app/') },
     { type: 'separator' },
     { label: 'Open when my computer starts', type: 'checkbox', checked: login(), click: i => setLogin(i.checked) },
@@ -144,6 +150,7 @@ app.whenReady().then(async () => {
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
     reveal: f => shell.showItemInFolder(f),
     openStudio,
+    openControl,
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
       const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want

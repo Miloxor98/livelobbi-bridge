@@ -205,7 +205,7 @@ h1{margin:0;font-size:24px}
 <div id="people" style="flex:1 1 100%;display:flex;flex-direction:column;gap:10px"></div></div>
 <div id="list"></div>
 <script>
-if(/Mac/.test(navigator.platform))document.body.classList.add('mac')
+if(/Mac/.test(navigator.platform)&&window===top)document.body.classList.add('mac')
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).then(r=>r.json()).catch(()=>({}))
 const ON=[['','Only when I tap it'],['battle2x','Battle: 2x bonus starts'],['battle3x','Battle: 3x bonus starts'],['battleSnipe','Battle: last 30 seconds'],['battleStart','Battle: starts'],['battleWin','Battle: we win'],['battleLose','Battle: we lose'],['battleWord','Battle: message mentions...'],['person','A person...'],['mvp','New MVP (top gifter)'],['gift','A gift'],['coins','A gift worth at least...'],['follow','Someone follows'],['share','Someone shares'],['likes','Every so many likes'],['level','Someone with gifter level... joins']]

@@ -116,7 +116,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
-      if (url.pathname === '/api/open' && j.url === 'studio') DESK.openStudio()
+      if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
+      else if (url.pathname === '/api/open' && /^control(#[a-z]+)?$/.test(j.url || '')) DESK.openControl((j.url.split('#')[1]) || '')
       else if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     })
@@ -125,6 +126,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/test' && req.method === 'POST') {
     setTest(!testOn)
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, test: testOn }))
+  }
+  if (url.pathname === '/control' || url.pathname === '/control/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
+    return res.end(CONTROL_HTML)
   }
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
@@ -471,7 +476,7 @@ label.f{font-size:13px;color:#ddd6f5}
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
-  <button class="btn gold" id="fxb" style="margin-top:14px" hidden><img src="/ui/e_sparkle.webp" alt=""><span>Overlay FX</span></button>
+  <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button>
   <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
@@ -503,7 +508,7 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
-    $('#fxb').hidden=!(s.fxDev&&s.desk)
+    $('#ccb').hidden=!s.desk
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
@@ -522,7 +527,7 @@ $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
-$('#fxb').onclick=()=>post('/api/open',{url:'studio'})
+$('#ccb').onclick=()=>post('/api/open',{url:'control'})
 $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}
@@ -533,3 +538,127 @@ poll();setInterval(poll,2000)
 `
 
 const BUSY_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LiveLobbi Bridge</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0820;color:#fff;font:600 16px/1.5 Inter,system-ui,sans-serif}.b{max-width:460px;padding:28px;border-radius:22px;background:rgba(255,255,255,.06)}h1{font-size:24px;margin:0 0 10px}p,li{color:#ddd6f5}</style></head><body><div class="b"><h1>Another chat bridge is already running</h1><p>Something else is using the chat connection on this computer, like an older bridge in a Terminal window.</p><ol><li>Find that window (it usually says <b>Bridge on ws://localhost:8787</b>).</li><li>Click it and press <b>Ctrl + C</b> (or just close it).</li><li>Open <b>LiveLobbi Bridge</b> again.</li></ol></div></body></html>`
+
+// ---------- Control Center: every game's controls in one window ----------
+const CONTROL_HTML = String.raw`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LiveLobbi Control Center</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;font:600 14px/1.4 Inter,system-ui,sans-serif;color:#fff;background:#0d0820;-webkit-user-select:none;user-select:none}
+.rail{width:250px;flex:none;display:flex;flex-direction:column;background:linear-gradient(180deg,#160d33,#0d0820);box-shadow:inset -1px 0 0 rgba(255,255,255,.08)}
+.drag{height:12px;-webkit-app-region:drag;flex:none}body.mac .drag{height:40px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 16px 12px;-webkit-app-region:drag}
+.brand img{height:26px}.brand span{margin-left:auto;font-size:11px;font-weight:800;padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.08);color:#cfc6f2;display:flex;align-items:center;gap:6px}
+.brand span i{width:8px;height:8px;border-radius:50%;background:#6b6488}.brand span.live i{background:#27e36b;box-shadow:0 0 8px #27e36b}.brand span.wait i{background:#f5d33b}
+.search{margin:0 12px 10px;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#fff;font:600 14px Inter;outline:none}
+.search:focus{border-color:#ffd36e}
+.list{flex:1;overflow:auto;padding:0 8px 16px}
+.sec{margin:14px 8px 6px;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#a99fd0}
+.it{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:12px;background:none;color:#fff;font:700 14px Inter;text-align:left;cursor:pointer}
+.it:hover{background:rgba(255,255,255,.06)}.it.on{background:rgba(255,211,110,.16);box-shadow:inset 0 0 0 1px rgba(255,211,110,.5)}
+.it img{width:44px;height:28px;border-radius:7px;object-fit:cover;flex:none;background:#221a40}
+.it em{margin-left:auto;font-style:normal;font-size:11px;color:#a99fd0;font-weight:700}
+.it .k{margin-left:auto;font-size:11px;color:#a99fd0;font-variant-numeric:tabular-nums}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:10px;padding:10px 14px;box-shadow:inset 0 -1px 0 rgba(255,255,255,.08);-webkit-app-region:drag;min-height:58px}
+body.mac .bar{padding-top:10px}
+.bar h1{margin:0;font-size:18px}.bar small{color:#cfc6f2;font-size:12px}
+.bar .sp{flex:1}
+.b{-webkit-app-region:no-drag;border:0;cursor:pointer;padding:9px 13px;border-radius:11px;font:800 13px Inter;color:#fff;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);white-space:nowrap}
+.b:hover{background:rgba(255,255,255,.16)}.b.gold{background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1a00;box-shadow:none}.b.pin.on{background:rgba(255,211,110,.18);box-shadow:inset 0 0 0 1px rgba(255,211,110,.6);color:#ffe7a8}
+.stage{flex:1;position:relative;background:#0d0820}
+.stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#0d0820}
+.home{position:absolute;inset:0;overflow:auto;padding:22px}
+.home h2{margin:0 0 4px;font-size:24px}.home p{margin:0 0 18px;color:#cfc6f2}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.tile{border:0;padding:0;border-radius:16px;overflow:hidden;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);color:#fff;text-align:left;cursor:pointer;font:700 14px Inter}
+.tile:hover{box-shadow:inset 0 0 0 1px #ffd36e}
+.tile img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;background:#221a40}.tile b{display:block;padding:9px 12px 2px}.tile span{display:block;padding:0 12px 11px;color:#a99fd0;font-size:12px;font-weight:600}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);padding:10px 16px;border-radius:12px;background:#27e36b;color:#04210f;font:800 13px Inter;opacity:0;transition:opacity .2s;pointer-events:none}.toast.on{opacity:1}
+@media (max-width:760px){.rail{width:76px}.brand span,.search,.sec,.it span,.it em,.it .k{display:none}.it{justify-content:center;padding:6px}.brand{padding:0 8px 12px;justify-content:center}.brand img{height:22px}}
+</style></head><body>
+<nav class="rail"><div class="drag"></div><div class="brand"><img src="/ui/logo.webp" alt="LiveLobbi"><span id="conn"><i></i><b id="connT">...</b></span></div>
+<input class="search" id="q" placeholder="Find a game (Cmd K)" autocomplete="off" spellcheck="false">
+<div class="list" id="list"></div></nav>
+<section class="main"><div class="bar"><div><h1 id="ttl">Home</h1><small id="sub"></small></div><span class="sp"></span>
+<button class="b pin" id="pin" hidden>Pin</button><button class="b" id="copy" hidden>Copy overlay link</button><button class="b" id="web" hidden>Open in browser</button></div>
+<div class="stage" id="stage"><div class="home" id="home"></div></div></section>
+<div class="toast" id="toast"></div>
+<script>
+if(/Mac/.test(navigator.platform))document.body.classList.add('mac')
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const SITE='https://livelobbi.com'
+const CATS=[['chat','Chat games'],['team','Team games and giveaways'],['battle','Battle tools'],['ov','Stream overlays']]
+const GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','chat','Quiz game'],['wordrace','Word Race','chat','Word game'],['scramble','Word Scramble','chat','Word game'],['higher','Higher or Lower','chat','Number game'],['draw','Draw It!','chat','Drawing game'],['nameit','Name It','chat','Speed list game'],['puzzle','Picture Puzzle','chat','Guessing game'],['zoom','Zoomed In','chat','Guessing game'],['wordchain','Word Chain','chat','Group word game'],['hottakes','Hot Takes','chat','Vote game'],['describe','Describe It','chat','Guessing game'],
+ ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['feud','Chat Feud','team','Team survey game'],
+ ['battle','Battle Tools','battle','Battle overlay'],['scoreboard','Battle Scoreboard','battle','Scoreboard'],
+ ['overlays','Stream Overlays','ov','Overlay pack'],['sounds','Gift Sounds','ov','Sound alerts']].map(([id,name,cat,type])=>({id,name,cat,type}))
+let S={username:'',fxDev:false},cur='',pins=[],recent=[]
+try{pins=JSON.parse(localStorage.getItem('llcc.pins'))||[];recent=JSON.parse(localStorage.getItem('llcc.recent'))||[]}catch{}
+const keep=()=>{try{localStorage.setItem('llcc.pins',JSON.stringify(pins));localStorage.setItem('llcc.recent',JSON.stringify(recent))}catch{}}
+const u=()=>encodeURIComponent(S.username||'')
+const thumb=g=>g.thumb||SITE+'/assets/thumbs/'+g.id+'/onyx.webp?v=7'
+// everything you can open here: every game's controls, plus your dev tools
+function all(){
+  const L=GAMES.map(g=>Object.assign({},g,{ctl:SITE+'/play/'+g.id+'/control.html?u='+u(),src:SITE+'/play/'+g.id+'/?u='+u()}))
+  if(S.fxDev){
+    L.push({id:'fx',name:'Overlay FX',cat:'dev',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u='+u(),thumb:'/ui/e_sparkle.webp'})
+    L.push({id:'arcade',name:'LobbiArcade',cat:'dev',type:'Gift games',ctl:SITE+'/arcade/?u='+u(),src:SITE+'/arcade/live/?u='+u(),thumb:SITE+'/arcade/uphill/cover.webp?v=2'})
+  }
+  return L
+}
+const byId=id=>all().find(g=>g.id===id)
+function row(g,i){return '<button class="it'+(g.id===cur?' on':'')+'" data-id="'+g.id+'" title="'+esc(g.name)+'"><img src="'+thumb(g)+'" alt="" loading="lazy"><span>'+esc(g.name)+'</span>'+(i<9&&i>=0?'<b class="k">'+(navigator.platform.includes('Mac')?'⌘':'Ctrl ')+(i+1)+'</b>':'')+'</button>'}
+function list(){
+  const q=$('#q').value.trim().toLowerCase(),A=all()
+  if(q){const f=A.filter(g=>(g.name+' '+g.type).toLowerCase().includes(q));$('#list').innerHTML=f.length?f.map(g=>row(g,-1)).join(''):'<div class="sec">Nothing found</div>';return}
+  let h='<button class="it'+(cur===''?' on':'')+'" data-id=""><img src="/ui/i_pad.webp" alt="" style="object-fit:contain;padding:3px"><span>Home</span></button>'
+  const P=pins.map(byId).filter(Boolean)
+  if(P.length)h+='<div class="sec">Pinned</div>'+P.map((g,i)=>row(g,i)).join('')
+  if(S.fxDev)h+='<div class="sec">Your tools</div>'+A.filter(g=>g.cat==='dev').map(g=>row(g,-1)).join('')
+  for(const [c,n] of CATS)h+='<div class="sec">'+n+'</div>'+A.filter(g=>g.cat===c&&!pins.includes(g.id)).map(g=>row(g,-1)).join('')
+  $('#list').innerHTML=h
+}
+function home(){
+  const R=recent.map(byId).filter(Boolean).slice(0,4)
+  $('#home').innerHTML='<h2>'+(S.username?'Hi @'+esc(S.username):'Control Center')+'</h2><p>Every game’s controls in one place. Pick one on the left. Pin the ones you use most and switch with ⌘1 to ⌘9.</p>'
+   +(R.length?'<div class="sec" style="margin-left:0">Jump back in</div><div class="tiles" style="margin-bottom:18px">'+R.map(tile).join('')+'</div>':'')
+   +'<div class="sec" style="margin-left:0">All games</div><div class="tiles">'+all().map(tile).join('')+'</div>'
+}
+const tile=g=>'<button class="tile" data-id="'+g.id+'"><img src="'+thumb(g)+'" alt="" loading="lazy"><b>'+esc(g.name)+'</b><span>'+esc(g.type)+'</span></button>'
+// the last few control pages stay loaded in the background, so switching back is instant and nothing resets
+const frames={}
+function open(id){
+  cur=id||'';try{localStorage.setItem('llcc.cur',cur)}catch{}
+  for(const k in frames)frames[k].hidden=k!==cur
+  $('#home').hidden=!!cur
+  const g=cur&&byId(cur)
+  $('#ttl').textContent=g?g.name:'Home';$('#sub').textContent=g?(g.cat==='dev'?g.type:g.type+' controls'):''
+  $('#pin').hidden=$('#copy').hidden=$('#web').hidden=!g
+  if(g){
+    $('#pin').classList.toggle('on',pins.includes(g.id));$('#pin').textContent=pins.includes(g.id)?'Pinned':'Pin'
+    if(!frames[g.id]){const f=document.createElement('iframe');f.src=g.ctl;f.allow='clipboard-write; autoplay; microphone';$('#stage').appendChild(f);frames[g.id]=f}
+    recent=[g.id].concat(recent.filter(x=>x!==g.id)).slice(0,8);keep()
+    const live=Object.keys(frames);if(live.length>5){const old=live.find(k=>k!==g.id&&!recent.slice(0,4).includes(k));if(old){frames[old].remove();delete frames[old]}}
+  }else home()
+  list()
+}
+function toast(t){$('#toast').textContent=t;$('#toast').classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').classList.remove('on'),1600)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(b&&(b.closest('#list')||b.closest('#home'))){open(b.dataset.id);$('#q').value&&($('#q').value='',list())}})
+$('#q').addEventListener('input',list)
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){const f=$('#list .it');f&&open(f.dataset.id);$('#q').value='';list();$('#q').blur()}if(e.key==='Escape'){$('#q').value='';list();$('#q').blur()}})
+$('#pin').onclick=()=>{if(!cur)return;pins=pins.includes(cur)?pins.filter(x=>x!==cur):pins.concat(cur).slice(0,9);keep();open(cur)}
+$('#copy').onclick=async()=>{const g=byId(cur);if(!g)return;try{await navigator.clipboard.writeText(g.src);toast('Overlay link copied. Paste it into OBS or LIVE Studio.')}catch{toast(g.src)}}
+$('#web').onclick=()=>{const g=byId(cur);if(g)window.open(g.ctl.startsWith('http')?g.ctl:SITE+'/app/','_blank')}
+addEventListener('keydown',e=>{const m=e.metaKey||e.ctrlKey;if(!m)return
+  if(e.key==='k'){e.preventDefault();$('#q').focus();$('#q').select()}
+  if(/^[1-9]$/.test(e.key)){const id=pins[+e.key-1];if(id){e.preventDefault();open(id)}}})
+async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-store'})).json();const first=!S.username&&s.username,devCh=s.fxDev!==S.fxDev;S=s
+  const c=$('#conn');c.className=s.state==='live'?'live':s.test?'wait':'';$('#connT').textContent=s.state==='live'?'Live':s.test?'Test':s.username?'Waiting':'Not set up'
+  if(first||devCh){let last='';try{last=localStorage.getItem('llcc.cur')||''}catch{};const want=(location.hash.slice(1)||last);open(byId(want)?want:'')}}catch{}}
+addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(byId(id))open(id)})
+list();home();poll();setInterval(poll,3000)
+</script></body></html>
+`
