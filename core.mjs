@@ -430,7 +430,7 @@ label.f{font-size:13px;color:#ddd6f5}
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
 <div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
-  <form id="f"><h1 style="margin-top:0">Connect your LIVE</h1><p style="margin:0 0 6px;color:#ddd6f5">Type your TikTok @. Your games and Lobbiscope get your chat, gifts and likes from here.</p>
+  <form id="f"><h1 style="margin-top:0">Connect your LIVE</h1><p style="margin:0 0 6px;color:#ddd6f5">Type your TikTok @. Your games and BetterUI get your chat, gifts and likes from here.</p>
   <label class="f" for="u">Your TikTok @</label><div class="in"><span>@</span><input id="u" autocomplete="off" spellcheck="false" placeholder="yourname" required></div>
   <button class="btn gold" type="submit">Save and connect</button></form>
 </div>
