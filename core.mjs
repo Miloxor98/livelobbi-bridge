@@ -23,6 +23,7 @@ const saveCfg = () => { try { fs.writeFileSync(CFG_FILE, JSON.stringify(cfg)) } 
 const clean = s => String(s || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '').toLowerCase().slice(0, 24)
 
 let username = clean(cfg.username)
+let hostPic = cfg.avatar && cfg.avatarFor === username ? cfg.avatar : ''
 let state = username ? 'connecting' : 'setup'   // setup | connecting | live | offline
 let lastError = ''
 let testT = null
@@ -86,7 +87,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, username, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -96,7 +97,7 @@ const server = http.createServer((req, res) => {
       try { u = clean(JSON.parse(body).username) } catch {}
       res.writeHead(u ? 200 : 400, { ...cors, 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: !!u, username: u }))
-      if (u && u !== username) { username = u; cfg.username = u; saveCfg(); startLive() }
+      if (u && u !== username) { username = u; cfg.username = u; hostPic = ''; saveCfg(); startLive(); findPic() }
     })
     return
   }
@@ -219,15 +220,34 @@ async function checkUpdate() {
 }
 if (!DESK) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 30 * 60 * 1000) }
 
+// ---------- the streamer's own profile picture, shown in the Bridge window ----------
+function setPic(url) { if (!url || url === hostPic) return; hostPic = url; cfg.avatar = url; cfg.avatarFor = username; saveCfg() }
+async function findPic() {
+  const u = username; if (!u) return
+  try {
+    const r = await fetch('https://www.tiktok.com/@' + encodeURIComponent(u), { headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'en-US' } })
+    const html = await r.text()
+    const m = html.match(/"avatar(?:Medium|Thumb|Larger)":"(https:[^"]+)"/)
+    if (m && u === username) setPic(JSON.parse('"' + m[1] + '"'))
+  } catch {}
+}
+if (username && !hostPic) setTimeout(findPic, 2000)
+
 // ---------- TikTok ----------
 const nameOf = u => u.nickname || u.uniqueId || 'viewer'
 const who = u => ({
   id: String(u.userId ?? u.id ?? u.uniqueId ?? ''),
   handle: u.displayId || u.uniqueId || '',
   name: nameOf(u),
-  avatar: u.profilePicture?.url?.[0] ?? u.profilePictureUrl ?? '',
+  avatar: pic(u),
   ...badgesOf(u)
 })
+// profile picture: a size browsers can show (TikTok sometimes lists a .heic first, which most browsers can't)
+function pic(u) {
+  const lists = [u.profilePictureMedium?.url, u.profilePicture?.url, u.profilePictureLarge?.url, u.avatarThumb?.urlList, u.avatarThumb?.url_list].filter(Array.isArray)
+  for (const L of lists) { const ok = L.find(x => x && !/\.heic(\?|$)/i.test(x)); if (ok) return ok }
+  return u.profilePictureUrl || (typeof u.avatar === 'string' ? u.avatar : '') || ''
+}
 // gifter level (0 to 50), fan club level, moderator, subscriber, follows you
 function badgesOf(u) {
   const o = {}
@@ -301,7 +321,7 @@ function startLive() {
   on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(() => { if (my !== gen) return; retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++
@@ -397,7 +417,8 @@ body{font:600 15px/1.45 Inter,system-ui,sans-serif;color:#fff;background:radial-
 h1{margin:12px 0 6px;font:700 26px/1.15 Fredoka,Inter,sans-serif}
 .status p{margin:0;color:#ddd6f5}
 .who{display:flex;align-items:center;gap:12px}
-.who .av{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1a00;font:800 18px Inter}
+.who .av img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.who .av{flex:none;width:44px;height:44px;overflow:hidden;box-shadow:0 0 0 2px #ffd27a;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1a00;font:800 18px Inter}
 .who>div:not(.av){flex:1;min-width:0}.who b{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px;color:#cfc6f2}
 .lnk{border:0;background:none;color:#ffd27a;font:800 13px Inter;cursor:pointer;padding:6px}
 form{display:flex;flex-direction:column;gap:10px}
@@ -471,7 +492,7 @@ async function poll(){
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
-    $('#s1').hidden=true;$('#s2').hidden=false;$('#who').textContent='@'+s.username;$('#avl').textContent=s.username.charAt(0).toUpperCase()
+    $('#s1').hidden=true;$('#s2').hidden=false;$('#who').textContent='@'+s.username;if(s.avatar){if($('#avl').dataset.src!==s.avatar){$('#avl').dataset.src=s.avatar;$('#avl').innerHTML='<img src="'+s.avatar.replace(/"/g,'')+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">'}}else if(!$('#avl').querySelector('img'))$('#avl').textContent=s.username.charAt(0).toUpperCase()
     const live=s.state==='live'
     $('#test span').textContent=s.test?'Stop the test':'Try a test'
     if(live)set('green','live','Live','You’re connected','Chat from @'+s.username+' is flowing to your games. You can close this window, the Bridge keeps running.')
