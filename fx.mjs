@@ -145,7 +145,7 @@ export function makeFx({ HOME, send, getUser }) {
   }
   setTimeout(() => { send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
   setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
-  return { route, onDecoded, pub, isDev }
+  return { route, onDecoded, pub, isDev, STUDIO }
 }
 
 // ---------- the Studio page (opens in its own Bridge window) ----------

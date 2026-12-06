@@ -78,6 +78,16 @@ async function proxy(url, res) {
   }
 }
 
+async function sitePage(p, fallback, res) {
+  const hit = cache.get(p)
+  let html = hit && Date.now() - hit.t < 60000 ? hit.buf.toString() : ''
+  if (!html) {
+    try { const r = await fetch(SITE + p, { signal: AbortSignal.timeout(4000) }); if (!r.ok) throw new Error(r.status); html = await r.text(); if (!/<\/html>\s*$/i.test(html.trim()) && !html.includes('</script>')) throw new Error('partial'); cache.set(p, { buf: Buffer.from(html), type: 'text/html; charset=utf-8', t: Date.now() }) }
+    catch { html = hit ? hit.buf.toString() : fallback }
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(html)
+}
+
 // ---------- tiny local web page ----------
 function page() { return PAGE_HTML }
 
@@ -127,10 +137,10 @@ const server = http.createServer((req, res) => {
     setTest(!testOn)
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, test: testOn }))
   }
-  if (url.pathname === '/control' || url.pathname === '/control/') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
-    return res.end(CONTROL_HTML)
-  }
+  // the Control Center and Overlay FX screens load from livelobbi.com so they update without a new Bridge;
+  // if the site can't be reached, the copy built into this Bridge opens instead
+  if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
+  if (url.pathname === '/studio' || url.pathname === '/studio/') return sitePage('/bridge-ui/fx.html', FX.STUDIO, res)
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
     return res.end(page())
@@ -590,11 +600,14 @@ body.mac .bar{padding-top:10px}
 if(/Mac/.test(navigator.platform))document.body.classList.add('mac')
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const SITE='https://livelobbi.com'
-const CATS=[['chat','Chat games'],['team','Team games and giveaways'],['battle','Battle tools'],['ov','Stream overlays']]
-const GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','chat','Quiz game'],['wordrace','Word Race','chat','Word game'],['scramble','Word Scramble','chat','Word game'],['higher','Higher or Lower','chat','Number game'],['draw','Draw It!','chat','Drawing game'],['nameit','Name It','chat','Speed list game'],['puzzle','Picture Puzzle','chat','Guessing game'],['zoom','Zoomed In','chat','Guessing game'],['wordchain','Word Chain','chat','Group word game'],['hottakes','Hot Takes','chat','Vote game'],['describe','Describe It','chat','Guessing game'],
+// the game list comes from livelobbi.com (through the Bridge), so new games show up without updating the Bridge
+let CATS=[['chat','Chat games'],['team','Team games and giveaways'],['battle','Battle tools'],['ov','Stream overlays']]
+let GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','chat','Quiz game'],['wordrace','Word Race','chat','Word game'],['scramble','Word Scramble','chat','Word game'],['higher','Higher or Lower','chat','Number game'],['draw','Draw It!','chat','Drawing game'],['nameit','Name It','chat','Speed list game'],['puzzle','Picture Puzzle','chat','Guessing game'],['zoom','Zoomed In','chat','Guessing game'],['wordchain','Word Chain','chat','Group word game'],['hottakes','Hot Takes','chat','Vote game'],['describe','Describe It','chat','Guessing game'],
  ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['feud','Chat Feud','team','Team survey game'],
  ['battle','Battle Tools','battle','Battle overlay'],['scoreboard','Battle Scoreboard','battle','Scoreboard'],
  ['overlays','Stream Overlays','ov','Overlay pack'],['sounds','Gift Sounds','ov','Sound alerts']].map(([id,name,cat,type])=>({id,name,cat,type}))
+let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true}]
+async function loadList(){try{const j=await (await fetch('/assets/games.json',{cache:'no-store'})).json();if(Array.isArray(j.games)&&j.games.length){GAMES=j.games;if(Array.isArray(j.cats))CATS=j.cats;if(Array.isArray(j.tools))TOOLS=j.tools;list();if(!cur)home()}}catch{}}
 let S={username:'',fxDev:false},cur='',pins=[],recent=[]
 try{pins=JSON.parse(localStorage.getItem('llcc.pins'))||[];recent=JSON.parse(localStorage.getItem('llcc.recent'))||[]}catch{}
 const keep=()=>{try{localStorage.setItem('llcc.pins',JSON.stringify(pins));localStorage.setItem('llcc.recent',JSON.stringify(recent))}catch{}}
@@ -602,11 +615,9 @@ const u=()=>encodeURIComponent(S.username||'')
 const thumb=g=>g.thumb||SITE+'/assets/thumbs/'+g.id+'/onyx.webp?v=7'
 // everything you can open here: every game's controls, plus your dev tools
 function all(){
-  const L=GAMES.map(g=>Object.assign({},g,{ctl:SITE+'/play/'+g.id+'/control.html?u='+u(),src:SITE+'/play/'+g.id+'/?u='+u()}))
-  if(S.fxDev){
-    L.push({id:'fx',name:'Overlay FX',cat:'dev',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u='+u(),thumb:'/ui/e_sparkle.webp'})
-    L.push({id:'arcade',name:'LobbiArcade',cat:'dev',type:'Gift games',ctl:SITE+'/arcade/?u='+u(),src:SITE+'/arcade/live/?u='+u(),thumb:SITE+'/arcade/uphill/cover.webp?v=2'})
-  }
+  const fill=s=>String(s||'').split('{u}').join(u())
+  const L=GAMES.map(g=>Object.assign({},g,{ctl:g.ctl?fill(g.ctl):SITE+'/play/'+g.id+'/control.html?u='+u(),src:g.src?fill(g.src):SITE+'/play/'+g.id+'/?u='+u()}))
+  for(const t of TOOLS)if(!t.dev||S.fxDev)L.push(Object.assign({},t,{cat:'dev',ctl:fill(t.ctl),src:fill(t.src)}))
   return L
 }
 const byId=id=>all().find(g=>g.id===id)
@@ -617,7 +628,7 @@ function list(){
   let h='<button class="it'+(cur===''?' on':'')+'" data-id=""><img src="/ui/i_pad.webp" alt="" style="object-fit:contain;padding:3px"><span>Home</span></button>'
   const P=pins.map(byId).filter(Boolean)
   if(P.length)h+='<div class="sec">Pinned</div>'+P.map((g,i)=>row(g,i)).join('')
-  if(S.fxDev)h+='<div class="sec">Your tools</div>'+A.filter(g=>g.cat==='dev').map(g=>row(g,-1)).join('')
+  if(A.some(g=>g.cat==='dev'))h+='<div class="sec">Your tools</div>'+A.filter(g=>g.cat==='dev').map(g=>row(g,-1)).join('')
   for(const [c,n] of CATS)h+='<div class="sec">'+n+'</div>'+A.filter(g=>g.cat===c&&!pins.includes(g.id)).map(g=>row(g,-1)).join('')
   $('#list').innerHTML=h
 }
@@ -659,6 +670,6 @@ async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-sto
   const c=$('#conn');c.className=s.state==='live'?'live':s.test?'wait':'';$('#connT').textContent=s.state==='live'?'Live':s.test?'Test':s.username?'Waiting':'Not set up'
   if(first||devCh){let last='';try{last=localStorage.getItem('llcc.cur')||''}catch{};const want=(location.hash.slice(1)||last);open(byId(want)?want:'')}}catch{}}
 addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(byId(id))open(id)})
-list();home();poll();setInterval(poll,3000)
+list();home();poll();loadList();setInterval(poll,3000);setInterval(loadList,60000)
 </script></body></html>
 `
