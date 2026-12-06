@@ -115,7 +115,7 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
-      if (url.pathname === '/api/open' && /^https:\/\/livelobbi\.com\//.test(j.url || '')) DESK.open(j.url)
+      if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     })
     return
@@ -483,10 +483,10 @@ async function poll(){
       $('#login').classList.toggle('on',!!d.login)
       const u=d.update||{}
       $('#upd').hidden=!(u.state==='ready'||u.state==='downloading'||u.state==='manual')
-      if(u.state==='manual'){$('#updT').textContent='Bridge '+u.version+' is out';$('#updS').textContent='Download the new version, it replaces this one.';$('#updB').hidden=false;$('#updB').textContent='Download'}
+      if(u.state==='manual'){$('#updT').textContent='Bridge '+u.version+' is out';$('#updS').textContent='Tap Download, open the file and drag it into Applications. Choose Replace.';$('#updB').hidden=false;$('#updB').textContent='Download'}
       if(u.state==='downloading'){$('#updT').textContent='Downloading Bridge '+u.version;$('#updS').textContent=(u.progress||0)+'% done, keep this open';$('#updB').hidden=true}
       if(u.state==='ready'){$('#updT').textContent='Bridge '+u.version+' is ready';$('#updS').textContent='Restart to finish the update. Takes a few seconds.';$('#updB').hidden=false;$('#updB').textContent='Restart now'}
-      $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?'Could not check right now':'Checks by itself'
+      $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
@@ -507,8 +507,8 @@ $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
-$('#check').onclick=async()=>{await post('/api/check');setTimeout(poll,800)}
-$('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'https://livelobbi.com/bridge/'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
+$('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
+$('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}
 let qArm=false
 $('#quit').onclick=async()=>{if(!qArm){qArm=true;$('#quit').textContent='Tap again to turn it off';setTimeout(()=>{qArm=false;$('#quit').textContent='Turn off the Bridge'},2500);return}await post('/api/quit');document.querySelector('.app').innerHTML='<div class="card status"><img class="ic" src="/ui/e_desktop.webp" alt=""><h1>Bridge is off</h1><p>Open LiveLobbi Bridge again next time you go LIVE.</p></div>'}

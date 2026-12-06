@@ -62,10 +62,27 @@ const login = () => { try { return app.getLoginItemSettings().openAtLogin } catc
 function setLogin(on) { try { app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: ['--hidden'] }) } catch {} }
 
 // ---------- updates ----------
+// Macs only let an app replace itself once it's signed with an Apple Developer ID. Until then the Mac Bridge
+// checks GitHub itself and offers the new .dmg as a one-tap download.
+const MAC_SIGNED = !!require('./package.json').macSigned
+const newer = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }
+async function checkMac() {
+  UPD.state = 'checking'; UPD.error = ''
+  try {
+    const r = await fetch('https://api.github.com/repos/Miloxor98/livelobbi-bridge/releases/latest', { headers: { 'User-Agent': 'LiveLobbiBridge' } })
+    if (!r.ok) throw new Error('GitHub said ' + r.status)
+    const j = await r.json(), v = String(j.tag_name || '').replace(/^v/, '')
+    const dmg = (j.assets || []).find(a => /\.dmg$/i.test(a.name))
+    if (v && newer(v, app.getVersion())) { UPD.state = 'manual'; UPD.version = v; UPD.url = dmg ? dmg.browser_download_url : 'https://livelobbi.com/bridge/' ; show() }
+    else UPD.state = 'none'
+  } catch (e) { UPD.state = 'error'; UPD.error = String(e.message || e) }
+}
 function check() {
-  if (!updater || !app.isPackaged) { UPD.state = 'none'; return }
-  UPD.state = 'checking'
-  updater.checkForUpdates().catch(() => { UPD.state = 'error' })
+  if (!app.isPackaged) { UPD.state = 'none'; return }
+  if (process.platform === 'darwin' && !MAC_SIGNED) return checkMac()
+  if (!updater) { UPD.state = 'none'; return }
+  UPD.state = 'checking'; UPD.error = ''
+  updater.checkForUpdates().then(r => { if (UPD.state === 'checking' && !(r && r.updateInfo && newer(r.updateInfo.version, app.getVersion()))) UPD.state = 'none' }).catch(e => { UPD.state = 'error'; UPD.error = String(e.message || e) })
 }
 function install() { if (UPD.state === 'ready' && updater) { quitting = true; setImmediate(() => updater.quitAndInstall(false, true)) } }
 if (updater) {
@@ -76,7 +93,7 @@ if (updater) {
   updater.on('update-downloaded', i => { UPD.state = 'ready'; UPD.version = i.version; show() })
   updater.on('update-not-available', () => { UPD.state = 'none' })
   // an unsigned Mac app cannot replace itself: send people to the download instead
-  updater.on('error', () => { UPD.state = UPD.version && process.platform === 'darwin' ? 'manual' : 'error' })
+  updater.on('error', e => { if (UPD.state !== 'manual') { UPD.state = 'error'; UPD.error = String(e && e.message || e).slice(0, 200) } })
 }
 
 // ---------- tidy away older Bridge downloads (zips, old apps), into the Trash so nothing is lost for good ----------
@@ -116,7 +133,7 @@ app.whenReady().then(async () => {
     ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/') },
     quit: () => { quitting = true; app.quit() },
     install, check, setLogin,
-    open: url => shell.openExternal(url),
+    open: url => shell.openExternal(url === 'update' ? (UPD.url || 'https://livelobbi.com/bridge/') : url),
     blocked: () => {
       dialog.showMessageBox({ type: 'warning', title: 'LiveLobbi Bridge', message: 'Another chat bridge is already running', detail: 'Something else is using the chat connection on this computer, like an older bridge in a Terminal window. Close it, then open LiveLobbi Bridge again.' }).then(() => { quitting = true; app.quit() })
     }

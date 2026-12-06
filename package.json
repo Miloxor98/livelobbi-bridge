@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -26,11 +26,32 @@
     "appId": "com.livelobbi.bridge",
     "productName": "LiveLobbi Bridge",
     "artifactName": "LiveLobbi-Bridge-${version}-${os}-${arch}.${ext}",
-    "files": ["main.cjs", "core.mjs", "icons/**", "ui/**", "package.json"],
-    "directories": { "buildResources": "build" },
+    "files": [
+      "main.cjs",
+      "core.mjs",
+      "icons/**",
+      "ui/**",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build"
+    },
     "mac": {
       "category": "public.app-category.social-networking",
-      "target": [{ "target": "dmg", "arch": ["universal"] }, { "target": "zip", "arch": ["universal"] }],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
@@ -41,10 +62,35 @@
       "title": "LiveLobbi Bridge",
       "artifactName": "LiveLobbi-Bridge-Mac.${ext}",
       "background": "build/dmg-background.png",
-      "window": { "width": 640, "height": 420 },
-      "contents": [{ "x": 170, "y": 215, "type": "file" }, { "x": 470, "y": 215, "type": "link", "path": "/Applications" }]
+      "window": {
+        "width": 640,
+        "height": 420
+      },
+      "contents": [
+        {
+          "x": 170,
+          "y": 215,
+          "type": "file"
+        },
+        {
+          "x": 470,
+          "y": 215,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico" },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
     "nsis": {
       "artifactName": "LiveLobbi-Bridge-Setup.${ext}",
       "oneClick": true,
@@ -54,6 +100,14 @@
       "shortcutName": "LiveLobbi Bridge",
       "runAfterFinish": true
     },
-    "publish": [{ "provider": "github", "owner": "Miloxor98", "repo": "livelobbi-bridge", "releaseType": "release" }]
-  }
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Miloxor98",
+        "repo": "livelobbi-bridge",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "macSigned": false
 }
