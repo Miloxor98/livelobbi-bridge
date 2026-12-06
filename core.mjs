@@ -419,6 +419,8 @@ label.f{font-size:13px;color:#ddd6f5}
 #upd{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:18px;background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1a00;box-shadow:0 0 0 2px #fff,0 0 40px rgba(255,200,80,.7);animation:glow 1.6s ease-in-out infinite}
 @keyframes glow{50%{box-shadow:0 0 0 2px #fff,0 0 70px rgba(255,200,80,1)}}
 #upd img{width:40px;height:40px}#upd div{flex:1}#upd b{display:block;font-size:16px}#upd span{font-size:13px}
+#upd .col{width:32px;height:32px;padding:0;background:rgba(42,26,0,.14);color:#2a1a00;font-size:18px}
+#upd.min{padding:8px 14px;border-radius:999px;cursor:pointer}#upd.min img,#upd.min #updS,#upd.min #updB,#upd.min .col{display:none}#upd.min b{font-size:14px}
 #upd button,#upd a{flex:none;border:0;cursor:pointer;padding:10px 14px;border-radius:11px;font:800 13px Inter;background:#2a1a00;color:#ffe39a;text-decoration:none}
 .foot{display:flex;justify-content:space-between;align-items:center;padding:0 4px}
 .foot button{border:0;background:none;cursor:pointer;color:#ffb3c2;font:800 13px Inter;padding:6px}
@@ -426,7 +428,7 @@ label.f{font-size:13px;color:#ddd6f5}
 .note{font-size:12px;color:#cfc6f2;text-align:center}
 </style></head><body><div class="app">
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
-<div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button></div>
+<div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
   <form id="f"><h1 style="margin-top:0">Connect your LIVE</h1><p style="margin:0 0 6px;color:#ddd6f5">Type your TikTok @. Your games and BetterUI get your chat, gifts and likes from here.</p>
   <label class="f" for="u">Your TikTok @</label><div class="in"><span>@</span><input id="u" autocomplete="off" spellcheck="false" placeholder="yourname" required></div>
@@ -482,6 +484,8 @@ $('#f').onsubmit=async e=>{e.preventDefault();editing=false;await post('/api/use
 $('#test').onclick=async()=>{await post('/api/test');poll()}
 $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/'}):window.open('https://livelobbi.com/app/','_blank')
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
+$('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
+$('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
 $('#check').onclick=async()=>{await post('/api/check');setTimeout(poll,800)}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'https://livelobbi.com/bridge/'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}
