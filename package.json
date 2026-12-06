@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.0.5",
+  "version": "3.1.0",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -15,6 +15,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "electron-updater": "^6.3.9",
+    "ffmpeg-static": "^5.3.0",
     "tiktok-live-connector": "^2.5.0",
     "ws": "^8.23.1"
   },
@@ -29,6 +30,7 @@
     "files": [
       "main.cjs",
       "core.mjs",
+      "fx.mjs",
       "icons/**",
       "ui/**",
       "package.json"
@@ -107,6 +109,9 @@
         "repo": "livelobbi-bridge",
         "releaseType": "release"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
     ]
   },
   "macSigned": false

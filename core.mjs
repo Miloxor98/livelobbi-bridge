@@ -7,7 +7,8 @@ import os from 'os'
 import path from 'path'
 import { exec } from 'child_process'
 import { WebSocketServer, WebSocket as WS } from 'ws'
-import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector'
+import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector'
+import { makeFx } from './fx.mjs'
 import { createClient } from '@supabase/supabase-js'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
@@ -87,7 +88,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -115,7 +116,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
-      if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
+      if (url.pathname === '/api/open' && j.url === 'studio') DESK.openStudio()
+      else if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     })
     return
@@ -131,6 +133,7 @@ const server = http.createServer((req, res) => {
   const file = staticFile(url.pathname)
   if (file) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); return fs.createReadStream(file).pipe(res) }
   if (file === false) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end() }
+  if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
@@ -147,6 +150,7 @@ const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
 const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev) }
+const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
 const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
@@ -294,6 +298,12 @@ function startLive() {
     send({ type: 'gift', ...base, count, coins: each * count })
   })
   on(WebcastEvent.LIKE, d => { const n = Number(d.likeCount ?? 0); likeTotal = Number(d.totalLikeCount ?? likeTotal + n); send({ type: 'like', user: who(d.user ?? d), count: n, total: likeTotal }) })
+  // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
+  const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
+  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
+  on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => send({ type: 'battleTask', text: brief(d) }))
+  on(WebcastEvent.BOOST_CARD, d => send({ type: 'boost', text: brief(d) }))
+  c.on(ControlEvent.DECODED_DATA, (method, dd) => { if (my === gen) FX.onDecoded(method, dd) })
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
@@ -461,6 +471,7 @@ label.f{font-size:13px;color:#ddd6f5}
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
+  <button class="btn gold" id="fxb" style="margin-top:14px" hidden><img src="/ui/e_sparkle.webp" alt=""><span>Overlay FX</span></button>
   <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
@@ -492,6 +503,7 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
+    $('#fxb').hidden=!(s.fxDev&&s.desk)
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
@@ -510,6 +522,7 @@ $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
+$('#fxb').onclick=()=>post('/api/open',{url:'studio'})
 $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}
