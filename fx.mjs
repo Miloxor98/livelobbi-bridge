@@ -19,11 +19,11 @@ export function makeFx({ HOME, send, getUser }) {
   let lib = { items: [] }
   try { lib = JSON.parse(fs.readFileSync(LIB, 'utf8')) } catch {}
   for (const i of lib.items) if (i.state === 'converting' || i.state === 'queued') i.state = 'error'
-  const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h }))
+  const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout }))
   const syncSound = () => { try { const L = globalThis.LLD; if (L && L.setSoundWindow) L.setSoundWindow(isDev() && (lib.sound || 'computer') === 'computer' && lib.items.some(i => i.ready), getUser()) } catch {} }
-  const play = id => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true }) }
+  const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
+  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
   const isDev = () => DEVS.includes(String(getUser() || '').toLowerCase())
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
@@ -109,7 +109,7 @@ export function makeFx({ HOME, send, getUser }) {
     const m = p.match(/^\/ov\/(o[a-z0-9]+)\.(webm|png)$/); if (m) { file(m[1], '.' + m[2], res); return true }
     if (p === '/api/fx' && req.method === 'GET') {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ dev: isDev(), sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
+      res.end(JSON.stringify({ dev: isDev(), sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
     if (p === '/api/fx/play' && req.method === 'GET') {
       const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
@@ -126,11 +126,15 @@ export function makeFx({ HOME, send, getUser }) {
     req.on('end', async () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       const ok = (o = {}) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...o })) }
-      if (p === '/api/fx/play') { play(j.id); return ok() }
+      if (p === '/api/fx/play') { play(j.id, j.prio); return ok() }
       if (p === '/api/fx/blocked') { soundBlocked = !!j.on; return ok() }
       if (!isDev() || !fromApp(req)) { res.writeHead(403, cors); return res.end() }
       if (p === '/api/fx/pick') { const files = DESK ? await DESK.pickVideos() : []; if (files.length) add(files); return ok({ n: files.length }) }
-      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound; save(); return ok() }
+      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key', 'fin', 'fout']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound
+        // MVP people: an exact TikTok profile, the overlays linked to them, and the play order when several fire together
+        if (Array.isArray(j.people)) lib.people = j.people.slice(0, 50).map(p => ({ id: String(p.id || ''), who: String(p.who || '').replace(/^@/, '').trim().toLowerCase().slice(0, 40), on: p.on !== false,
+          links: (Array.isArray(p.links) ? p.links : []).slice(0, 12).map(l => ({ id: String(l.id || ''), when: ['join', 'gift', 'mvp', 'chat', 'follow', 'share', 'any'].includes(l.when) ? l.when : 'join' })) }))
+        save(); return ok() }
       if (p === '/api/fx/delete') { const i = lib.items.findIndex(x => x.id === j.id); if (i >= 0) { const [it] = lib.items.splice(i, 1); for (const e of ['.webm', '.png']) try { fs.unlinkSync(path.join(DIR, it.id + e)) } catch {} } save(); return ok() }
       if (p === '/api/fx/retry') { const it = lib.items.find(i => i.id === j.id); if (it && it.src && fs.existsSync(it.src)) { it.state = 'queued'; it.error = ''; queue.push({ item: it, src: it.src }); next() } return ok() }
       if (p === '/api/fx/learn') { learn = !!j.on; if (learn) { learnN = 0; try { fs.appendFileSync(LEARN, JSON.stringify({ t: new Date().toISOString(), method: 'learning started', user: getUser() }) + '\n') } catch {} } return ok({ learn }) }
@@ -139,7 +143,7 @@ export function makeFx({ HOME, send, getUser }) {
     })
     return true
   }
-  setTimeout(() => { send({ type: 'fxLibrary', items: pub(), sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
+  setTimeout(() => { send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
   setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
   return { route, onDecoded, pub, isDev }
 }
@@ -185,12 +189,20 @@ h1{margin:0;font-size:24px}
 .lbl{font-size:11.5px;color:#cfc6f2;text-transform:uppercase;letter-spacing:.06em}
 .empty{padding:50px 20px;text-align:center;color:#cfc6f2;border-radius:18px;background:rgba(255,255,255,.04)}
 .err{color:#ffb3c2;font-size:12px}
+.pcard{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:14px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.pcard.off{opacity:.5}.rank{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 15px Inter;color:#2a1a00;background:linear-gradient(180deg,#ffe39a,#e7a93a)}
+.pmain{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}.phead{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.phead b{font-size:16px;margin-right:auto}
+.plink{display:flex;gap:6px;align-items:center}.plink select{flex:1 1 140px;min-width:0;padding:7px 8px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#fff;font:600 13px Inter}.plink select option{background:#1b1530}
+.plink .x,.phead .x{flex:none;width:30px;height:30px;border:0;border-radius:9px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;font:800 14px Inter}.plink .x{color:#ffb3c2}.plink .x:disabled,.phead .x:disabled{opacity:.3;cursor:default}
 .saved{color:#9ef5c4;font-size:12px;opacity:0;transition:opacity .3s}.saved.on{opacity:1}
 </style></head><body>
 <div class="top"><div><h1>Overlay FX</h1><p>Your animations, played automatically by what happens in your LIVE. Dev preview.</p></div><span class="sp"></span><button class="btn gold" id="add">Add animations</button></div>
 <div class="learn"><i class="dot" id="ldot"></i><div><b>Battle learning</b><br><span id="ltxt">Records TikTok’s battle messages during your next battle so 2x, 3x and boosters can trigger the right overlay.</span></div><span class="sp"></span><button class="btn sm" id="lbtn">Start learning</button><button class="btn sm" id="lshow" hidden>Show the file</button></div>
 <div class="learn"><div><b>Sound</b><br><span id="sndtxt"></span></div><span class="sp"></span><select id="snd"><option value="computer">Play sound from this computer</option><option value="overlay">Play sound inside the stream overlay</option></select></div>
 <div class="learn"><div><b>Keys and Stream Deck</b><br><span>Give any animation a key, then press it anytime, even while TikTok LIVE Studio is in front. On a Stream Deck, use the Hotkey action with the same keys, or the Website action with the controller link (turn on GET request in background). F13 to F24 are great Stream Deck keys since no app uses them.</span></div></div>
+<div class="learn mvpbox"><div style="flex:1 1 100%"><b>MVP people</b><br><span>Link overlays to an exact TikTok profile. When that person joins, gifts, becomes your MVP and so on, their overlays play. The order of this list is the priority: if several play together, #1 goes first, and each person’s overlays play top to bottom.</span></div>
+<div class="row" style="flex:1 1 100%"><input type="text" id="pwho" placeholder="@exact_username" style="padding:9px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#fff;font:600 13.5px Inter"><button class="btn sm gold" id="padd" style="flex:none">Add person</button></div>
+<div id="people" style="flex:1 1 100%;display:flex;flex-direction:column;gap:10px"></div></div>
 <div id="list"></div>
 <script>
 if(/Mac/.test(navigator.platform))document.body.classList.add('mac')
@@ -242,6 +254,7 @@ function card(it){
    +'<div class="lbl">Plays when</div>'+(rules||'<div class="err" style="color:#cfc6f2">No rule yet, it only plays when you tap it.</div>')+'<button class="btn sm" data-addrule>Add a rule</button>'
    +'<div class="row"><label><span class="lbl">Where</span><select data-f="place">'+PLACE.map(([v,l])=>'<option value="'+v+'"'+(it.place===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label><label><span class="lbl">Size %</span><input type="number" data-f="size" min="20" max="150" value="'+(it.size||100)+'"></label></div>'
    +'<div class="row"><label><span class="lbl">Volume</span><input type="number" data-f="vol" min="0" max="100" value="'+(it.vol??80)+'"></label><label><span class="lbl">Priority 1-5</span><input type="number" data-f="prio" min="1" max="5" value="'+(it.prio||3)+'"></label><label><span class="lbl">Wait sec</span><input type="number" data-f="cool" min="0" max="600" value="'+(it.cool??10)+'"></label></div>'
+   +'<div class="row"><label><span class="lbl">Fade in</span><select data-f="fin">'+[[0,'Cut'],[.3,'Quick'],[.6,'Medium'],[1,'Slow'],[2,'Very slow']].map(([v,l])=>'<option value="'+v+'"'+((+it.fin||0)===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label><label><span class="lbl">Fade out</span><select data-f="fout">'+[[0,'Cut'],[.3,'Quick'],[.6,'Medium'],[1,'Slow'],[2,'Very slow']].map(([v,l])=>'<option value="'+v+'"'+((+it.fout||0)===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label></div>'
    +'<div class="lbl">Key to play it</div><div class="row keyrow"><button class="btn sm key'+(it.key?' set':'')+'" data-rec>'+(it.key?esc(pretty(it.key)):'Set a key')+'</button>'+(it.key?'<button class="x" data-clearkey title="Remove key">&#215;</button>':'')+'<button class="btn sm" data-copy>Stream Deck link</button></div>'
    +'<div class="row"><button class="btn sm gold" data-play'+(it.ready?'':' disabled')+'>Play on stream</button><button class="btn sm red" data-delete>Delete</button><span class="saved">Saved</span></div></div></div>'
 }
@@ -254,7 +267,10 @@ function render(force){
 async function load(){
   const r=await (await fetch('/api/fx',{cache:'no-store'})).json();
   if(!r.dev){document.body.innerHTML='<div class="empty" style="margin-top:80px">Overlay FX is in dev preview.</div>';return}
+  const keepP=Date.now()<peopleHold?S.people:null,wasP=JSON.stringify(S.people||[]),wasR=JSON.stringify((S.items||[]).filter(i=>i.ready).map(i=>i.id+i.name))
   if(timer&&Object.keys(dirty).length){S.learn=r.learn;S.learnN=r.learnN}else{const was=JSON.stringify(S.items); S=r; if(was!==JSON.stringify(S.items))render()}
+  if(keepP)S.people=keepP;S.people=S.people||[]
+  if(wasP!==JSON.stringify(S.people)||wasR!==JSON.stringify((S.items||[]).filter(i=>i.ready).map(i=>i.id+i.name))||!$('#people').innerHTML)renderPeople()
   $('#ldot').classList.toggle('on',r.learn);$('#lbtn').textContent=r.learn?'Stop learning':'Start learning';$('#lshow').hidden=!r.learnN&&!r.learn
   $('#ltxt').textContent=r.learn?('Recording battle messages: '+r.learnN+' so far. Do a battle, then stop and send me the file “LiveLobbi Battle Log” from your Desktop.'):(r.learnN?'Saved '+r.learnN+' messages to “LiveLobbi Battle Log” on your Desktop.':'Records TikTok’s battle messages during your next battle so 2x, 3x and boosters can trigger the right overlay.')
   if(!r.ffmpeg)$('#add').disabled=true
@@ -264,7 +280,7 @@ function itemOf(el){return S.items.find(i=>i.id===el.closest('.card').dataset.id
 function queueSave(it,el){dirty[it.id]=it;clearTimeout(timer);timer=setTimeout(async()=>{const items=Object.values(dirty);await post('/api/fx/save',{items});dirty={};timer=0;const s=el&&el.closest('.card')&&el.closest('.card').querySelector('.saved');if(s){s.classList.add('on');setTimeout(()=>s.classList.remove('on'),1200)}},500)}
 $('#list').addEventListener('input',e=>{
   const it=itemOf(e.target);if(!it)return
-  const f=e.target.dataset.f;if(f){it[f]=e.target.type==='number'?+e.target.value:e.target.value;return queueSave(it,e.target)}
+  const f=e.target.dataset.f;if(f){it[f]=(e.target.type==='number'||f==='fin'||f==='fout')?+e.target.value:e.target.value;return queueSave(it,e.target)}
   const k=e.target.dataset.k,ri=+e.target.closest('.rule').dataset.i;if(k){it.rules[ri][k]=e.target.type==='number'?+e.target.value:e.target.value;queueSave(it,e.target);if(k==='on'){const c=e.target.closest('.card');c.outerHTML=card(it)}}
 })
 $('#list').addEventListener('click',async e=>{
@@ -277,6 +293,36 @@ $('#list').addEventListener('click',async e=>{
   if(e.target.closest('[data-clearkey]')){it.key='';queueSave(it);c.outerHTML=card(it)}
   const cp=e.target.closest('[data-copy]');if(cp){const u=location.origin+'/api/fx/play?name='+encodeURIComponent(it.name);try{await navigator.clipboard.writeText(u);cp.textContent='Copied'}catch{cp.textContent=u}setTimeout(()=>cp.textContent='Stream Deck link',2000)}
   const del=e.target.closest('[data-delete]');if(del){if(del.dataset.arm){await post('/api/fx/delete',{id:it.id});S.items=S.items.filter(x=>x!==it);render()}else{del.dataset.arm=1;del.textContent='Tap again to delete';setTimeout(()=>{del.dataset.arm='';del.textContent='Delete'},2500)}}
+})
+// ---------- MVP people ----------
+const WHEN=[['join','joins'],['gift','sends a gift'],['mvp','becomes MVP'],['chat','chats'],['follow','follows'],['share','shares'],['any','does anything']]
+let peopleSaveT=0,peopleHold=0
+function savePeople(){peopleHold=Date.now()+3000;clearTimeout(peopleSaveT);peopleSaveT=setTimeout(()=>post('/api/fx/save',{items:[],people:S.people}),400)}
+function renderPeople(){
+  const P=S.people||[],ready=(S.items||[]).filter(i=>i.ready)
+  if(document.activeElement&&document.activeElement.closest('#people'))return
+  $('#people').innerHTML=P.length?P.map((p,i)=>'<div class="pcard'+(p.on===false?' off':'')+'" data-p="'+i+'"><div class="rank">'+(i+1)+'</div><div class="pmain"><div class="phead"><b>@'+esc(p.who)+'</b>'
+    +'<button class="x" data-pup title="Higher priority"'+(i?'':' disabled')+'>&#9650;</button><button class="x" data-pdown title="Lower priority"'+(i<P.length-1?'':' disabled')+'>&#9660;</button>'
+    +'<button class="btn sm" data-ptest>Play their set</button><button class="btn sm" data-pon>'+(p.on===false?'Turn on':'Pause')+'</button><button class="btn sm red" data-pdel>Remove</button></div>'
+    +((p.links||[]).map((l,j)=>'<div class="plink" data-l="'+j+'"><span class="lbl" style="flex:none;width:18px">'+(j+1)+'</span><select data-lk="id"><option value="">Pick an overlay</option>'+ready.map(it=>'<option value="'+it.id+'"'+(it.id===l.id?' selected':'')+'>'+esc(it.name)+'</option>').join('')+'</select><span class="lbl" style="flex:none">when they</span><select data-lk="when">'+WHEN.map(([v,t])=>'<option value="'+v+'"'+((l.when||'join')===v?' selected':'')+'>'+t+'</option>').join('')+'</select><button class="x" data-lup title="Play earlier"'+(j?'':' disabled')+'>&#9650;</button><button class="x" data-ldel title="Unlink">&#215;</button></div>').join('')||'<span class="lbl">No overlays linked yet</span>')
+    +'<div><button class="btn sm" data-ladd>Link an overlay</button></div></div></div>').join(''):'<span class="lbl">No MVP people yet</span>'
+}
+$('#padd').onclick=()=>{const w=$('#pwho').value.replace(/^@/,'').trim().toLowerCase();if(!w)return;S.people=S.people||[];if(S.people.some(p=>p.who===w))return;S.people.push({id:'p'+Date.now().toString(36),who:w,on:true,links:[{id:'',when:'join'}]});$('#pwho').value='';renderPeople();savePeople()}
+$('#pwho').addEventListener('keydown',e=>{if(e.key==='Enter')$('#padd').onclick()})
+$('#people').addEventListener('change',e=>{const c=e.target.closest('[data-p]'),l=e.target.closest('[data-l]');if(!c||!l)return;const p=S.people[+c.dataset.p];p.links[+l.dataset.l][e.target.dataset.lk]=e.target.value;savePeople()})
+$('#people').addEventListener('click',e=>{
+  const c=e.target.closest('[data-p]');if(!c)return;const i=+c.dataset.p,P=S.people,p=P[i],l=e.target.closest('[data-l]'),j=l?+l.dataset.l:-1
+  const sw=(a,x,y)=>{const t=a[x];a[x]=a[y];a[y]=t}
+  if(e.target.closest('[data-pup]')&&i>0)sw(P,i,i-1)
+  else if(e.target.closest('[data-pdown]')&&i<P.length-1)sw(P,i,i+1)
+  else if(e.target.closest('[data-pon]'))p.on=p.on===false
+  else if(e.target.closest('[data-pdel]')){const b=e.target.closest('[data-pdel]');if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Tap again to remove';return}P.splice(i,1)}
+  else if(e.target.closest('[data-ladd]'))p.links.push({id:'',when:(p.links[p.links.length-1]||{}).when||'join'})
+  else if(e.target.closest('[data-ldel]'))p.links.splice(j,1)
+  else if(e.target.closest('[data-lup]')&&j>0)sw(p.links,j,j-1)
+  else if(e.target.closest('[data-ptest]')){p.links.filter(x=>x.id).forEach((x,k)=>post('/api/fx/play',{id:x.id,prio:1000-i*20-k}));return}
+  else return
+  document.activeElement&&document.activeElement.blur();renderPeople();savePeople()
 })
 function sndUI(){const v=S.sound||'computer';$('#snd').value=v;$('#sndtxt').textContent=v==='computer'?'The Bridge plays each animation’s sound on this computer, so you always hear it. Make sure TikTok LIVE Studio or OBS captures your computer audio so viewers hear it too.':(S.blocked?'Your streaming app blocked the overlay’s sound. In OBS, right click the overlay, choose Interact and click once. Or switch to this computer.':'Sound plays inside the overlay. In OBS turn on Control audio via OBS for the browser source.')}
 $('#snd').onchange=async e=>{S.sound=e.target.value;sndUI();await post('/api/fx/save',{items:[],sound:S.sound})}
