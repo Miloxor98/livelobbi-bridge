@@ -1,0 +1,133 @@
+// LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
+// updates itself, replaces any older Bridge, and tidies away old downloaded copies.
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog } = require('electron')
+const path = require('path')
+const fs = require('fs')
+const os = require('os')
+
+if (!app.requestSingleInstanceLock()) { app.quit(); return }
+let win = null, tray = null, port = 0, quitting = false
+const UPD = { state: 'idle', version: '', progress: 0 }
+let updater = null
+try { updater = require('electron-updater').autoUpdater } catch {}
+
+function show() {
+  if (!win) return create()
+  if (win.isMinimized()) win.restore()
+  win.show(); win.focus()
+}
+app.on('second-instance', show)
+
+function create() {
+  win = new BrowserWindow({
+    width: 460, height: 760, minWidth: 380, minHeight: 560,
+    title: 'LiveLobbi Bridge', backgroundColor: '#0d0820', show: false,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, 'icons', 'icon.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+  })
+  win.webContents.setUserAgent(win.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
+  // links to the website open in the normal browser
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url) } })
+  win.once('ready-to-show', () => win.show())
+  win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); if (process.platform === 'darwin') app.dock && app.dock.hide() } })
+  win.on('show', () => { if (process.platform === 'darwin') app.dock && app.dock.show() })
+  if (port) win.loadURL('http://localhost:' + port + '/')
+  else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
+}
+
+function makeTray() {
+  const f = path.join(__dirname, 'icons', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')
+  let img = nativeImage.createFromPath(f)
+  if (process.platform === 'darwin') img.setTemplateImage(true)
+  tray = new Tray(img)
+  tray.setToolTip('LiveLobbi Bridge')
+  const menu = () => Menu.buildFromTemplate([
+    { label: 'Open LiveLobbi Bridge', click: show },
+    { label: 'Open my games', click: () => shell.openExternal('https://livelobbi.com/app/') },
+    { type: 'separator' },
+    { label: 'Open when my computer starts', type: 'checkbox', checked: login(), click: i => setLogin(i.checked) },
+    { label: UPD.state === 'ready' ? 'Restart to update to ' + UPD.version : 'Check for updates', click: () => UPD.state === 'ready' ? install() : check() },
+    { type: 'separator' },
+    { label: 'Turn off the Bridge', click: () => { quitting = true; app.quit() } }
+  ])
+  tray.setContextMenu(menu())
+  tray.on('click', () => { if (process.platform === 'win32') show() })
+  setInterval(() => tray && tray.setContextMenu(menu()), 5000)
+}
+
+const login = () => { try { return app.getLoginItemSettings().openAtLogin } catch { return false } }
+function setLogin(on) { try { app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: ['--hidden'] }) } catch {} }
+
+// ---------- updates ----------
+function check() {
+  if (!updater || !app.isPackaged) { UPD.state = 'none'; return }
+  UPD.state = 'checking'
+  updater.checkForUpdates().catch(() => { UPD.state = 'error' })
+}
+function install() { if (UPD.state === 'ready' && updater) { quitting = true; setImmediate(() => updater.quitAndInstall(false, true)) } }
+if (updater) {
+  updater.autoDownload = true
+  updater.autoInstallOnAppQuit = true
+  updater.on('update-available', i => { UPD.state = 'downloading'; UPD.version = i.version; UPD.progress = 0; show() })
+  updater.on('download-progress', p => { UPD.progress = Math.round(p.percent || 0) })
+  updater.on('update-downloaded', i => { UPD.state = 'ready'; UPD.version = i.version; show() })
+  updater.on('update-not-available', () => { UPD.state = 'none' })
+  // an unsigned Mac app cannot replace itself: send people to the download instead
+  updater.on('error', () => { UPD.state = UPD.version && process.platform === 'darwin' ? 'manual' : 'error' })
+}
+
+// ---------- tidy away older Bridge downloads (zips, old apps), into the Trash so nothing is lost for good ----------
+async function tidy() {
+  const done = path.join(app.getPath('userData'), 'tidied-' + app.getVersion())
+  if (fs.existsSync(done)) return 0
+  const home = os.homedir(), me = process.execPath
+  const dirs = [path.join(home, 'Downloads'), path.join(home, 'Desktop')]
+  if (process.platform === 'darwin') dirs.push('/Applications', path.join(home, 'Applications'))
+  let n = 0
+  for (const d of dirs) {
+    let list = []; try { list = fs.readdirSync(d) } catch { continue }
+    for (const f of list) {
+      const full = path.join(d, f)
+      const old = /^LiveLobbi[- ]Bridge(-Mac|-Windows)?( \(\d+\))?\.zip$/i.test(f) ||
+        /^livelobbi-bridge.*\.(zip|exe)$/i.test(f) ||
+        (process.platform === 'win32' && /^LiveLobbi Bridge( \(\d+\))?\.exe$/i.test(f)) ||
+        (process.platform === 'darwin' && /^LiveLobbi Bridge( \d+)?\.app$/i.test(f) && !me.startsWith(full + path.sep) && isOldMacApp(full))
+      if (!old) continue
+      try { await shell.trashItem(full); n++ } catch {}
+    }
+  }
+  try { fs.writeFileSync(done, String(n)) } catch {}
+  return n
+}
+// the old 2.x Mac app was a plain launcher with bridge-arm64 and bridge-x64 inside; the new one is not
+function isOldMacApp(p) { try { return fs.existsSync(path.join(p, 'Contents', 'MacOS', 'bridge-arm64')) } catch { return false } }
+
+// ---------- start ----------
+let cleaned = 0
+app.whenReady().then(async () => {
+  if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
+  Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }] : [{ role: 'editMenu' }]))
+  process.env.LL_VERSION = app.getVersion()
+  globalThis.LLD = {
+    info: () => ({ update: UPD, login: login(), cleaned, platform: process.platform }),
+    ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/') },
+    quit: () => { quitting = true; app.quit() },
+    install, check, setLogin,
+    open: url => shell.openExternal(url),
+    blocked: () => {
+      dialog.showMessageBox({ type: 'warning', title: 'LiveLobbi Bridge', message: 'Another chat bridge is already running', detail: 'Something else is using the chat connection on this computer, like an older bridge in a Terminal window. Close it, then open LiveLobbi Bridge again.' }).then(() => { quitting = true; app.quit() })
+    }
+  }
+  const hidden = process.argv.includes('--hidden') || (app.getLoginItemSettings().wasOpenedAsHidden)
+  if (!hidden) create()
+  makeTray()
+  await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)
+  tidy().then(n => { cleaned = n })
+  setTimeout(check, 5000); setInterval(check, 60 * 60 * 1000)
+})
+app.on('activate', show)
+app.on('before-quit', () => { quitting = true })
+app.on('window-all-closed', e => { /* keep running in the tray */ })

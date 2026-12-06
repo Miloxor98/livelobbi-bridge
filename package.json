@@ -1,0 +1,59 @@
+{
+  "name": "livelobbi-bridge",
+  "productName": "LiveLobbi Bridge",
+  "version": "3.0.0",
+  "description": "Connects your TikTok LIVE to LiveLobbi games and BetterUI",
+  "author": "LiveLobbi <hello@livelobbi.com>",
+  "homepage": "https://livelobbi.com",
+  "license": "UNLICENSED",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --publish always",
+    "dist:win": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "electron-updater": "^6.3.9",
+    "tiktok-live-connector": "^2.5.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "electron": "^36.4.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.livelobbi.bridge",
+    "productName": "LiveLobbi Bridge",
+    "artifactName": "LiveLobbi-Bridge-${version}-${os}-${arch}.${ext}",
+    "files": ["main.cjs", "core.mjs", "icons/**", "ui/**", "package.json"],
+    "directories": { "buildResources": "build" },
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "target": [{ "target": "dmg", "arch": ["universal"] }, { "target": "zip", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "dmg": {
+      "title": "LiveLobbi Bridge",
+      "artifactName": "LiveLobbi-Bridge-Mac.${ext}",
+      "background": "build/dmg-background.png",
+      "window": { "width": 640, "height": 420 },
+      "contents": [{ "x": 170, "y": 215, "type": "file" }, { "x": 470, "y": 215, "type": "link", "path": "/Applications" }]
+    },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico" },
+    "nsis": {
+      "artifactName": "LiveLobbi-Bridge-Setup.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LiveLobbi Bridge",
+      "runAfterFinish": true
+    },
+    "publish": [{ "provider": "github", "owner": "Miloxor98", "repo": "livelobbi-bridge", "releaseType": "release" }]
+  }
+}
