@@ -1,6 +1,6 @@
 // LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
 // updates itself, replaces any older Bridge, and tidies away old downloaded copies.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog } = require('electron')
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -38,7 +38,7 @@ function create() {
   else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
 }
 
-let studio = null
+let studio = null, LLKEYS = ''
 function openStudio() {
   if (studio && !studio.isDestroyed()) { studio.show(); studio.focus(); return }
   studio = new BrowserWindow({ width: 1100, height: 820, minWidth: 420, minHeight: 500, title: 'Overlay FX', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
@@ -144,6 +144,12 @@ app.whenReady().then(async () => {
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
     reveal: f => shell.showItemInFolder(f),
     openStudio,
+    // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
+    setKeys: (list, play) => {
+      const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want
+      globalShortcut.unregisterAll()
+      for (const { key, id } of list) { try { globalShortcut.register(key, () => play(id)) } catch {} }
+    },
     open: url => shell.openExternal(url === 'update' ? (UPD.url || 'https://livelobbi.com/bridge/') : url),
     blocked: () => {
       dialog.showMessageBox({ type: 'warning', title: 'LiveLobbi Bridge', message: 'Another chat bridge is already running', detail: 'Something else is using the chat connection on this computer, like an older bridge in a Terminal window. Close it, then open LiveLobbi Bridge again.' }).then(() => { quitting = true; app.quit() })
@@ -158,4 +164,5 @@ app.whenReady().then(async () => {
 })
 app.on('activate', show)
 app.on('before-quit', () => { quitting = true })
+app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('window-all-closed', e => { /* keep running in the tray */ })

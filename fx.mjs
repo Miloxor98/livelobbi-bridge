@@ -20,7 +20,9 @@ export function makeFx({ HOME, send, getUser }) {
   try { lib = JSON.parse(fs.readFileSync(LIB, 'utf8')) } catch {}
   for (const i of lib.items) if (i.state === 'converting' || i.state === 'queued') i.state = 'error'
   const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h }))
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub() }) }
+  const play = id => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true }) }
+  const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
+  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub() }); syncKeys() }
   const isDev = () => DEVS.includes(String(getUser() || '').toLowerCase())
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
@@ -108,6 +110,12 @@ export function makeFx({ HOME, send, getUser }) {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ dev: isDev(), ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
+    if (p === '/api/fx/play' && req.method === 'GET') {
+      const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
+      const it = lib.items.find(i => i.ready && (i.id === id || (nm && String(i.name).toLowerCase() === nm)))
+      if (it) play(it.id)
+      res.writeHead(it ? 200 : 404, { ...cors, 'Content-Type': 'text/plain' }); res.end(it ? 'Playing ' + it.name : 'Not found'); return true
+    }
     if (p === '/studio' || p === '/studio/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(STUDIO); return true
     }
@@ -117,10 +125,10 @@ export function makeFx({ HOME, send, getUser }) {
     req.on('end', async () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       const ok = (o = {}) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...o })) }
-      if (p === '/api/fx/play') { if (lib.items.some(i => i.id === j.id)) send({ type: 'fx', cmd: 'play', id: j.id }); return ok() }
+      if (p === '/api/fx/play') { play(j.id); return ok() }
       if (!isDev() || !fromApp(req)) { res.writeHead(403, cors); return res.end() }
       if (p === '/api/fx/pick') { const files = DESK ? await DESK.pickVideos() : []; if (files.length) add(files); return ok({ n: files.length }) }
-      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool']) if (u[k] !== undefined) it[k] = u[k] } save(); return ok() }
+      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key']) if (u[k] !== undefined) it[k] = u[k] } save(); return ok() }
       if (p === '/api/fx/delete') { const i = lib.items.findIndex(x => x.id === j.id); if (i >= 0) { const [it] = lib.items.splice(i, 1); for (const e of ['.webm', '.png']) try { fs.unlinkSync(path.join(DIR, it.id + e)) } catch {} } save(); return ok() }
       if (p === '/api/fx/retry') { const it = lib.items.find(i => i.id === j.id); if (it && it.src && fs.existsSync(it.src)) { it.state = 'queued'; it.error = ''; queue.push({ item: it, src: it.src }); next() } return ok() }
       if (p === '/api/fx/learn') { learn = !!j.on; if (learn) { learnN = 0; try { fs.appendFileSync(LEARN, JSON.stringify({ t: new Date().toISOString(), method: 'learning started', user: getUser() }) + '\n') } catch {} } return ok({ learn }) }
@@ -129,7 +137,8 @@ export function makeFx({ HOME, send, getUser }) {
     })
     return true
   }
-  setTimeout(() => send({ type: 'fxLibrary', items: pub() }), 3000)
+  setTimeout(() => { send({ type: 'fxLibrary', items: pub() }); syncKeys() }, 3000)
+  setInterval(syncKeys, 15000)  // picks up the dev login once the username is known
   return { route, onDecoded, pub, isDev }
 }
 
@@ -167,9 +176,10 @@ h1{margin:0;font-size:24px}
 .nm{font-size:16px!important;font-weight:800!important}
 .row{display:flex;gap:8px;align-items:center}
 .row>*{flex:1}
+.btn.key{min-width:120px;font-variant-numeric:tabular-nums}.btn.key.set{background:rgba(255,215,120,.16);box-shadow:inset 0 0 0 1px rgba(255,215,120,.6);color:#ffe7a8}.btn.key.rec{background:#ffd36e;color:#1a1030}.keyrow{flex-wrap:wrap}
 .rule{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px;border-radius:12px;background:rgba(255,255,255,.05)}
 .rule select{flex:1 1 150px;min-width:0}.rule input{flex:1 1 90px;min-width:0}
-.rule .x{flex:none;width:30px;height:30px;border:0;border-radius:9px;background:rgba(255,255,255,.08);color:#ffb3c2;cursor:pointer;font:800 16px Inter}
+.rule .x,.keyrow .x{flex:none;width:30px;height:30px;border:0;border-radius:9px;background:rgba(255,255,255,.08);color:#ffb3c2;cursor:pointer;font:800 16px Inter}
 .lbl{font-size:11.5px;color:#cfc6f2;text-transform:uppercase;letter-spacing:.06em}
 .empty{padding:50px 20px;text-align:center;color:#cfc6f2;border-radius:18px;background:rgba(255,255,255,.04)}
 .err{color:#ffb3c2;font-size:12px}
@@ -177,6 +187,7 @@ h1{margin:0;font-size:24px}
 </style></head><body>
 <div class="top"><div><h1>Overlay FX</h1><p>Your animations, played automatically by what happens in your LIVE. Dev preview.</p></div><span class="sp"></span><button class="btn gold" id="add">Add animations</button></div>
 <div class="learn"><i class="dot" id="ldot"></i><div><b>Battle learning</b><br><span id="ltxt">Records TikTok’s battle messages during your next battle so 2x, 3x and boosters can trigger the right overlay.</span></div><span class="sp"></span><button class="btn sm" id="lbtn">Start learning</button><button class="btn sm" id="lshow" hidden>Show the file</button></div>
+<div class="learn"><div><b>Keys and Stream Deck</b><br><span>Give any animation a key, then press it anytime, even while TikTok LIVE Studio is in front. On a Stream Deck, use the Hotkey action with the same keys, or the Website action with the controller link (turn on GET request in background). F13 to F24 are great Stream Deck keys since no app uses them.</span></div></div>
 <div id="list"></div>
 <script>
 if(/Mac/.test(navigator.platform))document.body.classList.add('mac')
@@ -196,6 +207,30 @@ function ruleHTML(r,i){
   if(r.on==='battleWord')extra='<input type="text" data-k="word" placeholder="Word, like glove" value="'+esc(r.word||'')+'">'
   return '<div class="rule" data-i="'+i+'"><select data-k="on">'+o+'</select>'+extra+'<button class="x" data-del="'+i+'" title="Remove">&#215;</button></div>'
 }
+const IS_MAC=/Mac/.test(navigator.platform)
+function pretty(k){return String(k).split('+').map(p=>p==='CommandOrControl'?(IS_MAC?'Cmd':'Ctrl'):p==='Alt'?(IS_MAC?'Option':'Alt'):p).join(' + ')}
+function accel(e){
+  const k=e.key;if(['Shift','Control','Alt','Meta'].includes(k))return ''
+  let main=''
+  if(/^F([1-9]|1[0-9]|2[0-4])$/.test(k))main=k
+  else if(e.code&&/^Key[A-Z]$/.test(e.code))main=e.code.slice(3)
+  else if(e.code&&/^Digit[0-9]$/.test(e.code))main=e.code.slice(5)
+  else if(e.code&&/^Numpad[0-9]$/.test(e.code))main='num'+e.code.slice(6)
+  else main={ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',' ':'Space',Enter:'Return',Tab:'Tab',Home:'Home',End:'End',PageUp:'PageUp',PageDown:'PageDown',Insert:'Insert',Delete:'Delete'}[k]||''
+  if(!main)return ''
+  const mods=[];if(e.metaKey||e.ctrlKey)mods.push('CommandOrControl');if(e.altKey)mods.push('Alt');if(e.shiftKey)mods.push('Shift')
+  if(!mods.length&&!/^F/.test(main))return 'needmod'
+  return mods.concat(main).join('+')
+}
+let rec=null
+document.addEventListener('keydown',e=>{
+  if(!rec)return;e.preventDefault();e.stopPropagation()
+  if(e.key==='Escape'){rec.btn.textContent=rec.it.key?pretty(rec.it.key):'Set a key';rec.btn.classList.remove('rec');rec=null;return}
+  const a=accel(e);if(!a)return
+  if(a==='needmod'){rec.btn.textContent='Add Shift, Ctrl/Cmd or Option, or use F13 to F24';return}
+  const dup=S.items.find(x=>x!==rec.it&&x.key===a);if(dup){dup.key='';queueSave(dup)}
+  rec.it.key=a;queueSave(rec.it);const c=rec.btn.closest('.card');rec=null;c.outerHTML=card(S.items.find(x=>x.id===c.dataset.id));if(dup)render(true)
+},true)
 function card(it){
   const pv=it.ready?'<img src="/ov/'+it.id+'.png" alt="" data-vid="/ov/'+it.id+'.webm">':'<span class="st">'+(it.state==='error'?'Could not convert':it.state==='queued'?'Waiting':'Shrinking '+(it.progress||0)+'%')+'</span>'+(it.state==='converting'?'<div class="bar"><i style="width:'+(it.progress||0)+'%"></i></div>':'')
   const rules=(it.rules&&it.rules.length?it.rules:[]).map(ruleHTML).join('')
@@ -204,11 +239,12 @@ function card(it){
    +'<div class="lbl">Plays when</div>'+(rules||'<div class="err" style="color:#cfc6f2">No rule yet, it only plays when you tap it.</div>')+'<button class="btn sm" data-addrule>Add a rule</button>'
    +'<div class="row"><label><span class="lbl">Where</span><select data-f="place">'+PLACE.map(([v,l])=>'<option value="'+v+'"'+(it.place===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label><label><span class="lbl">Size %</span><input type="number" data-f="size" min="20" max="150" value="'+(it.size||100)+'"></label></div>'
    +'<div class="row"><label><span class="lbl">Volume</span><input type="number" data-f="vol" min="0" max="100" value="'+(it.vol??80)+'"></label><label><span class="lbl">Priority 1-5</span><input type="number" data-f="prio" min="1" max="5" value="'+(it.prio||3)+'"></label><label><span class="lbl">Wait sec</span><input type="number" data-f="cool" min="0" max="600" value="'+(it.cool??10)+'"></label></div>'
+   +'<div class="lbl">Key to play it</div><div class="row keyrow"><button class="btn sm key'+(it.key?' set':'')+'" data-rec>'+(it.key?esc(pretty(it.key)):'Set a key')+'</button>'+(it.key?'<button class="x" data-clearkey title="Remove key">&#215;</button>':'')+'<button class="btn sm" data-copy>Stream Deck link</button></div>'
    +'<div class="row"><button class="btn sm gold" data-play'+(it.ready?'':' disabled')+'>Play on stream</button><button class="btn sm red" data-delete>Delete</button><span class="saved">Saved</span></div></div></div>'
 }
-function render(){
+function render(force){
   const focus=document.activeElement&&document.activeElement.closest('.card')
-  if(focus)return
+  if((focus||rec)&&!force)return
   $('#list').innerHTML=S.items.length?'<div class="grid">'+S.items.map(card).join('')+'</div>':'<div class="empty">Add your animation files (MOV, MP4 or WebM). The Bridge shrinks each one to a small see-through video. Names like X2, Snipe, Glove, Follow or “Matt 40” get a rule automatically.</div>'
   document.querySelectorAll('.pv img[data-vid]').forEach(im=>{const pv=im.parentElement;pv.onmouseenter=()=>{if(pv.querySelector('video'))return;const v=document.createElement('video');v.src=im.dataset.vid;v.muted=true;v.loop=true;v.playsInline=true;im.hidden=true;pv.appendChild(v);v.play().catch(()=>{})};pv.onmouseleave=()=>{const v=pv.querySelector('video');if(v)v.remove();im.hidden=false}})
 }
@@ -233,6 +269,9 @@ $('#list').addEventListener('click',async e=>{
   const d=e.target.closest('[data-del]');if(d){it.rules.splice(+d.dataset.del,1);c.outerHTML=card(it);queueSave(it)}
   if(e.target.closest('[data-play]'))post('/api/fx/play',{id:it.id})
   if(e.target.closest('[data-retry]')){await post('/api/fx/retry',{id:it.id});load()}
+  const rb=e.target.closest('[data-rec]');if(rb){if(rec){rec.btn.classList.remove('rec');rec.btn.textContent=rec.it.key?pretty(rec.it.key):'Set a key'}rec={it,btn:rb};rb.classList.add('rec');rb.textContent='Press keys now, Esc to cancel'}
+  if(e.target.closest('[data-clearkey]')){it.key='';queueSave(it);c.outerHTML=card(it)}
+  const cp=e.target.closest('[data-copy]');if(cp){const u=location.origin+'/api/fx/play?name='+encodeURIComponent(it.name);try{await navigator.clipboard.writeText(u);cp.textContent='Copied'}catch{cp.textContent=u}setTimeout(()=>cp.textContent='Stream Deck link',2000)}
   const del=e.target.closest('[data-delete]');if(del){if(del.dataset.arm){await post('/api/fx/delete',{id:it.id});S.items=S.items.filter(x=>x!==it);render()}else{del.dataset.arm=1;del.textContent='Tap again to delete';setTimeout(()=>{del.dataset.arm='';del.textContent='Delete'},2500)}}
 })
 $('#add').onclick=async()=>{await post('/api/fx/pick');load()}
