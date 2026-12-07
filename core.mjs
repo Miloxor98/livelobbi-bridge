@@ -143,7 +143,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     say('   Bridge turned off. Bye!'); setTimeout(() => DESK ? DESK.quit() : process.exit(0), 300); return
   }
-  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check'].includes(url.pathname)) {
+  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check', '/api/float'].includes(url.pathname)) {
     let body = ''
     req.on('data', d => { body += d; if (body.length > 2000) req.destroy() })
     req.on('end', () => {
@@ -153,6 +153,7 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
+      if (url.pathname === '/api/float' && DESK.float) DESK.float(!!j.on)
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
       else if (url.pathname === '/api/open' && /^control(#[a-z]+)?$/.test(j.url || '')) DESK.openControl((j.url.split('#')[1]) || '')
       else if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
@@ -168,6 +169,7 @@ const server = http.createServer((req, res) => {
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
   if (url.pathname === '/studio' || url.pathname === '/studio/') return sitePage('/bridge-ui/fx.html', FX.STUDIO, res)
+  if (url.pathname === '/float') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(FLOAT_HTML) }
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
     return res.end(page())
@@ -505,6 +507,41 @@ server.on('listening', () => {
 server.listen(PORT)
 
 // ---------- the setup page (shown in the browser) ----------
+const FLOAT_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LiveLobbi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;font-family:Inter,system-ui,sans-serif;user-select:none}
+.bar{position:fixed;inset:4px;border-radius:26px;background:linear-gradient(180deg,rgba(40,26,78,.96),rgba(16,10,34,.96));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0}
+.grip{-webkit-app-region:drag;width:100%;display:flex;flex-direction:column;align-items:center;gap:6px;padding-bottom:4px;cursor:grab}
+.grip img{width:34px;height:34px;border-radius:9px}
+.dot{width:9px;height:9px;border-radius:50%;background:#ff5a6e;box-shadow:0 0 8px #ff5a6e}.dot.live{background:#3ee98a;box-shadow:0 0 8px #3ee98a}.dot.wait{background:#ffd36b;box-shadow:0 0 8px #ffd36b}
+button{-webkit-app-region:no-drag;width:64px;border:0;border-radius:16px;padding:8px 0 6px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font:800 10px Inter,system-ui,sans-serif;letter-spacing:.01em}
+button:hover{background:rgba(255,255,255,.16)}
+button img{width:30px;height:30px;object-fit:contain}
+button.gold{background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1800}
+button.on{box-shadow:inset 0 0 0 2px #3ee98a}
+button[hidden]{display:none}
+</style></head><body><div class="bar">
+<div class="grip" title="Drag to move"><img src="/ui/mark.png" alt=""><i class="dot" id="dot"></i></div>
+<button class="gold" id="cc" title="Control Center"><img src="/ui/i_pad.webp" alt="">Controls</button>
+<button id="test" title="Try a test"><img src="/ui/e_sparkle.webp" alt=""><span>Test</span></button>
+<button id="games" title="Your games"><img src="/ui/e_laptop.webp" alt="">Games</button>
+<button id="upd" title="A new Bridge is out" hidden><img src="/ui/e_download.webp" alt="">Update</button>
+<button id="full" title="Back to the full Bridge window"><img src="/ui/e_desktop.webp" alt="">Full</button>
+</div><script>
+const $=s=>document.querySelector(s),post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).catch(()=>{})
+let S={}
+async function poll(){try{S=await (await fetch('/api/state',{cache:'no-store'})).json()}catch{return}
+  $('#dot').className='dot'+(S.state==='live'?' live':S.state==='connecting'?' wait':'');$('#dot').title=S.state==='live'?'LIVE and connected':'Not LIVE right now'
+  $('#test').classList.toggle('on',!!S.test);$('#test span').textContent=S.test?'Stop':'Test'
+  const u=S.desk&&S.desk.update;$('#upd').hidden=!(u&&(u.state==='ready'||u.state==='manual'))}
+$('#cc').onclick=()=>post('/api/open',{url:'control'})
+$('#test').onclick=async()=>{await post('/api/test');poll()}
+$('#games').onclick=()=>post('/api/open',{url:'https://livelobbi.com/app/'})
+$('#upd').onclick=()=>S.desk&&S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')
+$('#full').onclick=()=>post('/api/float',{on:false})
+poll();setInterval(poll,3000)
+</script></body></html>`
 const PAGE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LiveLobbi Bridge</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Fredoka:wght@600;700&display=swap">
@@ -562,7 +599,7 @@ label.f{font-size:13px;color:#ddd6f5}
 .note{font-size:12px;color:#cfc6f2;text-align:center}
 </style></head><body><div class="app">
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
-<div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
+<div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button id="updH" title="How to update" aria-label="How to update" style="background:none;border:0;color:inherit;font:800 12px Inter;text-decoration:underline;cursor:pointer;padding:4px">How</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
   <form id="f"><h1 style="margin-top:0">Connect your LIVE</h1><p style="margin:0 0 6px;color:#ddd6f5">Type your TikTok @. Your games and LobbiView get your chat, gifts and likes from here.</p>
   <label class="f" for="u">Your TikTok @</label><div class="in"><span>@</span><input id="u" autocomplete="off" spellcheck="false" placeholder="yourname" required></div>
@@ -571,7 +608,7 @@ label.f{font-size:13px;color:#ddd6f5}
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
-  <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button>
+  <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
   <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
@@ -603,7 +640,7 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
-    $('#ccb').hidden=!s.desk
+    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
@@ -623,6 +660,8 @@ $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
 $('#ccb').onclick=()=>post('/api/open',{url:'control'})
+$('#fltb').onclick=()=>post('/api/float',{on:true})
+$('#updH').onclick=e=>{e.stopPropagation();S.desk?post('/api/open',{url:'https://livelobbi.com/bridge/#update'}):window.open('https://livelobbi.com/bridge/#update','_blank')}
 $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}

@@ -65,6 +65,24 @@ function openControl(tab) {
   studio.on('move', soon); studio.on('resize', soon); studio.on('maximize', keep); studio.on('unmaximize', keep); studio.on('close', keep)
   studio.loadURL(url)
 }
+// ---------- float mode: a small always-on-top bar with the buttons you use most ----------
+let flt = null
+const FLTF = () => path.join(app.getPath('userData'), 'float-window.json')
+function openFloat() {
+  if (flt && !flt.isDestroyed()) { flt.show(); return }
+  let b = { width: 84, height: 450 }; try { b = Object.assign(b, JSON.parse(fs.readFileSync(FLTF(), 'utf8'))) } catch {}
+  flt = new BrowserWindow({ ...b, width: 84, height: 450, frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
+    title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
+  flt.setAlwaysOnTop(true, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  flt.webContents.setUserAgent(flt.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
+  flt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const keep = () => { try { if (!flt.isDestroyed()) { const [x, y] = flt.getPosition(); fs.writeFileSync(FLTF(), JSON.stringify({ x, y })) } } catch {} }
+  flt.on('moved', keep); flt.on('closed', () => { flt = null })
+  flt.loadURL('http://localhost:' + port + '/float')
+  if (win && !win.isDestroyed()) win.hide()
+}
+function closeFloat() { if (flt && !flt.isDestroyed()) flt.close(); flt = null; show() }
+
 const WINF = path.join(app.getPath('userData'), 'control-window.json')
 function winBounds() {
   const def = { width: 1240, height: 860 }
@@ -86,6 +104,7 @@ function makeTray() {
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open LiveLobbi Bridge', click: show },
     { label: 'Control Center', click: () => openControl('') },
+    { label: flt && !flt.isDestroyed() ? 'Full window' : 'Float mode', click: () => flt && !flt.isDestroyed() ? closeFloat() : openFloat() },
     { label: 'Open my games', click: () => shell.openExternal('https://livelobbi.com/app/') },
     { type: 'separator' },
     { label: 'Open when my computer starts', type: 'checkbox', checked: login(), click: i => setLogin(i.checked) },
@@ -196,6 +215,7 @@ app.whenReady().then(async () => {
     reveal: f => shell.showItemInFolder(f),
     openStudio,
     openControl,
+    float: on => on ? openFloat() : closeFloat(),
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
       const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want
