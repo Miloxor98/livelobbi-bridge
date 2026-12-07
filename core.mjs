@@ -63,7 +63,9 @@ async function proxy(url, res) {
   let p = url.pathname
   if (p.endsWith('/')) p += 'index.html'
   if (!path.extname(p)) { res.writeHead(301, { Location: url.pathname + '/' + url.search }); return res.end() }
-  const isPage = /\.(html|js|json|css)$/.test(p)
+  const isPage = /\.(html|js|json|css|txt)$/.test(p)
+  // the version file is how stream sources notice a new LiveLobbi: never keep an old copy
+  if (p === '/assets/build.txt') cache.delete(p)
   const hit = cache.get(p)
   if (hit && (!isPage || Date.now() - hit.t < 60000)) { res.writeHead(200, { 'Content-Type': hit.type, 'Cache-Control': 'no-cache' }); return res.end(hit.buf) }
   try {
