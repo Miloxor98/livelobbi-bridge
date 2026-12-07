@@ -1,0 +1,235 @@
+// Song Requests: chat asks for songs and votes to skip on the streamer's own Spotify.
+// Each streamer connects their own free Spotify developer app (Spotify only lets small apps have 5 users),
+// so the login stays on this computer: ~/.livelobbi/songs.json. LiveLobbi never sees it.
+import fs from 'fs'
+import path from 'path'
+import crypto from 'crypto'
+
+const API = 'https://api.spotify.com/v1'
+const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
+export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
+const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15 }
+
+export function makeSongs({ HOME, send, gifts }) {
+  const FILE = path.join(HOME, 'songs.json')
+  let S = {}; try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
+  S.opts = Object.assign({}, DEF, S.opts || {}); S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
+  const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(S), { mode: 0o600 }) } catch {} }
+  let token = '', tokenUntil = 0, pkce = null, me = '', err = '', player = null, playerAt = 0, sentFor = '', now = null, votes = new Set(), votesFor = '', lastPush = ''
+
+  // ---------- login (PKCE: no secret needed) ----------
+  const b64 = b => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  function authUrl() {
+    if (!S.clientId) return ''
+    const verifier = b64(crypto.randomBytes(48)), state = b64(crypto.randomBytes(16))
+    pkce = { verifier, state, at: Date.now() }
+    const q = new URLSearchParams({ client_id: S.clientId, response_type: 'code', redirect_uri: REDIRECT, scope: SCOPES, state, code_challenge_method: 'S256', code_challenge: b64(crypto.createHash('sha256').update(verifier).digest()) })
+    return 'https://accounts.spotify.com/authorize?' + q
+  }
+  async function tokenCall(form) {
+    const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form), signal: AbortSignal.timeout(10000) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error_description || j.error || 'Spotify said no (' + r.status + ')')
+    token = j.access_token; tokenUntil = Date.now() + (j.expires_in || 3600) * 1000 - 60000
+    if (j.refresh_token) { S.refresh = j.refresh_token; save() }
+  }
+  async function callback(q) {
+    if (q.get('error')) throw new Error(q.get('error') === 'access_denied' ? 'You pressed Cancel on Spotify. Try Connect again.' : q.get('error'))
+    if (!pkce || q.get('state') !== pkce.state || Date.now() - pkce.at > 15 * 60000) throw new Error('This login link expired. Press Connect Spotify again.')
+    await tokenCall({ grant_type: 'authorization_code', code: q.get('code') || '', redirect_uri: REDIRECT, client_id: S.clientId, code_verifier: pkce.verifier })
+    pkce = null; err = ''; await who(); emit(true)
+  }
+  async function auth() {
+    if (token && Date.now() < tokenUntil) return token
+    if (!S.refresh || !S.clientId) throw new Error('not connected')
+    try { await tokenCall({ grant_type: 'refresh_token', refresh_token: S.refresh, client_id: S.clientId }) }
+    catch (e) { if (/invalid_grant|revoked|refresh/i.test(e.message)) { S.refresh = ''; save() } throw e }
+    return token
+  }
+  async function sp(method, p, body) {
+    const t = await auth()
+    const r = await fetch(API + p, { method, headers: { Authorization: 'Bearer ' + t, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10000) })
+    if (r.status === 204) return null
+    const j = await r.json().catch(() => null)
+    if (!r.ok) {
+      const m = j?.error?.message || ''
+      if (r.status === 404 && /device/i.test(m + p)) throw new Error('Open Spotify and start playing something first')
+      if (r.status === 403 && /premium/i.test(m)) throw new Error('Spotify Premium is needed to control playback')
+      if (r.status === 403) throw new Error('Spotify blocked this. Check that your account is added under User Management in your Spotify app')
+      if (r.status === 429) throw new Error('Spotify asked us to slow down. Requests pause for a minute')
+      throw new Error(m || 'Spotify error ' + r.status)
+    }
+    return j
+  }
+  async function who() { try { const j = await sp('GET', '/me'); me = j?.display_name || j?.id || '' } catch {} }
+
+  // ---------- requests ----------
+  const T = t => t && { id: t.id, uri: t.uri, name: t.name, artist: (t.artists || []).map(a => a.name).join(', '), art: (t.album?.images || []).slice(-2)[0]?.url || t.album?.images?.[0]?.url || '', ms: t.duration_ms || 0, explicit: !!t.explicit }
+  const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
+  const person = u => ({ id: uid(u), name: u?.name || u?.handle || 'someone', handle: u?.handle || '', avatar: u?.avatar || '' })
+  const toast = (kind, text, u, song) => send({ type: 'songs', toast: { kind, text, user: u ? person(u) : null, song: song || null, at: Date.now() } })
+  const blockedWords = () => String(S.opts.blocked || '').toLowerCase().split(/[,\n]/).map(s => s.trim()).filter(Boolean)
+  const allowed = u => {
+    const w = S.opts.who
+    if (u?.mod || u?.me) return true
+    if (w === 'followers') return !!u?.fol
+    if (w === 'fans') return !!(u?.fan || u?.sub)
+    if (w === 'gift') return (S.credits[uid(u)] || 0) > 0
+    return true
+  }
+  const needWord = () => ({ followers: 'Follow first to request songs', fans: 'Join the fan club to request songs', gift: 'Send a ' + (S.opts.gift || 'gift') + ' to request a song' })[S.opts.who] || ''
+
+  async function find(q) {
+    const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
+    if (id) return T(await sp('GET', '/tracks/' + id))
+    const j = await sp('GET', '/search?' + new URLSearchParams({ q: q.slice(0, 120), type: 'track', limit: '5' }))
+    const items = j?.tracks?.items || []
+    // clean version first when explicit songs are off
+    return T((!S.opts.explicit && items.find(t => !t.explicit)) || items[0])
+  }
+  async function request(u, q, test) {
+    const o = S.opts
+    if (!S.refresh) return toast('nope', 'Song requests are not connected yet', u)
+    if (!o.on) return toast('nope', 'Song requests are paused right now', u)
+    if (!q) return toast('nope', 'Type ' + o.cmd + ' and a song name', u)
+    if (!test && !allowed(u)) return toast('nope', needWord(), u)
+    const mine = S.list.filter(r => r.by.id === uid(u)).length
+    if (!test && !u?.me && mine >= (+o.perUser || 2)) return toast('nope', 'You already have ' + mine + ' in line. Wait for one to play', u)
+    if (S.list.length >= (+o.queueMax || 25)) return toast('nope', 'The song line is full', u)
+    let t; try { t = await find(q) } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
+    if (!t) return toast('nope', 'No song found for "' + q.slice(0, 40) + '"', u)
+    if (t.explicit && !o.explicit) return toast('nope', 'Only clean songs. No clean version of ' + t.name, u, t)
+    if (t.ms > (+o.maxMin || 7) * 60000) return toast('nope', t.name + ' is too long', u, t)
+    const bw = blockedWords(), hay = (t.name + ' ' + t.artist).toLowerCase()
+    if (bw.some(w => hay.includes(w))) return toast('nope', 'That song is blocked', u, t)
+    if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
+    if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
+    const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
+    S.list.push(r); save()
+    toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + S.list.length + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
+    emit(true); pump()
+  }
+  async function skip(why) {
+    try { await sp('POST', '/me/player/next'); votes = new Set(); toast('skip', why || 'Skipped', null, now); setTimeout(pump, 1200) } catch (e) { err = e.message; emit() }
+  }
+
+  // ---------- chat and gifts ----------
+  function onEvent(ev) {
+    if (!ev || ev.type === 'songs' || !S.refresh) return
+    if (ev.type === 'gift' && ev.user) {
+      const g = String(ev.gift || '').toLowerCase(), o = S.opts
+      if (o.who === 'gift' && (!o.gift || o.gift === 'any' || g === String(o.gift).toLowerCase())) { const k = uid(ev.user); S.credits[k] = (S.credits[k] || 0) + (Number(ev.count) || 1); save(); toast('credit', 'can request ' + S.credits[k] + ' song' + (S.credits[k] > 1 ? 's' : '') + '. Type ' + o.cmd + ' and a song', ev.user) }
+      if (o.skipGift && g === String(o.skipGift).toLowerCase() && now) skip(ev.user.name + ' skipped with a ' + ev.gift)
+    }
+    if (ev.type !== 'chat') return
+    const text = String(ev.text || '').trim(), low = text.toLowerCase(), cmd = String(S.opts.cmd || '!sr').toLowerCase(), u = ev.user || {}
+    if (low === cmd || low.startsWith(cmd + ' ')) return request(u, text.slice(cmd.length).trim(), ev.test)
+    if (low === '!skip') {
+      if (!now) return
+      if ((u.mod || u.me) && S.opts.modSkip) return skip((u.name || 'A mod') + ' skipped')
+      if (!(+S.opts.skipVotes)) return
+      votes.add(uid(u)); const need = +S.opts.skipVotes
+      if (votes.size >= need) return skip('Chat voted to skip')
+      toast('vote', 'voted to skip (' + votes.size + '/' + need + ')', u); emit(true)
+    }
+    if (low === '!wrongsong') {
+      const i = S.list.map(r => r.by.id === uid(u) && !r.sent).lastIndexOf(true)
+      if (i >= 0) { const [r] = S.list.splice(i, 1); save(); toast('nope', 'took back ' + r.name, u, r); emit(true) }
+    }
+    if (low === '!song' && now) toast('now', 'Now playing ' + now.name + ' by ' + now.artist, u, now)
+  }
+
+  // ---------- keep Spotify's queue fed: the next request goes in when the current song is almost over ----------
+  let busy = false
+  async function pump() {
+    if (busy || !S.refresh) return; busy = true
+    try {
+      const p = await sp('GET', '/me/player')
+      player = p; playerAt = Date.now(); err = ''
+      const it = p && p.item && p.item.type === 'track' ? T(p.item) : null
+      if (it && it.id !== now?.id) {
+        const req = S.list.find(r => r.sent && r.id === it.id) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
+        now = { ...it, by: req ? req.by : null }
+        if (req && S.list.includes(req)) { S.list.splice(S.list.indexOf(req), 1); S.played = [{ id: req.id, by: req.by, at: Date.now() }].concat(S.played || []).slice(0, 30); save() }
+        if (votesFor !== it.id) { votes = new Set(); votesFor = it.id }
+      } else if (!it) now = null
+      const left = it ? it.ms - (p.progress_ms || 0) : 0
+      const nxt = S.list.find(r => r.ok && !r.sent)
+      if (p && p.is_playing && it && nxt && left < (+S.opts.lead || 15) * 1000 && sentFor !== it.id) {
+        await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: nxt.uri }))
+        nxt.sent = true; sentFor = it.id; save()
+      }
+    } catch (e) { if (e.message !== 'not connected') err = e.message }
+    busy = false; emit()
+  }
+  setInterval(() => { if (!S.refresh) return; const left = player?.item ? player.item.duration_ms - (player.progress_ms || 0) - (Date.now() - playerAt) : 1e9; if (left < 25000 || Date.now() - playerAt > 5000) pump() }, 2500)
+
+  // ---------- what the overlay and controls see ----------
+  const pub = () => ({ connected: !!S.refresh, hasApp: !!S.clientId, clientId: S.clientId ? S.clientId.slice(0, 6) + '...' : '', account: me, error: err, opts: S.opts,
+    now: now && { ...now, progress: player?.progress_ms || 0, playing: !!player?.is_playing, at: playerAt }, list: S.list.slice(0, 50), votes: votes.size, redirect: REDIRECT })
+  function emit(force) {
+    const s = pub(), k = JSON.stringify([s.connected, s.now && s.now.id, s.now && s.now.playing, s.list.map(r => r.key + r.ok + r.sent), s.votes, s.opts, s.error])
+    if (!force && k === lastPush && Date.now() - (emit.t || 0) < 10000) return
+    lastPush = k; emit.t = Date.now(); send({ type: 'songs', state: s })
+  }
+
+  async function act(j) {
+    const i = S.list.findIndex(r => r.key === j.key)
+    if (j.do === 'approve' && i >= 0) S.list[i].ok = true
+    if (j.do === 'remove' && i >= 0 && !S.list[i].sent) S.list.splice(i, 1)
+    if (j.do === 'top' && i >= 0 && !S.list[i].sent) S.list.unshift(S.list.splice(i, 1)[0])
+    if (j.do === 'clear') S.list = S.list.filter(r => r.sent)
+    if (j.do === 'skip') await skip('Skipped by the host')
+    if (j.do === 'pause') await sp('PUT', '/me/player/pause').catch(e => { err = e.message })
+    if (j.do === 'play') await sp('PUT', '/me/player/play').catch(e => { err = e.message })
+    if (j.do === 'test') {
+      const fake = { id: 'test' + Math.floor(Math.random() * 99), name: ['nova.kid', 'halo_queen', 'zay', 'mia22'][Math.floor(Math.random() * 4)], test: true }
+      fake.handle = fake.name
+      if (S.refresh) await request(fake, j.q || ['Blinding Lights', 'Espresso', 'Love Galore', 'golden hour', 'Kill Bill'][Math.floor(Math.random() * 5)], true)
+      else toast('added', 'added Blinding Lights (#1)', fake, { name: 'Blinding Lights', artist: 'The Weeknd', art: '' })
+    }
+    save(); emit(true); pump()
+  }
+
+  // ---------- http ----------
+  const OK_ORIGIN = new RegExp('^(https://(www\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
+  function route(url, req, res, cors) {
+    const p = url.pathname
+    if (p === '/spotify/callback') {
+      callback(url.searchParams).then(() => page(res, true, 'Spotify is connected' + (me ? ' as ' + me : '') + '. You can close this tab and go back to LiveLobbi.'))
+        .catch(e => page(res, false, e.message))
+      return true
+    }
+    if (!p.startsWith('/api/songs')) return false
+    // only LiveLobbi pages (or the Bridge itself) may touch your Spotify
+    const origin = String(req.headers.origin || '')
+    if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }
+    const ok = o => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    if (p === '/api/songs' && req.method === 'GET') { ok(pub()); return true }
+    if (p === '/api/songs/auth' && req.method === 'GET') { ok({ url: authUrl() }); return true }
+    if (req.method !== 'POST') { res.writeHead(405, cors); res.end(); return true }
+    let body = ''
+    req.on('data', d => { body += d; if (body.length > 20000) req.destroy() })
+    req.on('end', async () => {
+      let j = {}; try { j = JSON.parse(body || '{}') } catch {}
+      try {
+        if (p === '/api/songs/config') {
+          if (typeof j.clientId === 'string') { const c = j.clientId.trim(); if (c && !/^[a-f0-9]{32}$/i.test(c)) return ok({ ok: false, error: 'That does not look like a Client ID. It is 32 letters and numbers.' }); if (c !== S.clientId) { S.clientId = c; S.refresh = ''; token = '' } }
+          if (j.opts && typeof j.opts === 'object') for (const k in DEF) if (k in j.opts) S.opts[k] = typeof DEF[k] === 'number' ? Math.max(0, +j.opts[k] || 0) : typeof DEF[k] === 'boolean' ? !!j.opts[k] : String(j.opts[k]).slice(0, 400)
+          save(); emit(true); return ok({ ok: true, state: pub() })
+        }
+        if (p === '/api/songs/logout') { S.refresh = ''; token = ''; me = ''; now = null; save(); emit(true); return ok({ ok: true }) }
+        if (p === '/api/songs/act') { await act(j); return ok({ ok: true, state: pub() }) }
+        res.writeHead(404, cors); res.end()
+      } catch (e) { ok({ ok: false, error: e.message }) }
+    })
+    return true
+  }
+  function page(res, good, msg) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LiveLobbi + Spotify</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#120d24;color:#f3efff;font:600 18px system-ui,sans-serif;text-align:center;padding:20px"><div><div style="width:84px;height:84px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:${good ? '#1ed760' : '#ff6b8a'};color:#0b2a14;font:800 44px system-ui">${good ? '&#10003;' : '!'}</div><h1 style="margin:0 0 10px;font-size:26px">${good ? 'Connected' : 'Not connected yet'}</h1><p style="max-width:420px;color:#cfc6f2;line-height:1.5">${String(msg).replace(/[<>&]/g, '')}</p></div></body>`)
+  }
+
+  if (S.refresh) { who(); setTimeout(pump, 1500) }
+  return { onEvent, route, state: pub }
+}
