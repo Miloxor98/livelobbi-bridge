@@ -118,6 +118,11 @@ const server = http.createServer((req, res) => {
       return
     }
   }
+  // TikTok's full gift list for this room (name, coins, picture), so pickers can offer every gift
+  if (url.pathname === '/api/gifts') {
+    res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
+    return res.end(JSON.stringify({ gifts: GIFTS }))
+  }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
     return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
@@ -315,6 +320,19 @@ function setState(st, err = '') {
   state = st; lastError = err
   send({ type: st === 'live' ? 'connected' : 'disconnected', username, state: st === 'live' ? 'live' : 'connecting' })
 }
+// ---------- gift catalog: fetched once per connection, kept on disk so it is there offline too ----------
+const GIFT_FILE = path.join(HOME, 'gifts.json')
+let GIFTS = []; try { GIFTS = JSON.parse(fs.readFileSync(GIFT_FILE, 'utf8')) || [] } catch {}
+async function loadGifts(c) {
+  try {
+    const raw = await c.fetchAvailableGifts(); if (!Array.isArray(raw) || !raw.length) return
+    const seen = new Set(), out = []
+    for (const g of raw) { const name = String(g?.name || '').trim(), coins = Number(g?.diamond_count ?? g?.diamondCount ?? 0), img = (g?.image?.url_list || g?.image?.urlList || [])[0] || (g?.icon?.url_list || [])[0] || ''
+      if (!name || seen.has(name.toLowerCase())) continue; seen.add(name.toLowerCase()); out.push({ name, coins, img }) }
+    out.sort((a, b) => a.coins - b.coins || a.name.localeCompare(b.name)); GIFTS = out
+    try { fs.writeFileSync(GIFT_FILE, JSON.stringify(out)) } catch {}
+  } catch {}
+}
 function startLive() {
   clearTimeout(retryT)
   const my = ++gen
@@ -412,6 +430,7 @@ function startLive() {
   on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
+    .then(st => { if (my === gen) loadGifts(c); return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
