@@ -19,7 +19,7 @@ export function makeFx({ HOME, send, getUser }) {
   let lib = { items: [] }
   try { lib = JSON.parse(fs.readFileSync(LIB, 'utf8')) } catch {}
   for (const i of lib.items) if (i.state === 'converting' || i.state === 'queued') i.state = 'error'
-  const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout }))
+  const pub = () => lib.items.filter(i => i.ready).map(({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout, x, y, loop, loopN }) => ({ id, name, rules, place, size, vol, prio, cool, dur, w, h, fin, fout, x, y, loop, loopN }))
   const syncSound = () => { try { const L = globalThis.LLD; if (L && L.setSoundWindow) L.setSoundWindow(isDev() && (lib.sound || 'computer') === 'computer' && lib.items.some(i => i.ready), getUser()) } catch {} }
   const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
@@ -127,10 +127,11 @@ export function makeFx({ HOME, send, getUser }) {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       const ok = (o = {}) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...o })) }
       if (p === '/api/fx/play') { play(j.id, j.prio); return ok() }
+      if (p === '/api/fx/stop') { send({ type: 'fx', cmd: 'stop', id: j.id || '' }); return ok() }
       if (p === '/api/fx/blocked') { soundBlocked = !!j.on; return ok() }
       if (!isDev() || !fromApp(req)) { res.writeHead(403, cors); return res.end() }
       if (p === '/api/fx/pick') { const files = DESK ? await DESK.pickVideos() : []; if (files.length) add(files); return ok({ n: files.length }) }
-      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key', 'fin', 'fout']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound
+      if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key', 'fin', 'fout', 'x', 'y', 'loop', 'loopN']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound
         // MVP people: an exact TikTok profile, the overlays linked to them, and the play order when several fire together
         if (Array.isArray(j.people)) lib.people = j.people.slice(0, 50).map(p => ({ id: String(p.id || ''), who: String(p.who || '').replace(/^@/, '').trim().toLowerCase().slice(0, 40), on: p.on !== false,
           links: (Array.isArray(p.links) ? p.links : []).slice(0, 12).map(l => ({ id: String(l.id || ''), when: ['join', 'gift', 'mvp', 'chat', 'follow', 'share', 'any'].includes(l.when) ? l.when : 'join' })) }))
