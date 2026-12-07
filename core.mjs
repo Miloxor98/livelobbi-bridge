@@ -156,6 +156,7 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/float' && DESK.float) DESK.float(!!j.on)
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
       else if (url.pathname === '/api/open' && /^control(#[a-z]+)?$/.test(j.url || '')) DESK.openControl((j.url.split('#')[1]) || '')
+      else if (url.pathname === '/api/open' && j.url === 'lobbiview' && DESK.openLobbiView) DESK.openLobbiView(username)
       else if (url.pathname === '/api/open' && (j.url === 'update' || /^https:\/\/livelobbi\.com\//.test(j.url || ''))) DESK.open(j.url)
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     })
@@ -184,7 +185,7 @@ const server = http.createServer((req, res) => {
     try { const buf = fs.readFileSync(f); res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'max-age=86400' }); return res.end(buf) } catch {}
   }
   // LiveLobbi games load through the Bridge (http://localhost:8787/play/...) so the browser never blocks the chat connection
-  if (/^\/(play|assets)\//.test(url.pathname)) return proxy(url, res)
+  if (/^\/(play|assets|lobbiview)\//.test(url.pathname)) return proxy(url, res)
   res.writeHead(404, cors); res.end('Not found')
 })
 
@@ -522,9 +523,10 @@ button.gold{background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1800}
 button.on{box-shadow:inset 0 0 0 2px #3ee98a}
 button[hidden]{display:none}
 </style></head><body><div class="bar">
-<div class="grip" title="Drag to move"><img src="/ui/mark.png" alt=""><i class="dot" id="dot"></i></div>
+<div class="grip" title="Drag to move"><img src="/ui/mark.webp" alt=""><i class="dot" id="dot"></i></div>
 <button class="gold" id="cc" title="Control Center"><img src="/ui/i_pad.webp" alt="">Controls</button>
 <button id="test" title="Try a test"><img src="/ui/e_sparkle.webp" alt=""><span>Test</span></button>
+<button id="lv" title="LobbiView" hidden><img src="/ui/eye.webp" alt="">LobbiView</button>
 <button id="games" title="Your games"><img src="/ui/e_laptop.webp" alt="">Games</button>
 <button id="upd" title="A new Bridge is out" hidden><img src="/ui/e_download.webp" alt="">Update</button>
 <button id="full" title="Back to the full Bridge window"><img src="/ui/e_desktop.webp" alt="">Full</button>
@@ -534,10 +536,11 @@ let S={}
 async function poll(){try{S=await (await fetch('/api/state',{cache:'no-store'})).json()}catch{return}
   $('#dot').className='dot'+(S.state==='live'?' live':S.state==='connecting'?' wait':'');$('#dot').title=S.state==='live'?'LIVE and connected':'Not LIVE right now'
   $('#test').classList.toggle('on',!!S.test);$('#test span').textContent=S.test?'Stop':'Test'
-  const u=S.desk&&S.desk.update;$('#upd').hidden=!(u&&(u.state==='ready'||u.state==='manual'))}
+  $('#lv').hidden=!(S.fxDev&&S.username);const u=S.desk&&S.desk.update;$('#upd').hidden=!(u&&(u.state==='ready'||u.state==='manual'))}
 $('#cc').onclick=()=>post('/api/open',{url:'control'})
 $('#test').onclick=async()=>{await post('/api/test');poll()}
 $('#games').onclick=()=>post('/api/open',{url:'https://livelobbi.com/app/'})
+$('#lv').onclick=()=>post('/api/open',{url:'lobbiview'})
 $('#upd').onclick=()=>S.desk&&S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')
 $('#full').onclick=()=>post('/api/float',{on:false})
 poll();setInterval(poll,3000)
@@ -608,7 +611,7 @@ label.f{font-size:13px;color:#ddd6f5}
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
-  <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
+  <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="lvb" style="margin-top:10px" hidden><img src="/ui/eye.webp" alt=""><span>LobbiView</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
   <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
@@ -640,7 +643,7 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
-    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk
+    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk;$('#lvb').hidden=!(s.desk&&s.fxDev&&s.username)
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
@@ -661,6 +664,7 @@ $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}
 $('#ccb').onclick=()=>post('/api/open',{url:'control'})
 $('#fltb').onclick=()=>post('/api/float',{on:true})
+$('#lvb').onclick=()=>post('/api/open',{url:'lobbiview'})
 $('#updH').onclick=e=>{e.stopPropagation();S.desk?post('/api/open',{url:'https://livelobbi.com/bridge/#update'}):window.open('https://livelobbi.com/bridge/#update','_blank')}
 $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')

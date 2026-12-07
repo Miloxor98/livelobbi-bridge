@@ -65,6 +65,23 @@ function openControl(tab) {
   studio.on('move', soon); studio.on('resize', soon); studio.on('maximize', keep); studio.on('unmaximize', keep); studio.on('close', keep)
   studio.loadURL(url)
 }
+// ---------- LobbiView: its own window (drag it to a second monitor), separate from the Control Center ----------
+let lv = null
+const LVF = () => path.join(app.getPath('userData'), 'lobbiview-window.json')
+function openLobbiView(user) {
+  if (!user) return
+  if (lv && !lv.isDestroyed()) { lv.show(); lv.focus(); return }
+  let b = { width: 1280, height: 760 }; try { const w = JSON.parse(fs.readFileSync(LVF(), 'utf8')); if (w.width >= 600) b = w } catch {}
+  lv = new BrowserWindow({ ...b, minWidth: 600, minHeight: 400, title: 'LobbiView', backgroundColor: '#0d0820', autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
+  lv.webContents.setUserAgent(lv.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
+  lv.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
+  const keep = () => { try { if (!lv.isDestroyed() && !lv.isMinimized() && !lv.isFullScreen()) fs.writeFileSync(LVF(), JSON.stringify(lv.getBounds())) } catch {} }
+  let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(keep, 400) }
+  lv.on('move', soon); lv.on('resize', soon); lv.on('close', keep); lv.on('closed', () => { lv = null })
+  lv.loadURL('http://localhost:' + port + '/lobbiview/?u=' + encodeURIComponent(String(user).replace(/^@/, '')))
+}
+
 // ---------- float mode: a small always-on-top bar with the buttons you use most ----------
 let flt = null
 const FLTF = () => path.join(app.getPath('userData'), 'float-window.json')
@@ -216,6 +233,7 @@ app.whenReady().then(async () => {
     openStudio,
     openControl,
     float: on => on ? openFloat() : closeFloat(),
+    openLobbiView,
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
       const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want
