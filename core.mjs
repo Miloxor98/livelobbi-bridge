@@ -321,7 +321,16 @@ function startLive() {
   // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
   const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
   on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
-  on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => send({ type: 'battleTask', text: brief(d) }))
+  // battle missions: the offer (start), progress (update) and the result (settle). A bonus only happens when the settle message has a reward start time
+  on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => {
+    const ev = { type: 'battleTask', text: brief(d), battleId: String(d.battleId ?? '') }
+    try {
+      ev.kind = ['start', 'update', 'settle'][Number(d.taskMessageType)] || ''
+      const rc = d.start?.config?.rewardConfig; if (rc) { ev.multi = Number(rc.rewardMultiple ?? 0); ev.rewardFor = Number(rc.duration ?? 0) }
+      if (d.taskSettle) { ev.result = Number(d.taskSettle.result ?? -1); ev.rewardAt = Number(d.taskSettle.rewardStartTimestamp ?? 0) * 1000 }
+    } catch {}
+    send(ev)
+  })
   on(WebcastEvent.BOOST_CARD, d => send({ type: 'boost', text: brief(d) }))
   c.on(ControlEvent.DECODED_DATA, (method, dd) => { if (my === gen) FX.onDecoded(method, dd) })
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
