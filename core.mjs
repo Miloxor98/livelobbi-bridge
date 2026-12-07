@@ -330,6 +330,8 @@ function startLive() {
       // start: the offer (with when the bonus would begin), update: progress, settle: result 0 won / 1 lost, reward: the bonus ended
       ev.kind = ['start', 'update', 'settle', 'reward'][Number(d.taskMessageType)] || ''
       const rc = d.start?.config?.rewardConfig; if (rc) { ev.multi = Number(rc.rewardMultiple ?? 0); ev.rewardFor = Number(rc.duration ?? 0); ev.taskAt = Number(rc.rewardStartTimestamp ?? 0) * 1000 }
+      // the x2 / x3 TikTok shows on the mission comes from its gifter prompt
+      const gp = (d.start?.config?.previewConfig ?? []).find(p => p?.prompt?.promptKey === 'pm_mt_live_match_instructions_gifter_1'); const gv = Number(gp?.prompt?.elems?.find(e => e.promptField === 'multi')?.value ?? 0); if (gv) ev.shown = gv
       if (d.taskSettle) ev.result = Number(d.taskSettle.result ?? -1)
     } catch {}
     send(ev)
