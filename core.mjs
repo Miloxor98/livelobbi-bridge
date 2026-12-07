@@ -325,9 +325,10 @@ function startLive() {
   on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => {
     const ev = { type: 'battleTask', text: brief(d), battleId: String(d.battleId ?? '') }
     try {
-      ev.kind = ['start', 'update', 'settle'][Number(d.taskMessageType)] || ''
-      const rc = d.start?.config?.rewardConfig; if (rc) { ev.multi = Number(rc.rewardMultiple ?? 0); ev.rewardFor = Number(rc.duration ?? 0) }
-      if (d.taskSettle) { ev.result = Number(d.taskSettle.result ?? -1); ev.rewardAt = Number(d.taskSettle.rewardStartTimestamp ?? 0) * 1000 }
+      // start: the offer (with when the bonus would begin), update: progress, settle: result 0 won / 1 lost, reward: the bonus ended
+      ev.kind = ['start', 'update', 'settle', 'reward'][Number(d.taskMessageType)] || ''
+      const rc = d.start?.config?.rewardConfig; if (rc) { ev.multi = Number(rc.rewardMultiple ?? 0); ev.rewardFor = Number(rc.duration ?? 0); ev.taskAt = Number(rc.rewardStartTimestamp ?? 0) * 1000 }
+      if (d.taskSettle) ev.result = Number(d.taskSettle.result ?? -1)
     } catch {}
     send(ev)
   })
