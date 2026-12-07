@@ -306,8 +306,13 @@ function startLive() {
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
   on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '' }))
+  // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
+  let meId = ''; const giftIds = new Set()
+  const mine = id => !!meId && id === meId
+  const tagMe = (id, a) => mine(id) ? { name: a.name || username, handle: username, me: true } : a
   on(WebcastEvent.GIFT, d => {
     const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
+    try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
     const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: g.giftName ?? g.name ?? 'gift', coinsEach: each, image: g.icon?.url?.[0] ?? '' }
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
     send({ type: 'gift', ...base, count, coins: each * count })
@@ -328,17 +333,19 @@ function startLive() {
     const anchors = {}
     for (const a of d.anchorsInfo ?? []) { const u = a?.value?.user; if (u) anchors[String(u.userId ?? a.key)] = { name: u.nickName || u.displayId || 'Host', handle: u.displayId || '' } }
     Object.assign(anchorsSeen, anchors)
-    const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = anchors[id] ?? {}; return { userId: id, name: a.name ?? '', handle: a.handle ?? '', result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
+    const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
     if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }) }
     else if (!results.length && Object.keys(anchors).length) send({ type: 'battleStart', battleId: id, anchors: Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })) })
   })
   // live battle points: each host's score and their top supporters
   on(WebcastEvent.LINK_MIC_ARMIES, d => {
-    const hosts = Object.entries(d.armies ?? {}).map(([k, v]) => {
-      const id = String(v?.anchorIdStr || k), a = anchorsSeen[id] ?? {}
+    const raw = Object.entries(d.armies ?? {})
+    if (!meId) { const hit = raw.find(([, v]) => (v?.userArmies ?? []).some(u => giftIds.has(String(u.userIdStr || u.userId || '')))); if (hit) meId = String(hit[1]?.anchorIdStr || hit[0]) }
+    const hosts = raw.map(([k, v]) => {
+      const id = String(v?.anchorIdStr || k), a = tagMe(id, anchorsSeen[id] ?? {})
       const top = (v?.userArmies ?? []).map(u => ({ id: String(u.userIdStr || u.userId || ''), name: u.nickname || 'Viewer', avatar: u.avatarThumb?.url?.[0] ?? '', score: Number(u.score ?? 0) })).sort((x, y) => y.score - x.score).slice(0, 10)
-      return { userId: id, name: a.name ?? '', handle: a.handle ?? '', score: Number(v?.hostscore ?? 0), top }
+      return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, score: Number(v?.hostscore ?? 0), top }
     })
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0) })
@@ -346,7 +353,7 @@ function startLive() {
   on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++
