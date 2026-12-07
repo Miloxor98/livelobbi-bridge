@@ -155,7 +155,26 @@ function isOldMacApp(p) { try { return fs.existsSync(path.join(p, 'Contents', 'M
 
 // ---------- start ----------
 let cleaned = 0
+// Mac install tidy-up: opened straight from the .dmg, move into Applications (closing an older copy),
+// and once running from Applications, eject the installer and put the downloaded .dmg in the Trash.
+function macTidy() {
+  if (process.platform !== 'darwin') return false
+  const exe = app.getPath('exe')
+  if (exe.startsWith('/Volumes/') || exe.includes('/AppTranslocation/')) {
+    try { if (app.moveToApplicationsFolder({ conflictHandler: () => true })) return true } catch {}
+    return false
+  }
+  if (!exe.startsWith('/Applications/')) return false
+  setTimeout(() => {
+    const { execFile } = require('child_process')
+    try { for (const v of fs.readdirSync('/Volumes')) if (/^LiveLobbi.?Bridge/i.test(v)) execFile('hdiutil', ['detach', path.join('/Volumes', v), '-quiet'], () => {}) } catch {}
+    const dl = app.getPath('downloads')
+    try { for (const f of fs.readdirSync(dl)) if (/^LiveLobbi.?Bridge.*\.dmg$/i.test(f)) shell.trashItem(path.join(dl, f)).catch(() => {}) } catch {}
+  }, 4000)
+  return false
+}
 app.whenReady().then(async () => {
+  if (macTidy()) return
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
   Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }] : [{ role: 'editMenu' }]))
   process.env.LL_VERSION = app.getVersion()
