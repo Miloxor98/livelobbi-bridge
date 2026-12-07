@@ -1,6 +1,6 @@
 // LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
 // updates itself, replaces any older Bridge, and tidies away old downloaded copies.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut } = require('electron')
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -48,7 +48,16 @@ function openControl(tab) {
   studio.webContents.setUserAgent(studio.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   studio.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   studio.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u) } })
-  studio.webContents.session.setPermissionRequestHandler((wc, perm, cb) => cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm)))
+  // the mic (LobbiArcade noise): on a Mac, ask macOS once through the app itself so the answer sticks
+  studio.webContents.session.setPermissionRequestHandler((wc, perm, cb, details) => {
+    if (perm === 'media' && process.platform === 'darwin' && (!details || !details.mediaTypes || details.mediaTypes.includes('audio'))) {
+      const st = systemPreferences.getMediaAccessStatus('microphone')
+      if (st === 'granted') return cb(true)
+      return systemPreferences.askForMediaAccess('microphone').then(ok => cb(!!ok)).catch(() => cb(false))
+    }
+    cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm))
+  })
+  studio.webContents.session.setPermissionCheckHandler((wc, perm) => ['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm))
   if (b.max) studio.maximize()
   // remember where it was (which monitor, size, maximized) so it reopens in the same spot
   const keep = () => { try { if (studio.isDestroyed() || studio.isMinimized() || studio.isFullScreen()) return; fs.writeFileSync(WINF, JSON.stringify({ ...(studio.isMaximized() ? (winBounds.last || studio.getNormalBounds()) : studio.getBounds()), max: studio.isMaximized() })) } catch {} }
