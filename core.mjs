@@ -98,6 +98,26 @@ const server = http.createServer((req, res) => {
   // the LiveLobbi website may ask this computer if the bridge is running
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
+  // settings backup: every game's saved settings and layouts, kept on this computer so a cleared LIVE Studio or browser gets them back
+  if (url.pathname === '/api/backup') {
+    const u = clean(url.searchParams.get('u') || ''), f = u && path.join(HOME, 'backup', u + '.json')
+    if (!u) { res.writeHead(400, cors); return res.end('{}') }
+    let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
+    if (req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    if (req.method === 'POST') {
+      let body = ''
+      req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })
+      req.on('end', () => {
+        try {
+          const items = JSON.parse(body).items || {}
+          for (const k in items) { const it = items[k]; if (!k.startsWith('ll') || typeof it?.v !== 'string' || it.v.length > 500000) continue; if (!all[k] || (+it.at || 0) > (+all[k].at || 0)) all[k] = { v: it.v, at: +it.at || Date.now() } }
+          fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(all))
+        } catch {}
+        res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
+      })
+      return
+    }
+  }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
     return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size }))
