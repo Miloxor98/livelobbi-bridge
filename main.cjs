@@ -43,12 +43,29 @@ let studio = null, LLKEYS = '', sound = null, soundUser = ''
 function openControl(tab) {
   const url = 'http://localhost:' + port + '/control' + (tab ? '#' + tab : '')
   if (studio && !studio.isDestroyed()) { if (tab) studio.webContents.executeJavaScript('location.hash=' + JSON.stringify(tab)).catch(() => {}); studio.show(); studio.focus(); return }
-  studio = new BrowserWindow({ width: 1240, height: 860, minWidth: 420, minHeight: 500, title: 'LiveLobbi Control Center', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
+  const b = winBounds()
+  studio = new BrowserWindow({ ...b, minWidth: 420, minHeight: 500, title: 'LiveLobbi Control Center', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
   studio.webContents.setUserAgent(studio.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   studio.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   studio.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u) } })
   studio.webContents.session.setPermissionRequestHandler((wc, perm, cb) => cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm)))
+  if (b.max) studio.maximize()
+  // remember where it was (which monitor, size, maximized) so it reopens in the same spot
+  const keep = () => { try { if (studio.isDestroyed() || studio.isMinimized() || studio.isFullScreen()) return; fs.writeFileSync(WINF, JSON.stringify({ ...(studio.isMaximized() ? (winBounds.last || studio.getNormalBounds()) : studio.getBounds()), max: studio.isMaximized() })) } catch {} }
+  let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(keep, 400) }
+  studio.on('move', soon); studio.on('resize', soon); studio.on('maximize', keep); studio.on('unmaximize', keep); studio.on('close', keep)
   studio.loadURL(url)
+}
+const WINF = path.join(app.getPath('userData'), 'control-window.json')
+function winBounds() {
+  const def = { width: 1240, height: 860 }
+  try {
+    const w = JSON.parse(fs.readFileSync(WINF, 'utf8')), { screen } = require('electron')
+    // only reuse it if that monitor is still plugged in and the window would be on it
+    const on = screen.getAllDisplays().some(d => { const a = d.workArea; return w.x + 80 < a.x + a.width && w.x + w.width - 80 > a.x && w.y + 40 < a.y + a.height && w.y + 20 > a.y - 20 })
+    if (on && w.width >= 420 && w.height >= 500) return { x: w.x, y: w.y, width: w.width, height: w.height, max: !!w.max }
+  } catch {}
+  return def
 }
 const openStudio = () => openControl('fx')
 function makeTray() {
