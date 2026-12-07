@@ -358,6 +358,31 @@ function startLive() {
   })
   on(WebcastEvent.BOOST_CARD, d => send({ type: 'boost', text: brief(d) }))
   c.on(ControlEvent.DECODED_DATA, (method, dd) => { if (my === gen) FX.onDecoded(method, dd) })
+  // TikTok messages the decoder skips or reads as empty (banners, new battle buffs): read their raw text so
+  // battle learning records them, and catch a 2x / 3x speed TikTok announces outside the mission messages
+  const rawText = b => { const out = []; let cur = ''; for (const ch of Buffer.from(b).toString('latin1')) { const k = ch.charCodeAt(0); if (k >= 32 && k < 127) cur += ch; else { if (cur.length >= 4) out.push(cur); cur = '' } } if (cur.length >= 4) out.push(cur); return out }
+  let buffSeen = {}
+  const onRaw = (method, payload) => {
+    if (my !== gen || !payload) return
+    let strs = []; try { strs = rawText(payload) } catch { return }
+    const json = []; for (const t of strs) { const i = t.indexOf('{'); if (i >= 0) { try { json.push(JSON.parse(t.slice(i))) } catch {} } }
+    FX.onDecoded(method, { raw: strs.slice(0, 80), json })
+    if (!/battle|linkmic|banner|buff|boost|match/i.test(method)) return
+    const all = strs.join(' ') + ' ' + JSON.stringify(json)
+    if (!/buff|speed|reward|multi|boost|bonus/i.test(all) || /mission/i.test(method)) return
+    const mm = all.match(/"multi"[^0-9]{0,40}"value"\s*:\s*"?([23])/) || all.match(/\b[xX]\s?([23])\b/) || all.match(/\b([23])\s?[xX]\b/)
+    if (!mm) return
+    const multi = Number(mm[1]), key = method + ':' + multi + ':' + Math.floor(Date.now() / 20000)
+    if (buffSeen[key]) return; buffSeen[key] = 1
+    send({ type: 'battleTask', kind: 'buff', multi, shown: multi, result: 0, text: method + ' ' + all.slice(0, 400) })
+  }
+  if (typeof c.processProtoMessageFetchResult === 'function') {
+    const orig = c.processProtoMessageFetchResult.bind(c)
+    c.processProtoMessageFetchResult = async r => {
+      try { for (const m of (r && r.messages) || []) { const d = m.decodedData && m.decodedData.data; if (!d || !Object.keys(d).length || m.method === 'WebcastInRoomBannerMessage') onRaw(m.method, m.payload) } } catch {}
+      return orig(r)
+    }
+  }
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
