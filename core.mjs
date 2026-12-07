@@ -356,7 +356,7 @@ function startLive() {
       const top = (v?.userArmies ?? []).map(u => ({ id: String(u.userIdStr || u.userId || ''), name: u.nickname || 'Viewer', avatar: u.avatarThumb?.url?.[0] ?? '', score: Number(u.score ?? 0) })).sort((x, y) => y.score - x.score).slice(0, 10)
       return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, score: Number(v?.hostscore ?? 0), top }
     })
-    const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0)
+    const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
   on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
