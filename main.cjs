@@ -212,9 +212,13 @@ function macTidy() {
   if (!exe.startsWith('/Applications/')) return false
   setTimeout(() => {
     const { execFile } = require('child_process')
-    try { for (const v of fs.readdirSync('/Volumes')) if (/^LiveLobbi.?Bridge/i.test(v)) execFile('hdiutil', ['detach', path.join('/Volumes', v), '-quiet'], () => {}) } catch {}
-    const dl = app.getPath('downloads')
-    try { for (const f of fs.readdirSync(dl)) if (/^LiveLobbi.?Bridge.*\.dmg$/i.test(f)) shell.trashItem(path.join(dl, f)).catch(() => {}) } catch {}
+    // eject the installer first, then put every downloaded Bridge .dmg in the Trash (Downloads, Desktop), trying again a bit later
+    // in case the disk was still busy. Needs the Downloads permission (asked once, see NSDownloadsFolderUsageDescription).
+    const trash = () => { for (const d of [app.getPath('downloads'), app.getPath('desktop')]) { try { for (const f of fs.readdirSync(d)) if (/^LiveLobbi.?Bridge.*\.dmg$/i.test(f)) shell.trashItem(path.join(d, f)).catch(() => {}) } catch {} } }
+    let vols = []; try { vols = fs.readdirSync('/Volumes').filter(v => /^LiveLobbi.?Bridge/i.test(v)) } catch {}
+    let left = vols.length; if (!left) trash()
+    for (const v of vols) execFile('hdiutil', ['detach', path.join('/Volumes', v), '-force', '-quiet'], () => { if (--left === 0) trash() })
+    setTimeout(trash, 20000)
   }, 4000)
   return false
 }

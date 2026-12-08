@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.2.16",
+  "version": "3.2.17",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -61,6 +61,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
+        "NSDownloadsFolderUsageDescription": "LiveLobbi Bridge puts the installer you downloaded in the Trash after an update, so it does not pile up.",
         "NSMicrophoneUsageDescription": "LiveLobbi uses your microphone so your voice can be the noise in LobbiArcade games like Chase and Last Light."
       }
     },
