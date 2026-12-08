@@ -2,7 +2,7 @@
 // does (pointed at a stand-in for the staging server), then checks every file the site serves, every request a real browser
 // makes on the main pages, and every connection the Bridge process opens.
 import { fileURLToPath } from 'url'
-import { spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'
+import { spawn, spawnSync } from 'child_process'; import http from 'http'; import { pathToFileURL } from 'url'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import { chromium } from 'playwright-core'
 import { tally, SITE as REPO } from './pg.mjs'
 const T = tally('staging-isolation'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -41,7 +41,7 @@ const env = { ...process.env, LL_STAGING_URL: 'http://localhost:8092', LL_STAGIN
 const site = spawn(process.execPath, [siteScript], { env, stdio: 'ignore' }); process.on('exit', () => site.kill('SIGKILL'))
 const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'llsh-')), data = path.join(fakeHome, 'staging-data'), netlog = path.join(fakeHome, 'net.log')
 fs.mkdirSync(data); fs.writeFileSync(path.join(data, 'bridge.json'), JSON.stringify({ username: 'stagingtest' }))
-const bridge = spawn(process.execPath, [bridgeScript], { env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, LL_STAGING_DATA: data, LL_NO_OPEN: '1', LL_NETLOG: netlog, NODE_OPTIONS: '--import ' + path.join(here, 'net-log.mjs') }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGTERM'))
+const bridge = spawn(process.execPath, [bridgeScript], { env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, LL_STAGING_DATA: data, LL_NO_OPEN: '1', LL_NETLOG: netlog, NODE_OPTIONS: '--import ' + pathToFileURL(path.join(here, 'net-log.mjs')).href }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGTERM'))
 const S = 'http://localhost:8091', B = 'http://localhost:8787'
 let up = false; for (let i = 0; i < 50 && !up; i++) { await sleep(250); try { up = (await fetch(S + '/assets/config.js')).ok && (await fetch(B + '/api/state')).ok } catch {} }
 ok(up, 'the staging site and the staging Bridge start')
