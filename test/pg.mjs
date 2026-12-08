@@ -29,7 +29,7 @@ export async function startServer() {
   process.on('exit', server.stop)
   return server
 }
-const conn = async (db, user) => { const c = new pg.Client({ host: server.dir, port: server.port, database: db, user }); await c.connect(); c.on('error', () => {}); return c }
+export const conn = async (db, user) => { const c = new pg.Client({ host: server.dir, port: server.port, database: db, user }); await c.connect(); c.on('error', () => {}); return c }
 
 const SETUP = `
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'postgres') then create role postgres login createrole createdb bypassrls; end if;
