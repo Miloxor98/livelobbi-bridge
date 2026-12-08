@@ -16,10 +16,10 @@ const sigOk = t => { const [h, b, s] = t.split('.'); return crypto.createHmac('s
 const device = async who => { await asUser(who); const code = (await x.rpc(x.user, 'create_pair_code', {})).code; await asAnon(); return x.rpc(x.user, 'bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' }) }
 
 // ---------- private links ----------
-const Av = await mk(A, ['view'], 'OBS <b>main</b>'), Ac = await mk(A, ['control'], 'Phone'), Avv = await mk(A, ['view', 'voice']), Ao = await mk(A, ['voice']), Bc = await mk(B, ['control', 'view'])
+const Av = await mk(A, ['view'], 'OBS <b>main</b>'), Ac = await mk(A, ['control'], 'Phone'), Avv = await mk(A, ['view', 'voice']), Ao = await mk(A, ['voice']), Ar = await mk(A, ['view', 'report'], 'Second PC'), Bc = await mk(B, ['control', 'view'])
 ok(/^llk_[A-Za-z0-9_-]{43}$/.test(Av.key) && Av.key !== Ac.key, 'a private key is 32 random bytes with a recognisable prefix')
 await asUser(A); let rows = await x.q(`select id, label, caps, hint from public.access_keys order by created_at`, [], x.user)
-ok(rows.length === 4 && rows[0].label === 'OBS bmainb' && rows[0].hint === Av.key.slice(-4), 'the owner sees their links (label cleaned, last 4 characters only)')
+ok(rows.length === 5 && rows[0].label === 'OBS bmainb' && rows[0].hint === Av.key.slice(-4), 'the owner sees their links (label cleaned, last 4 characters only)')
 ok((await throws(x.q(`select key_hash from public.access_keys`, [], x.user)))?.code === '42501', 'nobody can read stored key hashes')
 ok(!JSON.stringify(await x.q(`select * from public.access_keys`)).includes(Av.key), 'the key itself is not stored anywhere')
 await asUser(B); ok((await x.q(`select count(*)::int n from public.access_keys`, [], x.user))[0].n === 1, 'accounts see only their own links')
@@ -36,17 +36,18 @@ for (const bad of ['', 'llk_' + 'A'.repeat(43), Av.key.slice(0, -1), "llk_' or 1
 ok((await x.q(`select last_used from public.access_keys where id = $1`, [Av.id]))[0].last_used !== null, 'use of a link is noted (so unused ones can be spotted)')
 
 // ---------- relay tokens ----------
-const tv = await anon('relay_token', { p_key: Av.key }), tc = await anon('relay_token', { p_key: Ac.key }), tb = await anon('relay_token', { p_key: Bc.key })
+const tv = await anon('relay_token', { p_key: Av.key }), tc = await anon('relay_token', { p_key: Ac.key }), tb = await anon('relay_token', { p_key: Bc.key }), tr = await anon('relay_token', { p_key: Ar.key })
 const DA = await device(A), DB = await device(B)
 const td = await anon('relay_token_device', { p_device: DA.device_id, p_secret: DA.secret })
 ok(tv.ok && sigOk(tv.token) && sigOk(tc.token) && sigOk(td.token), 'tokens are signed with the relay secret')
-const cv = dec(tv.token), cc = dec(tc.token), cd = dec(td.token)
-ok(cv.exp - cv.iat === 300 && cv.role === 'authenticated' && cv.sub === Av.id && cv.sub !== A, 'a token lasts 5 minutes and names the link, never the account')
+const cv = dec(tv.token), cc = dec(tc.token), cd = dec(td.token), cr = dec(tr.token)
+ok(cv.exp - cv.iat === 300 && cv.role === 'll_relay' && cv.sub === Av.id && cv.sub !== A, 'a token lasts 5 minutes, names the link (never the account) and carries the relay-only database role')
 const room = tv.room
 ok(room === tc.room && room === td.room && room !== tb.room && !room.includes('alpha') && /^[a-f0-9]{32}$/.test(room), 'one opaque room per account, shared by its links and computers')
-ok(cv.ll_send.join() === `st:${room}` && cv.ll_listen.join() === `ev:${room},cmd:${room},st:${room}`, 'view link: listens to everything, may only report page state')
-ok(cc.ll_send.join() === `cmd:${room},st:${room}` && !cc.ll_send.includes(`ev:${room}`), 'control link: may send commands, never TikTok events')
-ok(cd.ll_send.join() === `ev:${room},cmd:${room},st:${room}` && cd.ll_listen.length === 3, 'linked computer: the only sender of TikTok events')
+ok(cv.ll_send.join() === `ask:${room}` && cv.ll_listen.length === 4, 'view link: listens to everything, may only ask questions (no state, no winners, no commands)')
+ok(cr.ll_send.join() === `ask:${room},res:${room}`, 'game host link (view + report): may also publish game state and winners, still no commands')
+ok(cc.ll_send.join() === `ask:${room},cmd:${room}` && !cc.ll_send.includes(`ev:${room}`) && !cc.ll_send.includes(`res:${room}`), 'control link: may send commands, never TikTok events or game results')
+ok(cd.ll_send.join() === `ev:${room},cmd:${room},res:${room},ask:${room}` && cd.ll_listen.length === 4, 'linked computer: the only sender of TikTok events')
 ok((await anon('relay_token', { p_key: Ao.key })).error === 'caps', 'a voice-only key gets no relay token')
 ok((await anon('relay_token', { p_key: 'llk_' + 'x'.repeat(43) })).error === 'key' && (await anon('relay_token_device', { p_device: DA.device_id, p_secret: 'no' })).error === 'auth', 'wrong key or device secret: no token')
 
@@ -55,31 +56,45 @@ await x.q(`insert into realtime.messages (topic, extension) values ('probe', 'br
 const rt = await x.api()
 const can = async (claims, topic, what) => {
   await rt.query('reset role'); await rt.query(`select set_config('request.jwt.claims', $1, false), set_config('realtime.topic', $2, false)`, [JSON.stringify(claims || { role: 'anon' }), topic])
-  await rt.query(`set role ${claims ? 'authenticated' : 'anon'}`)
+  await rt.query(`set role ${claims ? claims.role : 'anon'}`)
   if (what === 'listen') return (await rt.query(`select count(*)::int n from realtime.messages`)).rows[0].n > 0
   try { await rt.query(`insert into realtime.messages (topic, extension, payload) values ($1, 'broadcast', '{}')`, [topic]); return true } catch (e) { return e.code === '42501' ? false : (() => { throw e })() }
 }
 const cb = dec(tb.token), cdb = dec((await anon('relay_token_device', { p_device: DB.device_id, p_secret: DB.secret })).token)
-const want = { view: { listen: ['ev', 'cmd', 'st'], send: ['st'] }, control: { listen: ['ev', 'cmd', 'st'], send: ['cmd', 'st'] }, device: { listen: ['ev', 'cmd', 'st'], send: ['ev', 'cmd', 'st'] } }
+const ALL = ['ev', 'cmd', 'res', 'ask'], want = { view: { listen: ALL, send: ['ask'] }, host: { listen: ALL, send: ['ask', 'res'] }, control: { listen: ALL, send: ['ask', 'cmd'] }, device: { listen: ALL, send: ALL } }
 let wrong = []
-for (const [name, claims] of [['view', cv], ['control', cc], ['device', cd]]) for (const ch of ['ev', 'cmd', 'st']) for (const what of ['listen', 'send'])
-  if (await can(claims, `${ch}:${room}`, what) !== want[name][what].includes(ch)) wrong.push(`${name} ${what} ${ch}`)
-ok(wrong.length === 0, 'every link kind can listen and send exactly where it should (18 combinations)' + (wrong.length ? ': ' + wrong.join(', ') : ''))
+for (const mode of ['ll_relay', 'authenticated']) for (const [name, claims] of [['view', cv], ['host', cr], ['control', cc], ['device', cd]]) for (const ch of ALL) for (const what of ['listen', 'send'])
+  if (await can({ ...claims, role: mode }, `${ch}:${room}`, what) !== want[name][what].includes(ch)) wrong.push(`${mode} ${name} ${what} ${ch}`)
+ok(wrong.length === 0, 'every link kind can listen and send exactly where it should (4 kinds x 4 channels x 2 directions, under both possible token roles: 64 combinations)' + (wrong.length ? ': ' + wrong.join(', ') : ''))
 wrong = []
-for (const [name, claims] of [['B control', cb], ['B computer', cdb], ['signed out', null], ['signed in, no relay token', { role: 'authenticated', sub: B }]]) for (const ch of ['ev', 'cmd', 'st']) for (const what of ['listen', 'send'])
+for (const [name, claims] of [['B control', cb], ['B computer', cdb], ['signed out', null], ['signed in, no relay token', { role: 'authenticated', sub: B }], ['relay role, no claims', { role: 'll_relay', sub: B }]]) for (const ch of ALL) for (const what of ['listen', 'send'])
   if (await can(claims, `${ch}:${room}`, what)) wrong.push(`${name} ${what} ${ch}`)
-ok(wrong.length === 0, 'cross-account: another account\'s link or computer, a signed-out caller and a plain signed-in user can do nothing in A\'s room (24 combinations)' + (wrong.length ? ': ' + wrong.join(', ') : ''))
+ok(wrong.length === 0, 'cross-account: another account\'s link or computer, a signed-out caller and a plain signed-in user can do nothing in A\'s room (40 combinations)' + (wrong.length ? ': ' + wrong.join(', ') : ''))
 ok(!(await can(cc, 'room:alpha', 'listen')) && !(await can(cc, 'room:alpha', 'send')) && !(await can(cc, `ev:${room}x`, 'listen')), 'a token is good for its listed channels only (not the old room name, not a look-alike)')
 ok(!(await can({ ...cc, ll_send: undefined, ll_listen: undefined }, `cmd:${room}`, 'send')), 'a token without relay claims cannot send')
 
-// ---------- a relay token is not an account (a leaked link gives no dashboard access) ----------
-const tok = await x.api(); await tok.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify(cc)]); await tok.query('set role authenticated')
-const tq = async (s, p) => { try { return (await tok.query(s, p)).rows } catch (e) { return { err: e.code } } }
-const none = v => v.err === '42501' || v.length === 0
-ok(none(await tq(`select * from public.profiles`)) && none(await tq(`select id from public.devices`)) && none(await tq(`select id from public.access_keys`)) && none(await tq(`select * from public.entitlements`)) && none(await tq(`select * from public.live_sessions`)) && none(await tq(`select * from public.app_events`)), 'with a control token: no profile, computer, link or membership can be read')
-ok((await tq(`select public.my_access() v`))[0].v === null && (await tq(`select public.create_pair_code()`)).err && (await tq(`select public.create_access_key('{control}', 'x')`)).err, 'with a control token: no dashboard function works')
-ok((await tq(`insert into public.profiles (id, tiktok) values ($1, 'ghost')`, [cc.sub])).err && (await tq(`update public.profiles set tiktok = 'x' returning id`)).length === 0 && (await tq(`select public.revoke_access_key($1) v`, [Av.id]))[0].v === false, 'with a control token: nothing can be created, changed or removed')
-ok((await tq(`select public.admin_verify_handle($1, true)`, [A])).err === '42501', 'with a control token: no admin function works')
+// ---------- a relay token is not an account: it reaches nothing but the relay (checked against everything that exists) ----------
+const tables = (await x.q(`select schemaname || '.' || tablename t from pg_tables where schemaname in ('public', 'storage', 'auth', 'vault')`)).map(r => r.t)
+const funcs = (await x.q(`select p.oid::regprocedure::text f, p.proname n, p.pronargs a from pg_proc p where p.pronamespace = 'public'::regnamespace`))
+const tok = await x.api()
+for (const mode of ['ll_relay', 'authenticated']) {
+  await tok.query('reset role'); await tok.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ ...cc, role: mode })]); await tok.query(`set role ${mode}`)
+  const tq = async (q, p) => { try { return (await tok.query(q, p)).rows } catch (e) { return { err: e.code } } }
+  const readable = []; for (const t of tables) { const r = await tq(`select count(*)::int n from ${t}`); if (!r.err && r[0].n > 0) readable.push(t) }
+  ok(readable.length === 0, `${mode} token: not one row can be read from any of the ${tables.length} tables` + (readable.length ? ': ' + readable.join(', ') : ''))
+  const wrote = []
+  for (const [q, p] of [[`insert into public.profiles (id, tiktok) values ($1, 'ghost')`, [cc.sub]], [`update public.profiles set tiktok = 'x'`], [`delete from public.access_keys`], [`insert into public.entitlements (profile_id, kind) values ($1, 'premium_lifetime')`, [A]],
+    [`insert into storage.objects (bucket_id, name) values ('sfx', $1)`, [cc.sub + '/a.mp3']], [`insert into storage.objects (bucket_id, name) values ('sfx', $1)`, [A + '/a.mp3']], [`insert into public.voice_usage (profile_id, month, chars) values ($1, '2026-12', 1)`, [A]], [`insert into public.signature_themes values ($1, 'c_x_abc')`, [A]]]) {
+    const r = await tq(q + ' returning 1', p); if (!r.err && r.length) wrote.push(q.slice(0, 40)) }
+  ok(wrote.length === 0, `${mode} token: nothing can be created, changed or removed, in the database or in file storage` + (wrote.length ? ': ' + wrote.join(' | ') : ''))
+  // every function: either not callable at all, or it answers nothing useful for a token that is not an account
+  const mustFail = ['create_pair_code', 'create_access_key', 'admin_verify_handle', 'voice_begin', 'voice_refund', 'll_claim_themes', 'll_relay_secret', 'll_relay_token', 'll_retention']
+  let bad = []
+  for (const n of mustFail) { const f = funcs.find(z => z.n === n); const args = Array.from({ length: f.a }, () => 'null').join(','); const r = await tq(`select public.${n}(${args})`); if (!r.err) bad.push(n) }
+  const callable = (await x.q(`select p.proname n from pg_proc p where p.pronamespace = 'public'::regnamespace and has_function_privilege($1, p.oid, 'execute')`, [mode])).map(r => r.n)
+  ok(bad.length === 0 && (mode !== 'll_relay' || callable.every(n => ['norm_handle'].includes(n))), `${mode} token: no dashboard, admin, voice or internal function works` + (mode === 'll_relay' ? ' (the relay role can call nothing in the app at all)' : '') + (bad.length ? ': ' + bad.join(',') : '') + (mode === 'll_relay' && !callable.every(n => ['norm_handle'].includes(n)) ? ' callable: ' + callable.join(',') : ''))
+  if (mode === 'authenticated') ok((await tq(`select public.my_access() v`))[0].v === null && (await tq(`select public.revoke_access_key($1) v`, [Av.id]))[0].v === false && (await tq(`select public.revoke_device($1) v`, [DA.device_id]))[0].v === false, 'authenticated-role token: the functions it can call answer nothing and change nothing')
+}
 
 // ---------- removing a link or a computer ----------
 await asUser(A); ok(await x.rpc(x.user, 'revoke_access_key', { p_id: Ac.id }) === true, 'the owner removes one link')
@@ -120,8 +135,99 @@ ok(!kept.includes('llk_') && !kept.includes('eyJ') && !kept.includes(Av.key.slic
 
 // ---------- limits ----------
 await x.q(`delete from public.access_keys where profile_id = $1`, [B]); let last
-for (let i = 0; i < 51; i++) last = await throws(mk(B, ['view']))
+for (let i = 0; i < 51; i++) { await x.q(`delete from public.ll_rate`); last = await throws(mk(B, ['view'])) }
 ok(/50 private links/.test(last?.message || '') && (await x.q(`select count(*)::int n from public.access_keys where profile_id = $1`, [B]))[0].n === 50, 'at most 50 live links per account')
+
+// ---------- abuse protection (QA-030) ----------
+{
+  await x.q(`delete from public.ll_rate`)
+  const from = async ip => { await asAnon(); await x.user.query(`select set_config('request.headers', $1, false)`, [JSON.stringify({ 'cf-connecting-ip': ip, 'x-forwarded-for': '9.9.9.9, ' + ip })]) }
+  const call = (fn, args) => x.rpc(x.user, fn, args)
+  await from('203.0.113.7'); let out = []
+  for (let i = 0; i < 25; i++) out.push((await call('key_access', { p_key: 'llk_' + crypto.randomBytes(32).toString('base64url') })).error)
+  ok(out.slice(0, 20).every(e => e === 'key') && out.slice(20).every(e => e === 'slow'), 'a caller sending keys that do not exist is turned away after 20 a minute')
+  ok((await call('key_access', { p_key: Av.key })).error === 'slow' && (await call('relay_token', { p_key: Av.key })).error === 'slow', 'while turned away, that caller gets nothing, even with a real key')
+  const writes = (await x.q(`select coalesce(sum(n), 0)::int n from public.ll_rate where bucket = 'bad:203.0.113.7'`))[0].n
+  ok(writes === 20, `and costs the database nothing more than a lookup (counter stopped at ${writes})`)
+  await from('198.51.100.4'); ok((await call('key_access', { p_key: Av.key })).ok === true, 'other callers are not affected')
+  await x.user.query(`select set_config('request.headers', $1, false)`, [JSON.stringify({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1', 'cf-connecting-ip': '198.51.100.9' })])
+  ok((await call('key_access', { p_key: Av.key })).ok === true, 'the caller\'s address comes from the gateway\'s own header, so a forged forwarding header changes nothing')
+  out = []; for (let i = 0; i < 33; i++) out.push((await call('relay_token', { p_key: Av.key })).error || 'ok')
+  ok(out.filter(e => e === 'ok').length === 30 && out.slice(30).every(e => e === 'slow'), 'one link can ask for at most 30 relay tokens a minute (a page needs one every 3 minutes)')
+  ok((await call('relay_token', { p_key: Ar.key })).ok === true, 'the account\'s other links are not slowed by it')
+  out = []; for (let i = 0; i < 33; i++) out.push((await call('relay_token_device', { p_device: DB.device_id, p_secret: DB.secret })).error || 'ok')
+  ok(out.filter(e => e === 'ok').length <= 30 && out[32] === 'slow', 'one computer likewise')
+  await from('192.0.2.50'); out = []; for (let i = 0; i < 23; i++) out.push((await call('relay_token_device', { p_device: DB.device_id, p_secret: 'wrong' + i })).error)
+  ok(out[0] === 'auth' && out[22] === 'slow', 'guessing a computer\'s secret is limited per caller')
+  await x.q(`delete from public.ll_rate`); let made = 0, err = null
+  for (let i = 0; i < 14; i++) { try { await mk(A, ['view']); made++ } catch (e) { err = e.message } }
+  ok(made === 12 && /Too many new links/.test(err || ''), 'an account can create at most 12 private links in 10 minutes')
+  await x.q(`delete from public.ll_rate`); await x.user.query(`select set_config('request.headers', '', false)`)
+}
+
+// ---------- another rule on Realtime's table would undo ours: the migration refuses to run next to one ----------
+{
+  await x.q(`create policy "anyone in" on realtime.messages for select to authenticated using (true)`)
+  const e = await throws(x.run(SITE + 'supabase/migrations/2026-12-security.sql'))
+  ok(/already has other rules \(anyone in\)/.test(e?.message || ''), 'the migration stops if Realtime already has a broader rule: ' + (e?.message || 'it ran').slice(0, 70))
+  const pre = await x.admin.query(fs.readFileSync(SITE + 'supabase/preflight-security.sql', 'utf8'))
+  ok(JSON.stringify(pre.map(r => r.rows)).includes('anyone in'), 'and the security preflight lists that rule')
+  await x.q(`drop policy "anyone in" on realtime.messages`)
+}
+
+// ---------- AI voices: counted per account, reserved atomically (QA-026, QA-027) ----------
+{
+  const V = await acct('voicy', 'premium'), F = await acct('freebie'), mo = new Date().toISOString().slice(0, 7)
+  const vk = await mk(V, ['view', 'voice']), plain = await mk(V, ['view']), fk = await mk(F, ['view', 'voice'])
+  const svc = async (fn, args) => { await x.as(x.user, 'service_role'); return x.rpc(x.user, fn, args) }
+  const begin = (o = {}) => svc('voice_begin', { p_key: vk.key, p_handle: 'voicy', p_legacy: false, p_free: '{}', p_chars: 100, p_req: uid(), p_cap: 1000, ...o })
+  await asAnon(); ok((await throws(x.rpc(x.user, 'voice_begin', { p_key: vk.key, p_handle: 'voicy', p_legacy: true, p_free: '{}', p_chars: 1, p_req: uid(), p_cap: 1000 })))?.code === '42501', 'only the server can call the voice functions')
+  // usage recorded under the @ before this change moves to the account
+  await x.q(`insert into public.tts_usage (handle, month, chars) values ('voicy', $1, 250), ('nobody.here', $1, 999)`, [mo]); await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
+  let r = await begin({ p_chars: 0 }); ok(r.ok && r.used === 250, 'usage recorded under the @ so far is carried over to the account (250)')
+  await x.run(SITE + 'supabase/migrations/2026-12-security.sql'); r = await begin({ p_chars: 0 }); ok(r.used === 250, 'running the migration again does not double it')
+  r = await begin(); ok(r.ok && r.used === 350, 'characters are taken when the request starts')
+  await x.as(x.user, 'authenticated', V); await x.q(`update public.profiles set tiktok = 'voicy.new' where id = $1`, [V], x.user)
+  r = await begin({ p_handle: 'voicy.new', p_chars: 0 }); ok(r.ok && r.used === 350 && r.handle === 'voicy.new', 'changing the @ keeps the month\'s usage (it belongs to the account)')
+  ok((await begin({ p_handle: 'voicy' })).error === 'handle', 'the old @ no longer works with this key')
+  // the same request sent twice
+  const rid = uid(); await begin({ p_handle: null, p_req: rid }); r = await begin({ p_handle: null, p_req: rid })
+  ok(r.ok && r.repeat === true && r.used === 450, 'a request sent twice (same id) is charged once')
+  ok((await begin({ p_handle: null, p_req: rid, p_key: fk.key })).error !== undefined, 'a request id cannot be reused by another account')
+  // failure handling
+  ok(await svc('voice_refund', { p_req: rid }) === true && (await begin({ p_handle: null, p_chars: 0 })).used === 350, 'when the voice cannot be made the characters are given back')
+  ok(await svc('voice_refund', { p_req: rid }) === false && (await begin({ p_handle: null, p_chars: 0 })).used === 350, 'but only once')
+  // 30 requests of 100 at the same moment with 650 left: exactly 6 may pass
+  const cs = await Promise.all(Array.from({ length: 10 }, () => x.api())); for (const c of cs) await x.as(c, 'service_role')
+  const res = await Promise.all(Array.from({ length: 30 }, (_, i) => x.rpc(cs[i % 10], 'voice_begin', { p_key: vk.key, p_handle: null, p_legacy: false, p_free: '{}', p_chars: 100, p_req: uid(), p_cap: 1000 })))
+  const used = (await x.q(`select chars from public.voice_usage where profile_id = $1`, [V]))[0].chars
+  ok(res.filter(z => z.ok).length === 6 && res.filter(z => z.error === 'limit').length === 24 && used === 950, `QA-027 thirty requests at once never pass the monthly limit (${res.filter(z => z.ok).length} accepted, used ${used} of 1000)`)
+  ok((await begin({ p_handle: null })).error === 'limit' && (await begin({ p_handle: null, p_chars: 50 })).ok === true, 'at the limit: refused; something that still fits: accepted')
+  // rate, across servers
+  await x.q(`delete from public.voice_requests`); await x.q(`update public.voice_usage set chars = 0`); await x.q(`delete from public.ll_rate`)
+  const many = await Promise.all(Array.from({ length: 50 }, (_, i) => x.rpc(cs[i % 10], 'voice_begin', { p_key: vk.key, p_handle: null, p_legacy: false, p_free: '{}', p_chars: 1, p_req: uid(), p_cap: 100000 })))
+  ok(many.filter(z => z.ok).length <= 49 && many.filter(z => z.error === 'slow').length >= 1 && (await begin({ p_handle: null, p_chars: 1, p_cap: 100000 })).error === 'slow', `requests per minute are limited in the database, so the limit holds across every server (${many.filter(z => z.ok).length} of 50 at once accepted, then refused)`)
+  await x.q(`delete from public.voice_requests`); await x.q(`delete from public.ll_rate`)
+  // who may
+  ok((await begin({ p_key: plain.key, p_handle: null })).error === 'caps', 'a plain overlay link cannot use voices')
+  ok((await begin({ p_key: fk.key, p_handle: null })).error === 'premium' && (await begin({ p_key: fk.key, p_handle: null, p_free: '{freebie}' })).ok === true, 'an account without Premium is refused, unless it is on the server\'s free list')
+  ok((await begin({ p_key: null, p_handle: 'voicy.new' })).error === 'key' && (await begin({ p_key: null, p_handle: 'voicy.new', p_legacy: true })).ok === true, 'an @ with no key: refused after the lockdown, accepted before it (and still counted per account)')
+  ok((await begin({ p_key: null, p_handle: 'nobody.here', p_legacy: true })).error === 'premium', 'an @ that belongs to no account gets nothing')
+  for (const c of cs) await c.end()
+}
+
+// ---------- Signature Themes belong to the account ----------
+{
+  const S1 = await acct('themed', 'premium'); await x.q(`update public.profiles set theme_addon = true where id = $1`, [S1])
+  const h = crypto.createHash('sha256').update('livelobbi:themed').digest('hex'), sk = await mk(S1, ['view'])
+  ok(await x.rpc(x.admin, 'll_claim_themes', { p_hash: h, p_ids: '{c_halo_ks9o,c_bad id}' }) === 1, 'the old list (by fingerprint of the @) is moved to the account that holds the @')
+  let a = await anon('key_access', { p_key: sk.key }); ok(a.themes.join() === 'c_halo_ks9o' && a.theme === true, 'the account\'s link reports its themes')
+  await x.as(x.user, 'authenticated', S1); await x.q(`update public.profiles set tiktok = 'themed2' where id = $1`, [S1], x.user)
+  a = await anon('key_access', { p_key: sk.key }); ok(a.themes.join() === 'c_halo_ks9o' && a.handle === 'themed2', 'changing the @ keeps the themes')
+  const S2 = await acct('themed'), s2k = await mk(S2, ['view']); ok((await anon('key_access', { p_key: s2k.key })).themes.length === 0, 'someone who takes the old @ afterwards gets none of them')
+  await x.q(`update public.profiles set theme_addon = false where id = $1`, [S1]); ok((await anon('key_access', { p_key: sk.key })).themes.length === 0, 'without the add-on the themes are not reported')
+  await x.as(x.user, 'authenticated', S2); ok((await x.q(`select count(*)::int n from public.signature_themes`, [], x.user))[0].n === 0 && !!(await throws(x.q(`insert into public.signature_themes values ($1, 'c_halo_ks9o')`, [S2], x.user))), 'nobody can read or claim another account\'s themes')
+}
 
 // ---------- no signing secret: the relay is simply off ----------
 await x.q(`delete from vault.secrets`)
@@ -131,9 +237,9 @@ await x.q(`insert into vault.secrets values ('ll_relay_jwt_secret', $1)`, [RELAY
 // ---------- every new function ----------
 const fns = await x.q(`select p.proname n, p.prosecdef def, has_function_privilege('anon', p.oid, 'execute') anon, has_function_privilege('authenticated', p.oid, 'execute') auth,
   exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') sp from pg_proc p where p.pronamespace = 'public'::regnamespace
-  and p.proname in ('create_access_key','revoke_access_key','rename_access_key','ll_key','ll_access','key_access','bridge_access','admin_verify_handle','ll_room','ll_relay_secret','ll_relay_token','relay_token','relay_token_device','ll_b64url')`)
+  and p.proname in ('create_access_key','revoke_access_key','rename_access_key','ll_key','ll_access','key_access','bridge_access','admin_verify_handle','ll_room','ll_relay_secret','ll_relay_token','relay_token','relay_token_device','ll_b64url','ll_device','ll_ip','ll_hit','ll_over','ll_claim_themes','voice_begin','voice_refund')`)
 const openTo = { key_access: 'anon', bridge_access: 'anon', relay_token: 'anon', relay_token_device: 'anon', create_access_key: 'auth', revoke_access_key: 'auth', rename_access_key: 'auth', admin_verify_handle: 'auth' }
-ok(fns.length === 14 && fns.every(f => f.sp && (openTo[f.n] === 'anon' ? f.anon && f.auth : openTo[f.n] === 'auth' ? !f.anon && f.auth : !f.anon && !f.auth)), 'all 14 new functions pin their search path and are reachable only as intended: ' + fns.filter(f => !(f.sp && (openTo[f.n] === 'anon' ? f.anon && f.auth : openTo[f.n] === 'auth' ? !f.anon && f.auth : !f.anon && !f.auth))).map(f => f.n).join(','))
+ok(fns.length === 21 && fns.every(f => f.sp && (openTo[f.n] === 'anon' ? f.anon && f.auth : openTo[f.n] === 'auth' ? !f.anon && f.auth : !f.anon && !f.auth)), 'all 21 new functions pin their search path and are reachable only as intended: ' + fns.filter(f => !(f.sp && (openTo[f.n] === 'anon' ? f.anon && f.auth : openTo[f.n] === 'auth' ? !f.anon && f.auth : !f.anon && !f.auth))).map(f => f.n).join(','))
 await asAnon(); ok((await throws(x.q(`select public.ll_relay_secret()`, [], x.user)))?.code === '42501' && (await throws(x.q(`select * from public.ll_settings`, [], x.user)))?.code === '42501' && !!(await throws(x.q(`select * from vault.decrypted_secrets`, [], x.user))), 'the signing secret cannot be read through the API')
 
 // ---------- lockdown: the old ways in are closed, the new ones stay ----------
@@ -148,4 +254,26 @@ await asAnon(); ok(await x.rpc(x.user, 'has_premium', { handle: 'alpha' }) === t
 await x.run(SITE + 'supabase/migrations/2026-12-security.sql'); await x.run(SITE + 'supabase/migrations/2026-12-phase1.sql'); await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
 ok((await anon('key_access', { p_key: Av.key })).ok === true && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 2, 'both migrations can be run again in either order without losing links or doubling rules')
 await asUser(B); await x.q(`update public.profiles set tiktok = 'bravo3' where id = $1`, [B], x.user).catch(() => {})
+// ---------- taking it all out again (a failed rollout) ----------
+{
+  const keysBefore = (await x.q(`select count(*)::int n from public.access_keys`))[0].n, usage = (await x.q(`select coalesce(sum(chars), 0)::int n from public.voice_usage`))[0].n
+  ok(/security layer is built on Phase 1/.test((await throws((async () => { await x.admin.query(`set ll.confirm = 'remove phase 1'`); try { await x.run(SITE + 'supabase/migrations/2026-12-phase1-rollback.sql') } finally { await x.admin.query('reset ll.confirm') } })()))?.message || ''), 'Phase 1 cannot be removed from under the security layer')
+  await x.run(SITE + 'supabase/migrations/2026-12-phase1-disable.sql')
+  ok((await throws(anon('key_access', { p_key: Av.key })))?.code === '42501' && (await x.q(`select count(*)::int n from public.access_keys`))[0].n === keysBefore, 'turning Phase 1 off also closes the private-link doors, and keeps every row')
+  await x.run(SITE + 'supabase/migrations/2026-12-phase1.sql'); await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
+  ok((await anon('key_access', { p_key: Av.key })).ok === true, 'turning both back on restores them')
+  await x.run(SITE + 'supabase/migrations/2026-12-security-lockdown.sql')
+  const rb = SITE + 'supabase/migrations/2026-12-security-rollback.sql'
+  ok(/Not removed/.test((await throws(x.run(rb)))?.message || ''), 'removing the security layer needs its confirmation line')
+  await x.admin.query(`set ll.confirm = 'remove security'`); await x.run(rb); await x.admin.query('reset ll.confirm')
+  const arch = (await x.q(`select table_name t from information_schema.tables where table_schema = 'security_archive'`)).map(r => r.t)
+  const cnt = async p => (await x.q(`select count(*)::int n from security_archive.${arch.find(a => a.startsWith(p))}`))[0].n
+  ok(await cnt('access_keys_') === keysBefore && (await x.q(`select to_regclass('public.access_keys') t`))[0].t === null, 'removal archives every private link first')
+  await asAnon(); ok(await x.rpc(x.user, 'has_premium', { handle: 'alpha' }) === true && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 0, 'after removal the old lookups answer again (even if the lockdown had been run) and the relay rules are gone')
+  ok(usage === 0 || (await x.q(`select coalesce(sum(chars), 0)::int n from public.tts_usage t join public.profiles p on public.norm_handle(p.tiktok) = t.handle`))[0].n >= usage, 'voice usage counted per account is written back under the current @, so the month\'s count survives')
+  await asUser(B); await x.q(`update public.profiles set relay = 'local' where id = $1`, [B], x.user); await x.q(`update public.profiles set is_admin = true where id = $1`, [B], x.user)
+  ok((await x.q(`select is_admin from public.profiles where id = $1`, [B]))[0].is_admin === false, 'the profile guard still works after removal')
+  await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
+  ok((await x.q(`select count(*)::int n from public.access_keys`))[0].n === 0 && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 2, 'and the security migration can be run again afterwards')
+}
 const { fail } = T.done(); await x.close(); process.exit(fail ? 1 : 0)

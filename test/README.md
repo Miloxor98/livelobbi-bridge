@@ -12,14 +12,15 @@ The database tests run on a real PostgreSQL server set up the way hosted Supabas
 - `qa-review2.mjs` (45): regression tests for QA review 2 (QA-015 to QA-022): answers arriving after the account changed, unlink then link in one LIVE (also across restarts), handoffs inside a minute, bursts seen by two computers, every arrival order of start, heartbeat and end, activity counted by kind, limits, upgrade from revision 2. `LL_MIG` and `LL_TRACK` point it at an older migration or tracking module to see the failures.
 - `compat-330.mjs` (10): the released Bridge 3.3.0 (taken from git) in its own process against the revised database, and the update from 3.3.0 to the current Bridge on the same folder.
 - `local-api.mjs` (16): the real Bridge started as a process; requests the way a browser on another website would send them (QA-023).
-- Security gates (`npm run test:security`):
-  - `security.mjs` (59): private links, relay tokens, the rules Realtime applies (every kind of link on every channel, both accounts), a relay token is not an account, removal, @ verification, diagnostics, lockdown and undo.
-  - `relay-client.mjs` (35): the site's real `assets/relay.js` and `config.js` loaded like a page, against the test database and a Realtime stand-in (`mock-realtime.mjs`, `page.mjs`): channels, forged events, leaked overlay link, replays, duplicates, sender restart, reconnect, cross-account, renewal, removal while connected, outages, what a page may show.
-  - `bridge-relay.mjs` (15): the Bridge's `relay.mjs` together with the site script; the two copies of the relay rules must agree.
-  - `voice-access.mjs` (11): the voice function's access rule (`supabase/functions/tts/access.ts`) with real keys. Needs `node --experimental-strip-types`.
+- Security gates (`npm run test:security`; needs Chrome and Deno, both found automatically or set `LL_CHROME` / `LL_DENO`):
+  - `security.mjs` (107): private links and their four permissions, relay tokens and the relay-only database role, the Realtime rules for every kind of link on every channel under both possible roles, a full reach sweep (a relay token against every table, file storage and every function), abuse limits per caller, per link and per computer, the guard against other Realtime rules, account-based voice usage with atomic reservation under 30 parallel requests, theme ownership by account, @ verification, lockdown, undo, disabling Phase 1, full removal with archive.
+  - `relay-client.mjs` (53): the site's real `assets/relay.js` and `config.js` loaded like a page (`page.mjs`), test database for keys and tokens, a Realtime stand-in (`mock-realtime.mjs`) for transport: four channels, fixed message shapes, forged events, view-only versus game host links, replays, duplicates, restarts, cross-account, renewal, removal while connected, outages, and what a page remembers (scope, 12 hours, removal, open pages).
+  - `bridge-relay.mjs` (17): the Bridge's `relay.mjs` together with the site script; the two copies of the relay rules must agree.
+  - `bridge-access.mjs` (11): the real Bridge process vouching for its account: answers, remembering while offline (also across a restart), forgetting.
+  - `voice-function.mjs` (17): the real voice function file run under Deno, test database, a stand-in for Google: access, atomic allowance under parallel requests across three copies, refunds, repeated ids, rate limit, database down, change of @.
   - `local-api.mjs` (31): the real Bridge process: other websites, and other devices on the network with and without the network key.
-  - `compat-pages.mjs` (39): every kind of page in headless Chrome (set `LL_CHROME` if Chrome is elsewhere) against the real Bridge with the site in its after-lockdown state.
-  - `hosted-relay-check.mjs`: NOT part of the automated run. Checks the relay against a real staging project; instructions at the top of the file.
+  - `compat-pages.mjs` (46): every kind of page in headless Chrome against the real Bridge with the site in its after-lockdown state, plus a private link with the key after `#`.
+  - `hosted-relay-check.mjs`: NOT part of the automated run. Checks the relay, token reach and limits against a real staging project; instructions at the top of the file and in the site repo's `QA/STAGING_RUNBOOK.md`.
 - `api.mjs`, `child.mjs`: the stand-in for the Supabase API (can hold or fail single calls) and the one-Bridge-per-process runner.
 - `qa-repro-v1.mjs`: shows each defect in revision 1 of the migration: `npm run test:repro-v1 -- path/to/old-migration.sql`.
 

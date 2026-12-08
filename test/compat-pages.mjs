@@ -13,9 +13,16 @@ const site = http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html'
   const f = path.join(REPO, p); if (!f.startsWith(REPO) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end() }
   let body = fs.readFileSync(f)
-  if (p === '/assets/config.js') body = Buffer.from(String(body).replace('legacyRelay: true', 'legacyRelay: false').replace('legacyAccess: true', 'legacyAccess: false'))   // the site after the lockdown
+  if (p === '/assets/config.js') body = Buffer.from(String(body).replace('legacyRelay: true', 'legacyRelay: false').replace('legacyAccess: true', 'legacyAccess: false').replace(/supabaseUrl: '[^']+'/, "supabaseUrl: 'http://localhost:8092'"))   // the site after the lockdown, with a stand-in for LiveLobbi's server
   res.writeHead(200, { 'Content-Type': TYPES[p.split('.').pop()] || 'application/octet-stream' }); res.end(body)
 }).listen(8091)
+// stand-in for LiveLobbi's server: knows one private key
+const KEY = 'llk_' + 'K7'.repeat(21) + 'x', seen = []
+const cloud = http.createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => { seen.push({ url: req.url, body: b, referer: req.headers.referer || '' })
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Content-Type': 'application/json' }
+  if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
+  let j = {}; try { j = JSON.parse(b) } catch {}
+  res.writeHead(200, cors); res.end(JSON.stringify(req.url.endsWith('/key_access') ? (j.p_key === KEY ? { ok: true, handle: 'miloxor', premium: true, theme: false, themes: [], caps: ['view'], early: [] } : { ok: false, error: 'key' }) : { ok: false, error: 'off' })) }) }).listen(8092)
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llcp-')), B = 'http://localhost:8787', S = 'http://localhost:8091'
 fs.mkdirSync(path.join(HOME, '.livelobbi'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.livelobbi', 'bridge.json'), JSON.stringify({ username: 'miloxor' }))
 const bridge = spawn(process.execPath, [new URL('../core.mjs', import.meta.url).pathname], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: S, LL_DEV_ORIGIN: S }, stdio: 'ignore' })
@@ -62,6 +69,25 @@ const live = await (await fetch(B + '/api/live')).json()
 ok((await fetch(B + '/api/hotkey/clear?k=' + live.token)).status === 200 && (await fetch(B + '/api/hotkey/clear?k=wrong')).status === 403, 'Stream Deck hotkey links still work with their key, and only with it')
 const before = pages['one-source LIVE page'].st.frames.length; await fetch(B + '/api/hotkey/clear?k=' + live.token); await sleep(500)
 ok(pages['one-source LIVE page'].st.frames.slice(before).some(f => f.type === 'livesrc'), 'a hotkey reaches the stream page (Clear screen)')
+// ---------- a private link in the browser engine OBS and LIVE Studio are built on ----------
+{
+  const page = await ctx.newPage(), urls = []
+  page.on('request', q => urls.push(q.url() + ' ' + (q.headers().referer || '')))
+  await page.goto(S + '/play/hangon/?u=miloxor&theme=onyx#k=' + KEY, { waitUntil: 'domcontentloaded' })
+  let a = await page.evaluate(() => window.LL_ACCESS())
+  ok(a.via === 'key' && a.premium === true, 'a link with the key after # works: the page reads it and is recognised')
+  await page.reload({ waitUntil: 'domcontentloaded' }); a = await page.evaluate(() => window.LL_ACCESS())
+  ok(a.via === 'key' && a.premium === true && (await page.evaluate(() => location.hash)).includes('k=llk_'), 'and still after the source is refreshed (the part after # stays with the link)')
+  await sleep(1500)
+  const withKey = seen.filter(q => q.body.includes(KEY))
+  ok(withKey.length >= 2 && withKey.every(q => /\/rpc\/(key_access|relay_token)$/.test(q.url)), 'the key is sent only in the body of the two requests that need it')
+  ok(!urls.some(u => u.includes('llk_')) && !seen.some(q => q.url.includes('llk_') || q.referer.includes('llk_')), `it is in no address the page requests and in no referrer (${urls.length} requests checked)`)
+  ok(await page.evaluate(() => document.querySelector('meta[name=referrer]')?.content) === 'no-referrer', 'pages also tell the browser to send no referrer at all')
+  const wrong = await ctx.newPage(); await wrong.goto(S + '/play/hangon/?u=miloxor#k=llk_' + 'Z'.repeat(43), { waitUntil: 'domcontentloaded' })
+  ok((await wrong.evaluate(() => window.LL_ACCESS())).premium === false, 'a made-up key unlocks nothing')
+  const stor = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)))
+  ok(!stor.includes(KEY) && /llAcc:k:/.test(stor) && !/llAcc:[^"]*miloxor/.test(stor), 'what the page remembers is filed under the link, and the key itself is not written to the browser\'s storage')
+}
 // a page from some other website open in the same browser gets nothing
 const evil = await ctx.newPage(); await ctx.unroute(() => true).catch(() => {}); await ctx.route('http://evil.example/**', r => r.fulfill({ contentType: 'text/html', body: '<html></html>' })); await evil.goto('http://evil.example/')
 const res = await evil.evaluate(async () => { const out = {}
@@ -70,4 +96,4 @@ const res = await evil.evaluate(async () => { const out = {}
   out.ws = await new Promise(res => { const w = new WebSocket('ws://localhost:8787'); let got = false; w.onmessage = () => { got = true }; w.onclose = () => res(got); setTimeout(() => res(got), 1200) })
   return out })
 ok(res.read === 'blocked' && res.ws === false && (await fetch(B + '/api/state')).ok, 'in a real browser, another website can neither read the Bridge, nor quit it, nor open its live connection: ' + JSON.stringify(res))
-const { fail } = T.done(); await browser.close(); bridge.kill('SIGKILL'); site.close(); process.exit(fail ? 1 : 0)
+const { fail } = T.done(); await browser.close(); bridge.kill('SIGKILL'); site.close(); cloud.close(); process.exit(fail ? 1 : 0)

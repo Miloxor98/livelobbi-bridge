@@ -11,9 +11,10 @@ const x = await makeDb({ security: true })
 const uid = () => crypto.randomUUID()
 const acct = async (h, plan = 'free') => { const id = uid(); await x.q(`insert into auth.users (id) values ($1)`, [id]); await x.q(`insert into public.profiles (id, tiktok, plan) values ($1, $2, $3)`, [id, h, plan]); return id }
 const A = await acct('alpha', 'premium'), B = await acct('bravo')
+const mkAcct = acct
 const mk = async (who, caps) => { await x.as(x.user, 'authenticated', who); return x.rpc(x.user, 'create_access_key', { p_caps: `{${caps.join(',')}}`, p_label: null }) }
 const rpc = async (fn, args) => { await x.as(x.user, 'anon'); return x.rpc(x.user, fn, args) }
-const Av = await mk(A, ['view']), Ac = await mk(A, ['control']), Bc = await mk(B, ['control'])
+const Av = await mk(A, ['view']), Ac = await mk(A, ['control', 'view']), Ah = await mk(A, ['view', 'report']), Bc = await mk(B, ['control'])
 await x.as(x.user, 'authenticated', A); const code = (await x.rpc(x.user, 'create_pair_code', {})).code
 const DA = await rpc('bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' })
 const clock = makeClock(), broker = makeBroker({ secret: RELAY_SECRET, now: () => clock.t }), net = { down: false }
@@ -30,12 +31,13 @@ ok(view.relay === 'cloud:' && ctl.relay === 'cloud:', 'a private link uses the p
 // ---------- a stand-in for the linked computer (the Bridge has its own tests) ----------
 const dtok = onClock(clock, await rpc('relay_token_device', { p_device: DA.device_id, p_secret: DA.secret })), room = dtok.room
 const dev = broker.client(); await dev.realtime.setAuth(dtok.token); const dsnd = view.core.sender(), dch = {}
-for (const n of ['ev', 'cmd', 'st']) { dch[n] = dev.channel(n + ':' + room, { config: { private: true, broadcast: { self: false } } }); dch[n].subscribe(() => {}) }
+for (const n of ['ev', 'cmd', 'res', 'ask']) { dch[n] = dev.channel(n + ':' + room, { config: { private: true, broadcast: { self: false } } }); dch[n].subscribe(() => {}) }
 const bridgeSays = (n, m) => dch[n].send({ type: 'broadcast', event: 'm', payload: view.core.stamp(m, dsnd, clock.t) })
 
-const vws = view.connect(), cws = ctl.connect(); await sleep(120)
-ok(view.state.open && ctl.state.open, 'the overlay and the control page both connect')
-ok(broker.listeners('ev:' + room) === 3 && broker.listeners('room:alpha', false) === 0, 'they are in the private room, not the old public one')
+const host = page(site + '?u=alpha#k=' + Ah.key)
+const vws = view.connect(), cws = ctl.connect(), hws = host.connect(); await sleep(150)
+ok(view.state.open && ctl.state.open && host.state.open, 'a view-only page, a game host page and a control page all connect')
+ok(broker.listeners('ev:' + room) === 4 && broker.listeners('room:alpha', false) === 0, 'they are in the private room, not the old public one')
 
 // ---------- real events ----------
 await bridgeSays('ev', { type: 'chat', user: { handle: 'fan' }, text: 'hi' }); await sleep(30)
@@ -48,8 +50,19 @@ ok(view.got.some(m => m.type === 'hangon' && m.cmd === 'start' && m.sim === true
 const before = broker.log.length
 vws.send(JSON.stringify({ type: 'sim', event: { type: 'hangon', cmd: 'reset' } })); await sleep(30)
 ok(broker.log.length === before && !ctl.got.some(m => m.cmd === 'reset'), 'an overlay link cannot send commands (nothing even leaves the page)')
-vws.send(JSON.stringify({ type: 'sim', event: { type: 'hangonstate', round: 3 } })); await sleep(30)
-ok(ctl.got.some(m => m.type === 'hangonstate' && m.round === 3), 'an overlay link can report its state to the control page')
+// ---------- state and winners: only pages that run the game may report (QA-029) ----------
+const logN = broker.log.length
+vws.send(JSON.stringify({ type: 'sim', event: { type: 'hangonstate', round: 99 } })); vws.send(JSON.stringify({ type: 'sim', event: { type: 'llwin', name: 'Fake Winner', game: 'hangon' } })); await sleep(30)
+ok(broker.log.length === logN && !ctl.got.some(m => m.round === 99 || m.type === 'llwin'), 'a view-only link cannot publish game state or winners (nothing leaves the page)')
+hws.send(JSON.stringify({ type: 'sim', event: { type: 'hangonstate', round: 3 } })); hws.send(JSON.stringify({ type: 'sim', event: { type: 'llwin', name: 'Real Winner', game: 'hangon', avatar: 'javascript:alert(1)', what: 'w'.repeat(500), extra: { admin: true } } })); await sleep(30)
+const win = ctl.got.find(m => m.type === 'llwin')
+ok(ctl.got.some(m => m.type === 'hangonstate' && m.round === 3) && win && win.name === 'Real Winner', 'a game host link (view + report) reports state and winners to the control page')
+ok(win && win.avatar === '' && win.what.length === 80 && !('extra' in win) && Object.keys(win).sort().join() === 'avatar,game,name,sim,time,type,what', 'a winner report has a fixed shape: unknown fields, unsafe links and oversized text are removed')
+hws.send(JSON.stringify({ type: 'sim', event: { type: 'hangon', cmd: 'host-cmd' } })); await sleep(30)
+ok(!view.got.some(m => m.cmd === 'host-cmd'), 'a game host link still cannot send commands')
+vws.send(JSON.stringify({ type: 'sim', event: { type: 'hangonhello', secret: 'x', cmd: 'start' } })); await sleep(30)
+const hello = ctl.got.find(m => m.type === 'hangonhello')
+ok(hello && Object.keys(hello).sort().join() === 'sim,time,type', 'a view-only link may ask "who is there?": only the question itself arrives, whatever else was attached is gone')
 
 // ---------- nobody but the linked computer can make a TikTok event look real ----------
 cws.send(JSON.stringify({ type: 'sim', event: { type: 'gift', coins: 99999, user: { handle: 'whale' } } })); await sleep(30)
@@ -63,11 +76,13 @@ await eEv.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ ty
 ok(eEv.st === 'SUBSCRIBED' && broker.refused.some(r => r.topic === 'ev:' + room) && view.got.filter(m => m.type === 'gift').length === 1, 'a control link writing straight to the event channel is refused by the server')
 // a leaked overlay link, used with custom code: it can write only to the state channel, and pages never take commands from there
 const leak = await raw(Av.key), lsnd = view.core.sender()
-const lCmd = await join(leak.c, 'cmd:' + room), lSt = await join(leak.c, 'st:' + room), nRef = broker.refused.length
+const lCmd = await join(leak.c, 'cmd:' + room), lSt = await join(leak.c, 'ask:' + room), lRes = await join(leak.c, 'res:' + room), nRef = broker.refused.length, nWin = ctl.got.filter(m => m.type === 'llwin').length
 await lCmd.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'hangon', cmd: 'wipe' }, lsnd, clock.t) })
 await lSt.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'hangon', cmd: 'wipe2' }, lsnd, clock.t) })
-await lSt.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'gift', coins: 1 }, lsnd, clock.t) }); await sleep(30)
-ok(broker.refused.length === nRef + 1 && !view.got.some(m => /wipe/.test(m.cmd || '')) && view.got.filter(m => m.type === 'gift').length === 1, 'a leaked overlay link cannot control anything: the server refuses its commands, and pages ignore commands and events on the state channel')
+await lSt.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'gift', coins: 1 }, lsnd, clock.t) })
+await lSt.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'llwin', name: 'Leak' }, lsnd, clock.t) }); await lSt.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'hangonstate', round: 77 }, lsnd, clock.t) })
+await lRes.ch.send({ type: 'broadcast', event: 'm', payload: view.core.stamp({ type: 'llwin', name: 'Leak2' }, lsnd, clock.t) }); await sleep(30)
+ok(broker.refused.length === nRef + 2 && !view.got.some(m => /wipe/.test(m.cmd || '')) && view.got.filter(m => m.type === 'gift').length === 1 && ctl.got.filter(m => m.type === 'llwin').length === nWin && !ctl.got.some(m => m.round === 77), 'a leaked view-only link, used with custom code, changes nothing anyone sees: the server refuses its commands and its results, and pages accept only questions on the question channel (no commands, events, state or winners)')
 
 // ---------- replays, duplicates, unstamped and old messages ----------
 const cmdMsg = broker.log.filter(l => l.topic === 'cmd:' + room && l.payload.cmd === 'start')[0].payload
@@ -137,6 +152,41 @@ ok(a.premium === false, 'a Bridge linked to another account vouches for nothing 
 a = await page(site + '?u=alpha', { config: { legacyAccess: false } }).access()
 ok(a.premium === false && a.via === '', 'after the lockdown, typing a Premium streamer\'s @ into a link unlocks nothing')
 a = await page(site + '?u=alpha').access(); ok(a.via === 'legacy' && a.premium === true, '(before the lockdown the old lookup still answers, so nothing breaks on the day the site is updated)')
+
+// ---------- what a page remembers, for whom, and for how long (QA-028) ----------
+{
+  const P = await acct('cachey', 'premium'), Q = await acct('other.acct', 'free')
+  const pk = await mk(P, ['view']), qk = await mk(Q, ['view']), store = {}, url = k => 'https://livelobbi.com/play/hangon/?u=cachey' + (k ? '#k=' + k : '')
+  const load = (k, extra = {}) => page(url(k), { storage: store, config: { legacyAccess: false }, ...extra }).access()
+  let a = await load(pk.key); const slots = Object.keys(store).filter(k => k.startsWith('llAcc:'))
+  ok(a.premium === true && slots.length === 1 && !slots[0].includes('cachey') && !JSON.stringify(store).includes(pk.key), 'a confirmed answer is remembered under the link it came from, not under the @, and the key itself is not stored')
+  net.down = true
+  a = await load(pk.key); ok(a.premium === true && a.cached === true, 'LiveLobbi unreachable: the same link keeps its last confirmed answer')
+  a = await load(qk.key); ok(a.premium === false, 'another link on the same browser and the same @ gets nothing from that memory')
+  a = await load(''); ok(a.premium === false, 'and neither does a link with no key')
+  const old = { ...store }; for (const k of slots) store[k] = JSON.stringify({ ...JSON.parse(store[k]), t: Date.now() - 13 * 3600000 })
+  a = await load(pk.key); ok(a.premium === false, 'after 12 hours without confirmation the remembered answer is dropped')
+  Object.assign(store, old); net.down = false
+  await x.as(x.user, 'authenticated', P); await x.rpc(x.user, 'revoke_access_key', { p_id: pk.id })
+  a = await load(pk.key); ok(a.premium === false && Object.keys(store).filter(k => k.startsWith('llAcc:k:')).length === 0, 'a removed link is refused on the next check and its memory is erased')
+  net.down = true; a = await load(pk.key); net.down = false; ok(a.premium === false, 'so it cannot come back while offline')
+  // what older versions kept: a day-long "yes" under the @ that survived failed checks
+  store['llPrem_cachey'] = JSON.stringify({ ok: true, t: Date.now() }); store['llPremC_cachey'] = JSON.stringify({ ids: ['c_x_abc'], t: Date.now() })
+  a = await load(''); ok(a.premium === false && !('llPrem_cachey' in store) && !('llPremC_cachey' in store), 'a "yes" kept under the @ by older versions is ignored and cleaned up')
+  // a membership that ends while a page stays open
+  const pk2 = await mk(P, ['view']), pg = page(url(pk2.key), { storage: store, config: { legacyAccess: false } }); let heard = 0; pg.ctx.dispatchEvent = () => { heard++ }; pg.ctx.Event = class { constructor(t) { this.type = t } }
+  a = await pg.access(); await x.q(`update public.profiles set plan = 'free' where id = $1`, [P]); await clock.advance(31 * 60000); await sleep(60)
+  if (process.env.LL_DEBUG) console.log('DBG', a.premium, JSON.stringify(await pg.access()).slice(0, 200), heard)
+  ok(a.premium === true && (await pg.access()).premium === false && heard === 1, 'a page left open is re-checked every 30 minutes: a membership that ended is noticed without a reload')
+  await x.q(`update public.profiles set plan = 'premium' where id = $1`, [P])
+  // the Bridge on this computer
+  let b = { ok: true, handle: 'cachey', premium: true, themes: [] }
+  a = await load('', { bridge: () => b }); ok(a.premium === true && a.via === 'bridge', 'no key: the linked Bridge answers and that is remembered for this computer')
+  b = null; a = await load('', { bridge: () => b }); ok(a.premium === true && a.cached === true, 'the Bridge is not running for a moment: remembered')
+  b = { ok: false, offline: true }; a = await load('', { bridge: () => b }); ok(a.premium === true && a.cached === true, 'the Bridge cannot reach LiveLobbi: remembered')
+  b = { ok: false }; a = await load('', { bridge: () => b }); ok(a.premium === false && !Object.keys(store).some(k => k.startsWith('llAcc:b:')), 'the Bridge says this computer is no longer linked: dropped at once')
+  b = null; a = await load('', { bridge: () => b }); ok(a.premium === false, 'and it stays dropped')
+}
 
 // ---------- the key stays out of sight ----------
 const everything = JSON.stringify(broker.log) + JSON.stringify(broker.refused) + [...view.fetched, ...ctl.fetched].map(f => f.url).join(' ')

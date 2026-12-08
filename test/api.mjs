@@ -3,12 +3,13 @@
 // database (api.before) or after the database answered but before the Bridge hears back (api.after).
 import http from 'http'; import crypto from 'crypto'
 import { makeDb } from './pg.mjs'
+export const SERVICE_KEY = 'service-key-for-tests'
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
 export const until = async (fn, ms = 4000, step = 60) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) return v; await sleep(step) } }
 export function gate() { let open; const p = new Promise(r => { open = r }); return { wait: p, open } }
 export const roomHash = id => crypto.createHash('sha256').update('ll:' + id).digest('hex').slice(0, 32)
-export async function makeApi({ migration = true, port = 8899, conns = 5 } = {}) {
-  const x = await makeDb({ migration })
+export async function makeApi({ migration = true, port = 8899, conns = 5, security = false } = {}) {
+  const x = await makeDb({ migration, security })
   const free = await Promise.all(Array.from({ length: conns }, () => x.api())); for (const c of free) await x.as(c, 'anon')
   const waiters = []
   const take = () => free.length ? Promise.resolve(free.pop()) : new Promise(r => waiters.push(r))
@@ -20,8 +21,10 @@ export async function makeApi({ migration = true, port = 8899, conns = 5 } = {})
       api.calls.push({ fn, body })
       if (api.down && (api.down === true || api.down(fn, body))) { res.writeHead(503); return res.end() }
       if (api.before) await api.before(fn, body)
+      if (Array.isArray(body.p_free)) body.p_free = '{' + body.p_free.join(',') + '}'   // a list of text, as the real API passes it
       const c = await take(); let status = 200, v
-      try { await c.query(`set lock_timeout = ${api.lockTimeout || 0}`); v = await x.rpc(c, fn, body) }
+      // the server key (as the voice function uses) acts as the server; everything else is a signed-out caller
+      try { await x.as(c, req.headers.apikey === SERVICE_KEY ? 'service_role' : 'anon'); await c.query(`set lock_timeout = ${api.lockTimeout || 0}`); v = await x.rpc(c, fn, body) }
       catch (e) { status = e.code === '42501' ? 401 : e.code === '42883' ? 404 : 400; v = { code: e.code } }
       finally { give(c) }
       if (api.after) await api.after(fn, body, v)

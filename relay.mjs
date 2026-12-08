@@ -1,27 +1,39 @@
 // The Bridge's side of the private cloud relay. It is the only sender of real TikTok events for its account:
 //   ev   everything the Bridge itself says (TikTok events, its status, answers from its own tools)
 //   cmd  commands and test events it passes on from pages on this computer
-//   st   page state it passes on from pages on this computer
-// It listens to cmd and st from the account's private links (phones, other computers) and hands them to the local pages.
+//   res  game state and winners it passes on from pages on this computer
+//   ask  questions it passes on from pages on this computer
+// It listens to cmd, res and ask from the account's private links (phones, other computers) and hands them to the local pages.
 // The token comes from LiveLobbi with this computer's key, lasts 5 minutes and is renewed; if this computer is removed
 // from the account the relay stops. Nothing here can block or slow the local connection: every call is wrapped.
-const STATE = /(state|hello|\?)$/, STATE_TYPES = { llwin: 1 }
-export const isState = t => typeof t === 'string' && (STATE.test(t) || STATE_TYPES[t] === 1)
-export const route = ev => !ev.sim ? 'ev' : isState(ev.type) ? 'st' : 'cmd'
+export const isQuery = t => typeof t === 'string' && /^[A-Za-z0-9]{2,24}(hello|\?)$/.test(t)
+export const isState = t => typeof t === 'string' && (/^[A-Za-z0-9]{2,24}state$/.test(t) || t === 'llwin')
+// everything the Bridge itself says is an event; what it passes on from local pages keeps its kind
+export const route = ev => !ev.sim ? 'ev' : isQuery(ev.type) ? 'ask' : isState(ev.type) ? 'res' : 'cmd'
 export const newSender = () => ({ s: Math.random().toString(36).slice(2, 12) + Date.now().toString(36), n: 0 })
 export const stamp = (m, snd, now) => Object.assign({}, m, { _s: snd.s, _n: ++snd.n, _t: now || Date.now() })
+const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : ''
+const winner = m => ({ type: 'llwin', game: str(m.game, 30), name: str(m.name, 40), avatar: /^https:\/\//.test(m.avatar || '') ? str(m.avatar, 300) : '', what: str(m.what, 80) })
+// the same rules as the site's assets/relay.js (a test fails if the two ever disagree)
 export function makeGuard(opts) {
   const maxAge = (opts && opts.maxAge) || 120000, seen = new Map()
   return { accept(m, ch, now) {
-    if (!m || typeof m !== 'object' || typeof m.type !== 'string') return null
+    if (!m || typeof m !== 'object' || typeof m.type !== 'string' || m.type.length > 40) return null
     if (typeof m._s !== 'string' || !Number.isInteger(m._n) || typeof m._t !== 'number') return null
     if (Math.abs((now || Date.now()) - m._t) > maxAge) return null
+    if (ch === 'ask' && !isQuery(m.type)) return null
+    if (ch === 'res' && !isState(m.type)) return null
+    let size = 0; try { size = JSON.stringify(m).length } catch { return null }
+    if (size > 60000) return null
     let w = seen.get(m._s); if (!w) { if (seen.size > 500) seen.delete(seen.keys().next().value); seen.set(m._s, w = { max: 0, got: new Set() }) }
     if (w.got.has(m._n) || m._n <= w.max - 300) return null
     w.got.add(m._n); if (m._n > w.max) w.max = m._n
     if (w.got.size > 600) for (const n of w.got) if (n <= w.max - 300) w.got.delete(n)
-    if (ch === 'st' && !isState(m.type)) return null
-    const out = Object.assign({}, m); delete out._s; delete out._n; delete out._t
+    let out
+    if (ch === 'ask') out = { type: m.type }
+    else if (m.type === 'llwin') { if (ch !== 'res') return null; out = winner(m) }
+    else { out = Object.assign({}, m); delete out._s; delete out._n; delete out._t }
+    if (typeof m.time === 'number') out.time = m.time
     if (ch === 'ev') delete out.sim; else out.sim = true
     return out
   } }
@@ -33,7 +45,7 @@ export function makeRelay({ client, getToken, onMessage, onLegacy, now = () => D
   const later = ms => { timers.clear(timer); timer = timers.set(() => { tick() }, ms) }
   function join(t) {
     leave(); const mine = ++gen; chs = {}
-    for (const name of ['ev', 'cmd', 'st']) {
+    for (const name of ['ev', 'cmd', 'res', 'ask']) {
       const ch = client.channel(name + ':' + t.room, { config: { private: true, broadcast: { self: false, ack: false } } })
       if (name !== 'ev') ch.on('broadcast', { event: 'm' }, ({ payload }) => { if (mine !== gen) return; const m = guard.accept(payload, name, now()); if (m) { try { onMessage(m, name) } catch {} } })
       ch.subscribe(st => { if (mine !== gen) return
@@ -61,8 +73,8 @@ export function makeRelay({ client, getToken, onMessage, onLegacy, now = () => D
     start: () => later(0),
     restart: () => { leave(); tok = null; later(0) },                                            // the link changed
     stop: () => { timers.clear(timer); leave(); tok = null },
-    ready: () => !!chs && ready >= 3,
-    status: () => ({ on: !!chs && ready >= 3, error: err }),
-    send(ev) { if (!chs || ready < 3) return false; const name = route(ev); try { chs[name].send({ type: 'broadcast', event: 'm', payload: stamp(JSON.parse(JSON.stringify(ev, (k, v) => typeof v === 'bigint' ? v.toString() : v)), snd, now()) }) } catch { return false } return true }
+    ready: () => !!chs && ready >= 4,
+    status: () => ({ on: !!chs && ready >= 4, error: err }),
+    send(ev) { if (!chs || ready < 4) return false; const name = route(ev); try { chs[name].send({ type: 'broadcast', event: 'm', payload: stamp(JSON.parse(JSON.stringify(ev, (k, v) => typeof v === 'bigint' ? v.toString() : v)), snd, now()) }) } catch { return false } return true }
   }
 }

@@ -203,7 +203,7 @@ const server = http.createServer((req, res) => {
   if (LIVE && LIVE.route(url, req, res, cors)) return
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
   if (url.pathname === '/api/access' && req.method === 'GET') {
-    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, voices: !!a.voices, early: a.early || [], verified: !!a.verified } : { ok: false })) })
+    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
     return
   }
   if (url.pathname === '/api/lan') return lanApi(req, res, cors, local, trusted)
@@ -295,13 +295,34 @@ let legacyRoom = true   // the old public room is served until LiveLobbi says it
 const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken() : null, onLegacy: on => { if (on !== legacyRoom) { legacyRoom = on; roomName = ''; joinRoom() } },
   onMessage: (m, ch) => {
     // from a private link (a phone, another computer): commands and page state, already checked and marked as not-real-activity
+    // What each channel may do here is fixed: a question can only be answered, a command needs the control channel, and
+    // winners and tool state for the recap and the stats are taken only from pages allowed to report (never from a view link).
     if (m.type === 'bridgeHello?') return cloudHello()
     if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
+    if (ch === 'ask' && m.type !== 'liveTop?' && !/hello$/.test(m.type)) return
     fan(m)
   } })
+// What this computer's account may show. Asked from LiveLobbi at most every 5 minutes. A definite answer (yes, no, removed)
+// replaces whatever was known. If LiveLobbi cannot be reached, the last confirmed yes is used for up to 12 hours (also across
+// a restart of the Bridge), marked as remembered, then dropped. Changing the link forgets everything at once.
+const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = +process.env.LL_ACCESS_GRACE || 12 * 3600000, ACC_TTL = +process.env.LL_ACCESS_TTL || 300000
 let ACCESS = { at: 0, v: null }
-const access = async () => { if (Date.now() - ACCESS.at < 300000 && ACCESS.v) return ACCESS.v; let v = null; try { v = TRACK ? await TRACK.access() : null } catch {} ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }; return ACCESS.v }
-if (TRACK) TRACK.onLink(() => { ACCESS = { at: 0, v: null }; RELAY.restart() })
+let accKept = (() => { try { const k = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); return k && k.v && k.v.ok && k.owner ? k : null } catch { return null } })()
+const forgetAccess = () => { ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
+const access = async () => {
+  if (Date.now() - ACCESS.at < ACC_TTL && ACCESS.v) return ACCESS.v
+  const owner = TRACK ? (TRACK.status().linked ? TRACK.status().handle + '|' + TRACK.status().install : '') : ''
+  let v = null, reached = true
+  try { v = TRACK ? await TRACK.access() : null } catch { reached = false }
+  if (v && v.error === 'slow') reached = false
+  if (reached) {
+    if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { fs.writeFileSync(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
+    ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }
+  } else if (accKept && accKept.owner === owner && Date.now() - accKept.t < ACC_GRACE) ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ...accKept.v, cached: true } }   // try LiveLobbi again in a minute
+  else ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ok: false, offline: true } }
+  return ACCESS.v
+}
+if (TRACK) TRACK.onLink(() => { forgetAccess(); RELAY.restart() })
 RELAY.start()
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {

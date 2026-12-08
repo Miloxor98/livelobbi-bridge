@@ -49,7 +49,7 @@ grant execute on function auth.jwt() to postgres, anon, authenticated, service_r
 -- Realtime's table and helper, as far as authorization goes: policies on realtime.messages are evaluated with realtime.topic() set to the channel
 create schema realtime; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now());
 create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
-alter table realtime.messages owner to postgres; grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated; grant usage on sequence realtime.messages_id_seq to anon, authenticated;
+alter table realtime.messages owner to postgres; grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated; alter schema realtime owner to postgres; grant usage on sequence realtime.messages_id_seq to anon, authenticated;
 -- Supabase Vault, as far as reading a named secret goes
 create schema vault; create table vault.secrets (name text primary key, decrypted_secret text); create view vault.decrypted_secrets as select * from vault.secrets;
 grant usage on schema vault to postgres; grant all on vault.secrets, vault.decrypted_secrets to postgres;
