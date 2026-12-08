@@ -37,11 +37,13 @@ ok((await x.q(`select last_used from public.access_keys where id = $1`, [Av.id])
 
 // ---------- relay tokens ----------
 const tv = await anon('relay_token', { p_key: Av.key }), tc = await anon('relay_token', { p_key: Ac.key }), tb = await anon('relay_token', { p_key: Bc.key }), tr = await anon('relay_token', { p_key: Ar.key })
+const RELAY_ROLE = (await x.q(`select v from public.ll_settings where k = 'relay_role'`))[0].v, MODES = RELAY_ROLE === 'll_relay' ? ['ll_relay', 'authenticated'] : ['authenticated']
+ok(RELAY_ROLE === (x.realtime === 'open' ? 'll_relay' : 'authenticated'), `relay tokens use the ${RELAY_ROLE} role (Realtime is ${x.realtime === 'open' ? 'open: the relay role could be given rights' : 'hosted: it could not, so the authenticated role is used and verified'})`)
 const DA = await device(A), DB = await device(B)
 const td = await anon('relay_token_device', { p_device: DA.device_id, p_secret: DA.secret })
 ok(tv.ok && sigOk(tv.token) && sigOk(tc.token) && sigOk(td.token), 'tokens are signed with the relay secret')
 const cv = dec(tv.token), cc = dec(tc.token), cd = dec(td.token), cr = dec(tr.token)
-ok(cv.exp - cv.iat === 300 && cv.role === 'll_relay' && cv.sub === Av.id && cv.sub !== A, 'a token lasts 5 minutes, names the link (never the account) and carries the relay-only database role')
+ok(cv.exp - cv.iat === 300 && cv.role === (await x.q(`select v from public.ll_settings where k = 'relay_role'`))[0].v && cv.sub === Av.id && cv.sub !== A, 'a token lasts 5 minutes, names the link (never the account) and carries the relay-only database role')
 const room = tv.room
 ok(room === tc.room && room === td.room && room !== tb.room && !room.includes('alpha') && /^[a-f0-9]{32}$/.test(room), 'one opaque room per account, shared by its links and computers')
 ok(cv.ll_send.join() === `ask:${room}` && cv.ll_listen.length === 4, 'view link: listens to everything, may only ask questions (no state, no winners, no commands)')
@@ -57,13 +59,14 @@ const rt = await x.api()
 const can = async (claims, topic, what) => {
   await rt.query('reset role'); await rt.query(`select set_config('request.jwt.claims', $1, false), set_config('realtime.topic', $2, false)`, [JSON.stringify(claims || { role: 'anon' }), topic])
   await rt.query(`set role ${claims ? claims.role : 'anon'}`)
-  if (what === 'listen') return (await rt.query(`select count(*)::int n from realtime.messages`)).rows[0].n > 0
+  // a role with no rights on the table at all (the relay role on hosted Supabase) can do nothing: that counts as refused
+  if (what === 'listen') { try { return (await rt.query(`select count(*)::int n from realtime.messages`)).rows[0].n > 0 } catch (e) { if (e.code === '42501') return false; throw e } }
   try { await rt.query(`insert into realtime.messages (topic, extension, payload) values ($1, 'broadcast', '{}')`, [topic]); return true } catch (e) { return e.code === '42501' ? false : (() => { throw e })() }
 }
 const cb = dec(tb.token), cdb = dec((await anon('relay_token_device', { p_device: DB.device_id, p_secret: DB.secret })).token)
 const ALL = ['ev', 'cmd', 'res', 'ask'], want = { view: { listen: ALL, send: ['ask'] }, host: { listen: ALL, send: ['ask', 'res'] }, control: { listen: ALL, send: ['ask', 'cmd'] }, device: { listen: ALL, send: ALL } }
 let wrong = []
-for (const mode of ['ll_relay', 'authenticated']) for (const [name, claims] of [['view', cv], ['host', cr], ['control', cc], ['device', cd]]) for (const ch of ALL) for (const what of ['listen', 'send'])
+for (const mode of MODES) for (const [name, claims] of [['view', cv], ['host', cr], ['control', cc], ['device', cd]]) for (const ch of ALL) for (const what of ['listen', 'send'])
   if (await can({ ...claims, role: mode }, `${ch}:${room}`, what) !== want[name][what].includes(ch)) wrong.push(`${mode} ${name} ${what} ${ch}`)
 ok(wrong.length === 0, 'every link kind can listen and send exactly where it should (4 kinds x 4 channels x 2 directions, under both possible token roles: 64 combinations)' + (wrong.length ? ': ' + wrong.join(', ') : ''))
 wrong = []
@@ -77,7 +80,7 @@ ok(!(await can({ ...cc, ll_send: undefined, ll_listen: undefined }, `cmd:${room}
 const tables = (await x.q(`select schemaname || '.' || tablename t from pg_tables where schemaname in ('public', 'storage', 'auth', 'vault')`)).map(r => r.t)
 const funcs = (await x.q(`select p.oid::regprocedure::text f, p.proname n, p.pronargs a from pg_proc p where p.pronamespace = 'public'::regnamespace`))
 const tok = await x.api()
-for (const mode of ['ll_relay', 'authenticated']) {
+for (const mode of MODES) {
   await tok.query('reset role'); await tok.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ ...cc, role: mode })]); await tok.query(`set role ${mode}`)
   const tq = async (q, p) => { try { return (await tok.query(q, p)).rows } catch (e) { return { err: e.code } } }
   const readable = []; for (const t of tables) { const r = await tq(`select count(*)::int n from ${t}`); if (!r.err && r[0].n > 0) readable.push(t) }

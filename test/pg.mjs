@@ -47,9 +47,25 @@ grant all on auth.users to postgres;
 create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
 grant execute on function auth.jwt() to postgres, anon, authenticated, service_role;
 -- Realtime's table and helper, as far as authorization goes: policies on realtime.messages are evaluated with realtime.topic() set to the channel
+do $$ begin if not exists (select 1 from pg_roles where rolname = 'supabase_realtime_admin') then create role supabase_realtime_admin nologin; end if; end $$;
 create schema realtime; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now());
 create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
-alter table realtime.messages owner to postgres; grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated; alter schema realtime owner to postgres; grant usage on sequence realtime.messages_id_seq to anon, authenticated;
+-- Hosted Supabase: realtime.messages belongs to the internal role supabase_realtime_admin (postgres is not a member and not a superuser),
+-- row security is already on, and postgres holds plain privileges without grant option. The only thing postgres may do to the table
+-- without owning it is create, alter and drop POLICIES (the supautils extension allows that for a fixed list of tables). Every other
+-- statement is refused by Postgres's own owner check, and a GRANT by a non-owner without grant option does nothing but warn.
+alter table realtime.messages owner to supabase_realtime_admin; alter table realtime.messages enable row level security; alter sequence realtime.messages_id_seq owner to supabase_realtime_admin;
+alter schema realtime owner to supabase_admin;
+grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated, service_role; grant all on realtime.messages to postgres;
+grant usage on sequence realtime.messages_id_seq to anon, authenticated;
+-- stand-in for supautils: for the length of a policy statement on realtime.messages the table is handed to postgres, then handed back
+create schema zz_harness;
+create function zz_harness.zz_supautils_start() returns event_trigger language plpgsql security definer set search_path = pg_catalog as $$
+begin if session_user = 'postgres' and current_query() ~* 'realtime"?\."?messages' then execute 'alter table realtime.messages owner to postgres'; end if; end $$;
+create function zz_harness.zz_supautils_end() returns event_trigger language plpgsql security definer set search_path = pg_catalog as $$
+begin if (select relowner from pg_class where oid = 'realtime.messages'::regclass) = (select oid from pg_roles where rolname = 'postgres') then execute 'alter table realtime.messages owner to supabase_realtime_admin'; end if; end $$;
+create event trigger zz_supautils_start on ddl_command_start when tag in ('CREATE POLICY', 'ALTER POLICY', 'DROP POLICY') execute function zz_harness.zz_supautils_start();
+create event trigger zz_supautils_end on ddl_command_end when tag in ('CREATE POLICY', 'ALTER POLICY', 'DROP POLICY') execute function zz_harness.zz_supautils_end();
 -- Supabase Vault, as far as reading a named secret goes
 create schema vault; create table vault.secrets (name text primary key, decrypted_secret text); create view vault.decrypted_secrets as select * from vault.secrets;
 grant usage on schema vault to postgres; grant all on vault.secrets, vault.decrypted_secrets to postgres;
@@ -67,7 +83,9 @@ let dbn = 0
 export const RELAY_SECRET = 'test-relay-secret-0123456789abcdef0123456789abcdef'
 // defaultGrants: false reproduces a newly created hosted project that no longer hands anon / authenticated / service_role every new
 // table and sequence by default (the Data API only reaches what a script grants explicitly). LL_NO_DEFAULT_GRANTS=1 does it for any test.
-export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name, security = false, defaultGrants = process.env.LL_NO_DEFAULT_GRANTS !== '1' } = {}) {
+// realtime: 'hosted' (default) = realtime.messages belongs to supabase_realtime_admin as on hosted Supabase; 'open' = the postgres role owns it
+// (self-hosted style: rights can be given, row security can be switched on). LL_REALTIME_OPEN=1 selects 'open' for any suite.
+export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name, security = false, defaultGrants = process.env.LL_NO_DEFAULT_GRANTS !== '1', realtime = process.env.LL_REALTIME_OPEN === '1' ? 'open' : 'hosted' } = {}) {
   await startServer()
   const db = name || `t${process.pid}_${++dbn}`
   if (!name) { const a = await conn('postgres', 'supabase_admin'); await a.query(`create database ${db}`); await a.end() }
@@ -75,6 +93,7 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   let setup = SETUP.replace('create extension pgcrypto with schema extensions', `create extension pgcrypto with schema ${pgcryptoIn}`)
   if (!defaultGrants) setup = setup.split('\n').filter(l => !/^alter default privileges for role postgres in schema public grant (all on tables|all on sequences)/.test(l)).join('\n')
   await su.query(setup)
+  if (realtime === 'open') await su.query(`drop event trigger zz_supautils_start; drop event trigger zz_supautils_end; drop function zz_harness.zz_supautils_start(); drop function zz_harness.zz_supautils_end(); alter table realtime.messages owner to postgres; alter table realtime.messages disable row level security; alter sequence realtime.messages_id_seq owner to postgres; alter schema realtime owner to postgres`)
   await su.query(`alter database ${db} set search_path = "$user", public, extensions; grant all on database ${db} to postgres`)
   if (db === 'postgres') await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`)
   await su.end()
@@ -93,6 +112,7 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   return {
     db, admin, user, api, as, run, sql,
     // a connection that holds row locks for lock-timeout tests: the table owner, since the API roles are not meant to touch these tables directly
+    realtime,
     locker: async () => { const c = await conn(db, 'postgres'); clients.push(c); return c },
     q: async (s, p, c = admin) => (await c.query(s, p)).rows,
     rpc: async (c, fn, args) => { const k = Object.keys(args); return (await c.query(`select public.${fn}(${k.map((x, i) => x + ' => $' + (i + 1)).join(',')}) v`, k.map(x => args[x] !== null && typeof args[x] === 'object' ? JSON.stringify(args[x]) : args[x]))).rows[0].v },
