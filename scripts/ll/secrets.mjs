@@ -3,7 +3,16 @@
 // LL_SECRETS_FILE (tests and CI only) uses a private file instead; it is refused inside a git repository.
 import fs from 'fs'; import path from 'path'; import { execFileSync, spawnSync } from 'child_process'
 import { PROD_REF, PROD_KEY } from './guard.mjs'
-const SERVICE = 'livelobbi-staging', MAC = process.platform === 'darwin'
+// LL_FORCE_KEYCHAIN=1 (tests only, with LL_TEST=1) uses the `security` command off macOS too, so the Keychain path can be
+// tested on Linux with test/fake-security/security first on PATH.
+const SERVICE = 'livelobbi-staging', MAC = process.platform === 'darwin' || (process.env.LL_TEST === '1' && process.env.LL_FORCE_KEYCHAIN === '1')
+// `security find-generic-password -w` prints a value that is not all printable ASCII as hex of its UTF-8 bytes. Such output is
+// turned back into the value; a value that is printable ASCII is printed as it is and never matches (every stored credential
+// has a shape that is not bare hex).
+export const fromKeychain = out => { const s = String(out).replace(/\n$/, '')
+  if (!/^(?:[0-9a-f]{2})+$/.test(s)) return s
+  const b = Buffer.from(s, 'hex'); if (b.every(x => x >= 0x20 && x <= 0x7e)) return s
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b) } catch { return s } }
 // name -> what it is, whether the setup must have it now, and a shape check that also refuses production's values
 export const SECRETS = {
   STAGING_URL: { ask: 'Staging project address (https://<id>.supabase.co)', need: true, ok: v => /^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(v) && !v.includes(PROD_REF) },
@@ -15,6 +24,7 @@ export const SECRETS = {
   LINK_HOST: { ask: 'Test account A: game host link', need: true, link: true },
   LINK_OTHER: { ask: 'Test account B: control link', need: true, link: true },
   GITHUB_READ_TOKEN: { ask: 'GitHub fine-grained token, READ-ONLY (github_pat_...): both repositories, permission Administration = Read-only, nothing else', need: false, ok: v => /^github_pat_[A-Za-z0-9_]{40,}$/.test(v) },
+  OBS_PASSWORD: { ask: 'OBS WebSocket password (OBS > Tools > WebSocket Server Settings; optional)', need: false, ok: v => v.length >= 6 && v.length <= 200 },
   GOOGLE_TTS_KEY: { ask: 'Google voice key for staging (optional for now)', need: false, ok: v => v.length >= 20 },
 }
 export const linkKey = v => { const m = String(v).match(/llk_[A-Za-z0-9_-]{43}/); return m ? m[0] : '' }
@@ -26,7 +36,7 @@ export function get(name) {
   const fp = fileStore()
   if (fp) { try { return JSON.parse(fs.readFileSync(fp, 'utf8'))[name] || '' } catch { return '' } }
   if (!MAC) return ''
-  try { return execFileSync('security', ['find-generic-password', '-s', SERVICE, '-a', name, '-w'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().replace(/\n$/, '') } catch { return '' }
+  try { return fromKeychain(execFileSync('security', ['find-generic-password', '-s', SERVICE, '-a', name, '-w'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()) } catch { return '' }
 }
 export function set(name, value) {
   if (!SECRETS[name]) throw new Error('unknown credential ' + name)

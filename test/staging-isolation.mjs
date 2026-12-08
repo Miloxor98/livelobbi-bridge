@@ -62,7 +62,7 @@ ok(prodHosts.length === 0 && (hosts.get('localhost:8092') || 0) > 0, `in a real 
 await sleep(2500)
 const conns = fs.existsSync(netlog) ? [...new Set(fs.readFileSync(netlog, 'utf8').trim().split('\n'))] : []
 // TikTok itself is the one outside service a Bridge talks to (it is how it reads a LIVE); it is not part of LiveLobbi's production
-ok(conns.length > 0 && !conns.some(c => PRODNET.test(c)) && conns.some(c => /:8092$/.test(c)) && conns.every(c => /^(localhost|127\.0\.0\.1|::1|[a-z0-9.-]*tiktok[a-z0-9.-]*\.com):/.test(c)), `the staging Bridge opened connections only to: ${conns.map(c => c.replace(/:\d+$/, '')).filter((v, i, a) => a.indexOf(v) === i).slice(0, 8).join(', ')} (its staging server, this computer and TikTok; never production)`)
+ok(conns.length > 0 && !conns.some(c => PRODNET.test(c)) && conns.some(c => /:8092$/.test(c)) && conns.every(c => /^(localhost|127\.0\.0\.1|::1|[a-z0-9.-]*tiktok[a-z0-9.-]*\.com|api\.eulerstream\.com):/.test(c)), `the staging Bridge opened connections only to: ${conns.map(c => c.replace(/:\d+$/, '')).filter((v, i, a) => a.indexOf(v) === i).slice(0, 8).join(', ')} (its staging server, this computer, TikTok and the TikTok connector's signing service; never production)`)
 ok(!fs.existsSync(path.join(fakeHome, '.livelobbi')) && fs.existsSync(path.join(data, 'install.json')), 'it keeps everything in its own data folder and never creates or touches the real Bridge\'s folder')
 const st = await (await fetch(B + '/api/state')).json(); ok(/staging/.test(st.version), 'and reports itself as a staging build')
 const { fail } = T.done(); await browser.close(); bridge.kill('SIGTERM'); site.kill('SIGKILL'); csrv.close()

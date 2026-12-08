@@ -375,6 +375,7 @@ function cloudSend(ev) {
   emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
+const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
 wss.on('connection', (ws, req) => {
   // another device on the network: only with the network key (a cookie set by the link, or ?lan= on the connection)
   if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
@@ -387,6 +388,10 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'sim' && m.event?.type) send({ ...m.event, sim: true })
       if (m.type === 'reconnect') startLive()
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
+      // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
+      // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
+      // passes these few types on to its other pages (QA-050). Same pages only: they already passed the origin and network checks.
+      if (PAGE_TYPES.has(m.type) && raw.length <= 8192) for (const c of wss.clients) if (c !== ws && c.readyState === 1) try { c.send(String(raw)) } catch {}
     } catch {}
   })
 })

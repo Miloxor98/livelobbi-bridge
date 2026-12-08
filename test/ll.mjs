@@ -247,4 +247,9 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   const r1 = ll('rotate', 'SUPABASE_TOKEN'), r2 = ll('rotate', 'nonsense'), r3 = ll('rotate', 'keys'), pr = ll('pr')
   ok(r1.code === 1 && /scoped to the STAGING project only/.test(r1.out) && /in Terminal/.test(r1.out) && r2.code === 1 && /GITHUB_READ_TOKEN/.test(r2.out) && r3.code === 1 && /founder at the keyboard/.test(r3.out), 'll rotate says where to replace and revoke each credential and needs the founder at the keyboard to store a new one or new keys')
   ok(/compare\/main\.\.\./.test(pr.out) && /merge yourself/.test(pr.out) && /nothing here merges or deploys/.test(pr.out), 'll pr prints the pull request links for the founder to open; it merges nothing') }
+// ---------- 13. never during a stream: OBS live refuses even an attended run ----------
+{ const env = o => ({ ...process.env, LL_SITE_REPO: SITE, LL_FAKE_SAFETY: JSON.stringify({ streamApps: [], bridge: { running: false }, onBattery: false, load: 0 }), LL_FAKE_OBS: JSON.stringify(o) })
+  const run = o => spawnSync(process.execPath, [path.join(BRIDGE, 'scripts', 'll.mjs'), 'check', 'suite', 'nonexistent'], { env: env(o), encoding: 'utf8' })
+  const live = run({ streaming: true }), rec = run({ recording: true }), idle = run({})
+  ok(live.status === 1 && /OBS is streaming/.test(live.stdout) && rec.status === 1 && /OBS is recording/.test(rec.stdout) && /Unknown suite/.test(idle.stdout), 'while OBS is streaming or recording, local tests refuse to start even when started by hand; with OBS idle they run') }
 const { fail } = T.done(); process.exit(fail ? 1 : 0)

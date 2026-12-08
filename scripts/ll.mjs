@@ -2,10 +2,10 @@
 // ll: one command for the LiveLobbi developer workflow on the founder's Mac. Staging only. `ll help` lists the words.
 // Output is kept to a screen so an AI session can read it cheaply; full logs go to ~/.livelobbi-dev/logs.
 import fs from 'fs'; import os from 'os'; import path from 'path'; import readline from 'readline'
-import { spawn, spawnSync, execFileSync } from 'child_process'; import { fileURLToPath } from 'url'
-import { PROD_REF, LL_HOME } from './ll/guard.mjs'
+import { spawn, spawnSync, execFileSync } from 'child_process'; import { fileURLToPath, pathToFileURL } from 'url'
+import { PROD_REF, LL_HOME, stagingRef as storedRef } from './ll/guard.mjs'
 import * as S from './ll/state.mjs'; import * as secrets from './ll/secrets.mjs'; import * as safe from './ll/safe.mjs'
-import * as remotes from './ll/remotes.mjs'; import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
+import * as remotes from './ll/remotes.mjs'; import * as obs from './ll/obs.mjs'; import * as diagMod from './ll/diag.mjs'; import * as migrate from './ll/migrate.mjs'; import * as accounts from './ll/accounts.mjs'; import { openTasks } from './ll/tasks.mjs'; import * as workflow from './ll/workflow.mjs'; import * as handoffMod from './ll/handoff.mjs'; import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
 
 const BRIDGE = path.resolve(fileURLToPath(new URL('..', import.meta.url))), LLDIR = path.join(BRIDGE, 'scripts', 'll')
 const isSite = d => fs.existsSync(path.join(d, 'supabase.sql')) && fs.existsSync(path.join(d, 'assets', 'config.js'))
@@ -90,7 +90,7 @@ function down(quiet) {
 }
 
 // ---------- update ----------
-function update() {
+async function update() {
   let bad = 0
   for (const [name, root] of [['site', SITE], ['Bridge', BRIDGE]]) {
     if (!root) { say(name + ': folder not found'); bad++; continue }
@@ -102,24 +102,27 @@ function update() {
     if (root === BRIDGE && before !== after && (git(root, ['diff', '--name-only', before, after]) || '').match(/package(-lock)?\.json/)) { say('Bridge: installing packages...'); const i = spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] }); if (i.status !== 0) { say('Bridge: npm ci failed (' + String(i.stderr).trim().split('\n').pop().slice(0, 140) + ')'); bad++ } }
   }
   if (!bad && guardState().some(x => x.state !== 'ok')) say('Guard files changed with this update: the founder runs  ll guard install  to accept them.')
-  say('Staging SQL is not applied automatically yet (planned step C). New SQL files, if any, are listed in QA/CHANGELOG.md.')
+  if (!bad && autonomy().level !== 'off') { try { const db = await hosted.connect(); try { const p = await migrate.plan(db, SITE, { stagingRef: storedRef(), runPreflight: false }); const n = (p.pending || []).length; if (n || (p.drift || []).length) say(`Staging SQL: ${n} file(s) to apply${(p.drift || []).length ? ', ' + p.drift.length + ' CHANGED after being applied (refused)' : ''}. Run  ll migrate plan.`) } finally { await db.end() } } catch (e) { say('Staging SQL not checked: ' + secrets.scrub(e.message).slice(0, 160)) } }
   return bad ? 1 : 0
 }
 
 // ---------- checks ----------
-const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll']
-const QUICK = ['ll', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
+const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'bridge-compat', 'diag']
+const QUICK = ['ll', 'tasks', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
 const needs = n => { const src = fs.readFileSync(path.join(BRIDGE, 'test', n + '.mjs'), 'utf8'); return { db: /makeDb\(/.test(src) && n !== 'll', chrome: /chromium/.test(src), port: /8787/.test(src) || /staging\.mjs|core\.mjs/.test(src) } }
 async function runLocal(name, stamp) {
   const nd = needs(name)
   if (nd.db && !PG_BIN) return { name, where: 'local', pass: 0, fail: 0, skip: 1, note: 'not run: PostgreSQL is not installed on this computer (ll doctor says how)' }
   if (nd.chrome && !CHROME) return { name, where: 'local', pass: 0, fail: 0, skip: 1, note: 'not run: Google Chrome was not found' }
-  const env = { ...process.env, LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}) }
+  // every Node process a local suite starts (the test and any Bridge it launches) is refused connections to anything but this
+  // computer, so no local test can reach production or any real service, whatever network the computer has (QA-051)
+  const nonet = S.logFile(`${stamp}-${name}.nonet`), env = { ...process.env, LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}), NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --import=' + pathToFileURL(path.join(BRIDGE, 'test', 'no-net.mjs')).href).trim(), LL_NONET_LOG: nonet }
   const r = await new Promise(res => { let o = ''; const p = spawn(process.execPath, [path.join(BRIDGE, 'test', name + '.mjs')], { cwd: BRIDGE, env }); const t = setTimeout(() => { o += '\nTIMED OUT after 15 minutes'; p.kill('SIGKILL') }, 900000); p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('exit', code => { clearTimeout(t); res({ code, o }) }) })
   fs.writeFileSync(S.logFile(`${stamp}-${name}.log`), secrets.scrub(r.o))
   const m = [...r.o.matchAll(/passed (\d+), failed (\d+)/g)].pop(), fails = r.o.split('\n').filter(l => /^\s*FAIL\b/.test(l)).map(l => secrets.scrub(l.trim().replace(/^FAIL\s*/, '')).slice(0, 260))
+  let refusedHosts = []; try { refusedHosts = [...new Set(fs.readFileSync(nonet, 'utf8').split('\n').filter(Boolean))].slice(0, 6) } catch {}
   if (!m) return { name, where: 'local', pass: 0, fail: 1, fails: ['did not finish: ' + secrets.scrub(r.o.trim().split('\n').slice(-2).join(' / ')).slice(0, 240)] }
-  return { name, where: 'local', pass: +m[1], fail: +m[2] + (r.code && !+m[2] ? 1 : 0), fails: fails.length ? fails : (r.code ? ['exit code ' + r.code] : []) }
+  return { name, where: 'local', pass: +m[1], fail: +m[2] + (r.code && !+m[2] ? 1 : 0), fails: fails.length ? fails : (r.code ? ['exit code ' + r.code] : []), ...(refusedHosts.length ? { outside: refusedHosts } : {}) }
 }
 async function check(args) {
   const mode = ['quick', 'local', 'hosted', 'full', 'suite'].includes(args[0]) ? args[0] : 'quick', nightly = args.includes('--nightly'), startedAt = Date.now(), stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12)
@@ -129,6 +132,7 @@ async function check(args) {
   const wantLocal = mode === 'quick' || mode === 'local' || mode === 'full' || mode === 'suite', wantHosted = mode === 'hosted' || mode === 'full'
   if (wantHosted) needHosted()
   if (wantLocal && p0.bridge.running && !p0.bridge.staging) return say('Not run: the real LiveLobbi Bridge is running and the local tests need its port. Quit it, or run  ll check hosted.') || 1
+  if (wantLocal) { const o = await obsLive(); if (o) return say('Not run: ' + o + '. Tests use a lot of the computer; they wait until the stream or recording ends.') || 1 }
   const lk = S.lock('check ' + mode); if (!lk.ok) return say(`Not run: another run is in progress (${lk.held.what}, started ${Math.round((Date.now() - lk.held.at) / 1000)}s ago). One at a time, so rate-limit and lockdown tests cannot disturb each other.`) || 2
   const wasUp = wantLocal && upPids().length > 0; if (wasUp) { down(true); await sleep(800) }
   const suites = [], notes = []; let db = null, stopped = ''
@@ -141,7 +145,7 @@ async function check(args) {
       for (const n of list) {
         if (nightly) { const w = safe.reasons(await safe.probe(), { unattended: true }); if (w.length) { stopped = w.join('; '); break } }   // a stream started: stop here
         if (!nightly) process.stdout.write(`  ${n} ... `)
-        const r = await runLocal(n, stamp); suites.push(r); if (!nightly) say(r.note ? 'not run' : r.fail ? `FAIL (${r.fail})` : `ok (${r.pass})`)
+        const r = await runLocal(n, stamp); suites.push(r); if (!nightly) say((r.note ? 'not run' : r.fail ? `FAIL (${r.fail})` : `ok (${r.pass})`) + (r.outside ? `  (outside connections refused: ${r.outside.join(', ')})` : '')); if (r.outside) notes.push(`${n}: outside connections refused before any packet: ${r.outside.join(', ')}`)
       }
     }
     if (wantHosted && !stopped) {
@@ -345,6 +349,76 @@ async function keysSetup() {
   for (const [k, root] of repoDefs()) remotes.wire(root, k, rp[k])
   S.setState({ repos: rp }); const ok = await done(); if (ok) S.stepDone('keys'); say(ok ? '   Done: the work folders now push and pull with their own deploy keys.' : '   Wired, but not fully proven: ll keys shows which check fails.'); return ok
 }
+// ---------- staging database: migrations and test accounts (staging only; one run at a time) ----------
+async function withStaging(what, fn) {
+  needHosted(); const lk = S.lock(what); if (!lk.ok) { say(`Not run: another run is in progress (${lk.held.what}).`); return 2 }
+  let db; try { db = await hosted.connect(); return await fn(db) } catch (e) { say('Stopped: ' + secrets.scrub(e.message).slice(0, 300)); return 1 } finally { if (db) await db.end(); lk.release() }
+}
+async function migrateCmd(sub) {
+  const ref = storedRef()
+  if (sub === 'apply') return withStaging('migrate apply', async db => { const r = await migrate.apply(db, SITE, { stagingRef: ref, dryRun: rest.includes('--dry-run'), adopt: rest.includes('--adopt') }); say(secrets.scrub(r.text || JSON.stringify({ applied: r.applied, failed: r.failed })).split('\n').slice(0, 30).join('\n')); return r.ok === false || r.failed ? 1 : 0 })
+  if (sub === 'plan' || sub === 'status' || !sub) return withStaging('migrate ' + (sub || 'status'), async db => { const r = sub === 'plan' ? await migrate.plan(db, SITE, { stagingRef: ref }) : await migrate.status(db, SITE, { stagingRef: ref }); say(secrets.scrub(r.text || JSON.stringify(r)).split('\n').slice(0, 30).join('\n')); return r.ok === false ? 1 : 0 })
+  say('ll migrate plan | apply [--dry-run] [--adopt] | status'); return 1
+}
+async function accountsCmd(sub) {
+  if (sub === 'ensure') return withStaging('accounts ensure', async db => {
+    const existing = Object.fromEntries(Object.keys(secrets.SECRETS).filter(n => /^LINK_/.test(n)).map(n => [n, secrets.get(n)]).filter(([, v]) => v))
+    const r = await accounts.ensure(db, { existing, rotate: rest.includes('--rotate') }); let stored = 0
+    for (const [n, v] of Object.entries(r.links || {})) { if (v && v !== existing[n]) { secrets.set(n, v); stored++ } }
+    say(`Test accounts ready: ${(r.issued || []).length} link(s) issued, ${(r.kept || []).length} kept, ${(r.revoked || []).length} revoked; ${stored} stored in the Keychain (never shown).`); return 0 })
+  if (sub === 'reset') return withStaging('accounts reset', async db => { const r = await accounts.reset(db); say('Test account data removed (test accounts only): ' + secrets.scrub(JSON.stringify(r)).slice(0, 200)); for (const n of Object.keys(secrets.SECRETS).filter(n => /^LINK_/.test(n))) secrets.remove(n); say('Run  ll accounts ensure  to make them again.'); return 0 })
+  if (sub === 'status' || !sub) return withStaging('accounts status', async db => { say(secrets.scrub(JSON.stringify(await accounts.status(db))).slice(0, 400)); return 0 })
+  say('ll accounts ensure [--rotate] | reset | status'); return 1
+}
+// ---------- task queue and handoff (QA/tasks.json in the site repo) ----------
+const queue = () => openTasks(SITE, { scrub: t => secrets.scrub(String(t)) }), session = () => process.env.LL_SESSION || ('s-' + os.hostname().split('.')[0] + '-' + process.ppid)
+async function tasksCmd(sub, args) {
+  if (!SITE) { say('The website folder was not found.'); return 1 }
+  const q = queue(), id = args[0], show = t => `${t.id.padEnd(22)} ${t.status.padEnd(7)} ${t.needsFounder ? '[founder] ' : ''}${t.title}`.slice(0, 160)
+  switch (sub || 'list') {
+    case 'list': { const ts = q.list(); ts.forEach(t => say(show(t))); say(JSON.stringify(q.counts())); return 0 }
+    case 'next': { const r = workflow.claimNext(q, session()); say(r.ok ? 'Started: ' + show(r.task) + (r.task.tests && r.task.tests.length ? '\n  tests: ' + r.task.tests.join(', ') : '') : r.reason); return r.ok ? 0 : 1 }
+    case 'start': { const r = q.start(id, session()); say(r.ok ? 'Started ' + id : r.reason || 'not started'); return r.ok ? 0 : 1 }
+    case 'heartbeat': { q.heartbeat(id, session()); return 0 }
+    case 'done': { const t = q.get(id); if (!t) { say('No task ' + id); return 1 }
+      const run = workflow.spawnSuites(BRIDGE, { env: { ...process.env, LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}) } })
+      const r = await workflow.runTask(t, { runSuites: run, commit: git(SITE, ['rev-parse', '--short', 'HEAD']) + '/' + git(BRIDGE, ['rev-parse', '--short', 'HEAD']), queue: q })
+      const done = r.status === 'done'; say(done ? `Done: ${id} (tests passed: ${r.suites.map(x => x.name).join(', ')})` : `Not done: ${id}${r.blocked ? ' (now blocked after repeated failures)' : ''}. ${(r.hint && r.hint.text) || 'tests failed'}`); return done ? 0 : 1 }
+    case 'fail': { q.fail(id, args.slice(1).join(' ') || 'failed'); return 0 }
+    case 'block': { q.block(id, args.slice(1).join(' ') || 'blocked'); return 0 }
+    case 'unblock': { q.unblock(id); return 0 }
+    case 'add': { const t = q.add({ id, title: args.slice(1).join(' '), workstream: 'dev' }); say('Added ' + (t && t.id || id)); return 0 }
+    case 'seed': { const r = q.importSeed(JSON.parse(fs.readFileSync(path.join(LLDIR, 'tasks-seed.json'), 'utf8')).tasks); say('Seeded: ' + JSON.stringify(r)); return 0 }
+    case 'after': { const ch = (git(SITE, ['diff', '--name-only', 'HEAD']) + '\n' + git(BRIDGE, ['diff', '--name-only', 'HEAD'])).split('\n').filter(Boolean); const r = workflow.afterImplementation(ch); say('Suites for these changes: ' + (r.suites.join(', ') || 'none (documentation only)')); return 0 }
+  }
+  say('ll tasks list | next | start <id> | heartbeat <id> | done <id> | fail <id> <why> | block <id> <why> | unblock <id> | add <id> <title> | seed | after'); return 1
+}
+function handoffCmd() {
+  const r = handoffMod.handoff(SITE, { tasks: queue().list(), state: { autonomy: autonomy().level, locks: locks() }, bridgeCommit: git(BRIDGE, ['rev-parse', '--short', 'HEAD']) })
+  say('Handoff written: QA/PROGRESS.md (auto section) and QA/reports/STATUS.json' + (r && r.progress && r.progress.lines ? ` (${r.progress.lines} lines)` : '')); return 0
+}
+
+// ---------- OBS and diagnostics (read-only: nothing here changes OBS) ----------
+const obsUrl = () => process.env.LL_OBS_URL || S.getState().obsUrl || 'ws://127.0.0.1:4455'
+async function obsLive() {   // a reason not to run heavy work, or '' (OBS not running or not reachable counts as not live)
+  if (process.env.LL_TEST === '1' && process.env.LL_FAKE_OBS) { const f = JSON.parse(process.env.LL_FAKE_OBS); return f.streaming ? 'OBS is streaming' : f.recording ? 'OBS is recording' : '' }
+  const s = await obs.obsStatus({ url: obsUrl(), password: secrets.get('OBS_PASSWORD') || undefined, timeoutMs: 2000 })
+  return s.configured && s.streaming ? 'OBS is streaming' : s.configured && s.recording ? 'OBS is recording' : ''
+}
+async function obsCmd(sub) {
+  if (sub === 'url') { if (!rest[1] || !/^wss?:\/\/[\w.-]+(:\d+)?\/?$/.test(rest[1])) { say('ll obs url ws://127.0.0.1:4455'); return 1 } S.setState({ obsUrl: rest[1] }); say('OBS address saved.'); return 0 }
+  const s = await obs.obsStatus({ url: obsUrl(), password: secrets.get('OBS_PASSWORD') || undefined, guard: sub === 'guard' })
+  if (!s.ok && s.error) { say('OBS: ' + secrets.scrub(s.error)); return 1 }
+  say(secrets.scrub(diagMod.format({ bridge: { kind: 'none', note: 'not checked' }, obs: { ...s, ok: true }, relay: { checked: false, note: 'not checked' }, logs: { files: 0, recent: [] } }).split('\n')[1]))
+  if (s.overlays) say('LiveLobbi sources in OBS: ' + (s.overlays.length ? s.overlays.map(o => o.name || o).join(', ') : 'none found'))
+  if (s.guard) say('Safe to run heavy tests now: ' + (s.guard.safe ? 'yes' : 'no (' + (s.guard.reasons || []).join('; ') + ')'))
+  return 0
+}
+async function diagCmd() {
+  const s = await diagMod.diagnose({ obs: { url: obsUrl(), password: secrets.get('OBS_PASSWORD') || undefined }, relayUrl: secrets.get('STAGING_URL') ? secrets.get('STAGING_URL') + '/realtime/v1/' : undefined, logDir: path.join(LL_HOME(), 'logs'), secrets: secrets.allValues() })
+  say(secrets.scrub(diagMod.format(s))); return 0
+}
+
 // ---------- pull requests: the founder opens and merges them; ll prints the link ----------
 async function prLinks() {
   for (const [k, root] of repoDefs()) {
@@ -405,6 +479,12 @@ const HELP = `ll <word>   LiveLobbi developer workflow. Staging only; production
   update             pull both review branches and install
   check quick|local|hosted|full|suite <name>   run tests and write a report (default quick)
   nightly on|off|status   optional nightly run (off by default)
+  migrate plan|apply|status   staging SQL in order, with a record table; changed files refused
+  accounts ensure|reset|status   staging test accounts and their links (stored in the Keychain)
+  tasks list|next|done <id>|...  the shared task queue (QA/tasks.json); done runs the task's tests first
+  handoff            rewrite the auto section of QA/PROGRESS.md and QA/reports/STATUS.json
+  obs status|guard|url <ws://...>   read-only OBS check (streaming, recording, sources); tests never run while OBS is live
+  diag               one screen: Bridge, OBS, relay reachability, recent errors (no secrets)
   pr                 the pull request links for both review branches (you open, read and merge)
   rotate <name>|keys replace one credential or the deploy keys, then re-verify
   protect            guide GitHub protection of main in both repositories, then check it is enforced
@@ -415,7 +495,7 @@ const [cmd, ...rest] = process.argv.slice(2)
 const run = { help: async () => (say(HELP), 0), setup, status, doctor: () => doctor(rest.includes('--fix')), recover: () => doctor(true), verify: async () => (await doVerify(false)) ? 0 : 1,
   up, down: async () => (down(), 0), update: async () => update(), check: () => check(rest), nightly: () => nightly(rest[0]),
   guard: async () => rest[0] === 'install' ? ((await guardInstall()) ? (say('Guards installed.'), 0) : 1) : (guardState().forEach(x => say(`${x.state.padEnd(8)} ${x.f}`)), 0),
-  pr: prLinks, rotate: () => rotate(rest[0]),
+  pr: prLinks, obs: () => obsCmd(rest[0] || 'status'), diag: diagCmd, migrate: () => migrateCmd(rest[0]), accounts: () => accountsCmd(rest[0]), tasks: () => tasksCmd(rest[0], rest.slice(1)), handoff: async () => handoffCmd(), rotate: () => rotate(rest[0]),
   protect: async () => ((await protect()) ? 0 : 1), keys: async () => ((await keysSetup()) ? 0 : 1),
   report: async () => (say((S.getState().lastReport || {}).file || 'no report yet'), 0) }[cmd || 'help']
 if (!run) { say(HELP); process.exit(1) }

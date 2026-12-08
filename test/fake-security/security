@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Stand-in for macOS /usr/bin/security, for tests on Linux (local only). Emulates the three generic-password commands the
+// ll CLI uses, with macOS's exit codes and output:
+//   add-generic-password [-U] -s SERVICE -a ACCOUNT -w VALUE   (-w as the LAST argument: the value is read from the prompt,
+//                                                               twice, as macOS does; here from stdin)
+//   find-generic-password -s SERVICE -a ACCOUNT [-w]            -w prints the value; macOS prints it as hex when it is not
+//                                                               all printable ASCII (set LL_FAKE_SECURITY_PLAIN=1 to turn off)
+//   delete-generic-password -s SERVICE -a ACCOUNT
+// Exit codes: 0 ok, 44 item not found (errSecItemNotFound), 45 duplicate item without -U (errSecDuplicateItem), 2 usage.
+// Store: the JSON file in LL_FAKE_KEYCHAIN (required). Every invocation's argv is appended to LL_FAKE_SECURITY_ARGV if set,
+// so a test can see what another process could have seen in `ps`.
+const fs = require('fs')
+const store = process.env.LL_FAKE_KEYCHAIN
+if (!store) { process.stderr.write('fake security: LL_FAKE_KEYCHAIN is not set\n'); process.exit(2) }
+const args = process.argv.slice(2), cmd = args.shift()
+if (process.env.LL_FAKE_SECURITY_ARGV) fs.appendFileSync(process.env.LL_FAKE_SECURITY_ARGV, JSON.stringify([cmd, ...args]) + '\n')
+const load = () => { try { return JSON.parse(fs.readFileSync(store, 'utf8')) } catch { return {} } }
+const save = j => fs.writeFileSync(store, JSON.stringify(j), { mode: 0o600 })
+const opt = { flags: new Set() }
+const withValue = new Set(['-s', '-a', '-w', '-l', '-c', '-C', '-D', '-j', '-G', '-T'])
+for (let i = 0; i < args.length; i++) {
+  const a = args[i]
+  if (a === '-w' && (cmd === 'add-generic-password') && i === args.length - 1) { opt.prompt = true; continue }
+  if (a === '-w' && cmd === 'find-generic-password') { opt.flags.add('-w'); continue }
+  if (withValue.has(a)) { if (i + 1 >= args.length) { process.stderr.write(`security: option requires an argument -- ${a.slice(1)}\n`); process.exit(2) } opt[a] = args[++i]; continue }
+  if (/^-[A-Za-z]$/.test(a)) { opt.flags.add(a); continue }
+  if (i === args.length - 1 && !a.startsWith('-')) { opt.keychain = a; continue }
+  process.stderr.write(`security: unexpected argument ${a}\n`); process.exit(2)
+}
+const key = `${opt['-s'] || ''}\u0000${opt['-a'] || ''}`
+const notFound = () => { process.stderr.write('security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n'); process.exit(44) }
+const readStdin = () => { try { return fs.readFileSync(0, 'utf8') } catch { return '' } }
+if (cmd === 'add-generic-password') {
+  if (!opt['-s'] && !opt['-a']) { process.stderr.write('security: add-generic-password needs -s or -a\n'); process.exit(2) }
+  let value = opt['-w']
+  if (opt.prompt) {   // macOS asks twice ("password data for new item:", "retype password for new item:") and needs both to match
+    const lines = readStdin().split('\n'); process.stderr.write('password data for new item: retype password for new item: ')
+    if (lines.length < 2 || lines[0] !== lines[1]) { process.stderr.write('\nsecurity: passwords don\'t match\n'); process.exit(1) }
+    value = lines[0]
+  }
+  if (value === undefined) value = ''
+  const j = load()
+  if (j[key] !== undefined && !opt.flags.has('-U')) { process.stderr.write('security: SecKeychainItemCreateFromContent: The specified item already exists in the keychain.\n'); process.exit(45) }
+  j[key] = value; save(j); process.exit(0)
+}
+if (cmd === 'find-generic-password') {
+  const j = load(); if (j[key] === undefined) notFound()
+  const v = j[key]
+  if (opt.flags.has('-w')) {
+    const buf = Buffer.from(v, 'utf8'), printable = [...buf].every(b => b >= 0x20 && b <= 0x7e)
+    process.stdout.write((printable || process.env.LL_FAKE_SECURITY_PLAIN === '1' ? v : buf.toString('hex')) + '\n')
+  } else process.stdout.write(`keychain: "/Users/test/Library/Keychains/login.keychain-db"\nclass: "genp"\nattributes:\n    "acct"<blob>="${opt['-a'] || ''}"\n    "svce"<blob>="${opt['-s'] || ''}"\n`)
+  process.exit(0)
+}
+if (cmd === 'delete-generic-password') {
+  const j = load(); if (j[key] === undefined) notFound()
+  delete j[key]; save(j)
+  process.stdout.write(`keychain: "/Users/test/Library/Keychains/login.keychain-db"\nclass: "genp"\npassword has been deleted.\n`); process.exit(0)
+}
+process.stderr.write(`security: unknown command "${cmd}"\n`); process.exit(2)
