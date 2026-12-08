@@ -1,30 +1,17 @@
-import { PGlite } from '@electric-sql/pglite'
-import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
-import fs from 'fs'
-const db = new PGlite({ extensions: { pgcrypto } })
-const R = (process.env.LL_SITE_REPO || new URL('../../ll-repo/', import.meta.url).pathname).replace(/\/?$/, '/')
+// Phase 1 SQL tests (memberships, pairing, permissions, tracking). Runs on real PostgreSQL set up like hosted Supabase (see pg.mjs).
+import { makeDb, SITE as R } from './pg.mjs'
+import crypto from 'crypto'
+const x = await makeDb()
+await x.run(R + 'supabase/migrations/2026-12-phase1.sql')   // safe to run twice
 let pass = 0, fail = 0
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m) } }
-const q = async (s, p) => (await db.query(s, p)).rows
-const as = async (role, uid) => { await db.exec(`reset role; select set_config('t.role','${role}',false), set_config('t.uid','${uid || ''}',false);`); if (role !== 'service') await db.exec(`set role ${role}`) }
-await db.exec(`
-create role anon; create role authenticated; create role service_role;
-create schema auth; create table auth.users (id uuid primary key);
-create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('t.uid', true), '')::uuid $$;
-create function auth.role() returns text language sql stable as $$ select nullif(current_setting('t.role', true), '') $$;
-create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit int, allowed_mime_types text[]);
-create table storage.objects (id serial, bucket_id text, name text);
-create function storage.foldername(n text) returns text[] language sql as $$ select string_to_array(n, '/') $$;
-grant usage on schema public, auth to anon, authenticated; grant execute on all functions in schema auth to anon, authenticated;
-`)
-await db.exec(fs.readFileSync(R + 'supabase.sql', 'utf8'))
-await db.exec('grant select, insert, update on public.profiles to authenticated')
-await db.exec(fs.readFileSync(R + 'supabase/migrations/2026-12-phase1.sql', 'utf8'))
-await db.exec(fs.readFileSync(R + 'supabase/migrations/2026-12-phase1.sql', 'utf8'))   // safe to run twice
+let cur = 'service'
+const q = async (s, p) => cur === 'service' ? x.q(s, p) : x.q(s, p, x.user)
+const as = async (role, uid) => { cur = role; if (role !== 'service') await x.as(x.user, role, uid) }
+const db = { exec: s => cur === 'service' ? x.admin.query(s) : x.user.query(s) }
 const A = '11111111-1111-1111-1111-111111111111', B = '22222222-2222-2222-2222-222222222222', C = '33333333-3333-3333-3333-333333333333'
 await db.exec(`insert into auth.users values ('${A}'),('${B}'),('${C}');
 insert into public.profiles (id, tiktok, plan) values ('${A}','miloxor','free'),('${B}','nova.kid','pro'),('${C}','zay','free');`)
-await db.exec(`update public.profiles set is_admin = true where tiktok = 'miloxor'`)
 
 // ---- memberships ----
 const prem = async h => (await q('select public.has_premium($1) v', [h]))[0].v
@@ -36,7 +23,7 @@ await db.exec(`insert into public.entitlements (profile_id, kind) values ('${C}'
 ok(await prem('@ZAY') === true, 'lifetime is premium (case and @ ignored)')
 ok((await q(`select public.has_voices('zay') v`))[0].v === false, 'lifetime has no AI voices')
 ok((await q(`select public.has_theme_addon('zay') v`))[0].v === false, 'lifetime has no signature theme')
-await db.exec(`insert into public.entitlements (profile_id, kind, ends_at) values ('${A}','premium_gift', now() - interval '1 day')`)
+await db.exec(`insert into public.entitlements (profile_id, kind, starts_at, ends_at) values ('${A}','premium_gift', now() - interval '8 days', now() - interval '1 day')`)
 ok(await prem('miloxor') === false, 'expired gift')
 await db.exec(`insert into public.entitlements (profile_id, kind, ends_at) values ('${A}','premium_gift', now() + interval '7 days')`)
 ok(await prem('miloxor') === true, 'active gift')
@@ -115,23 +102,22 @@ await sync(D2, S2, [ev('sess_beat', { n: { gifts: 2, coins: 40, likes: 900, chat
 await as('service')
 let L = await q('select * from public.live_sessions')
 ok(L.length === 1, 'one session for two computers')
-ok(L[0].likes == 900 && L[0].coins == 50 && L[0].peak_viewers === 120 && L[0].devices.length === 2, 'max not sum')
+ok(L[0].likes == 900 && L[0].coins == 50 && L[0].peak_viewers == 120 && L[0].devices.length === 2, 'max not sum ' + [L[0].likes, L[0].coins, L[0].peak_viewers, L[0].devices.length])
 ok(L[0].tools.sort().join() === 'hangon,overlays,songs', 'tools merged, junk dropped')
 ok(L[0].live_beats === 3, 'live beats counted (start + 2 beats)')
 // replayed old heartbeats (offline queue) never count as live time
-await as('anon'); await sync(D1, S1, [{ ...ev('sess_beat', { n: { likes: 950 } }), t: now - 3600000 }]); await as('service')
-L = await q('select live_beats, likes from public.live_sessions'); ok(L[0].live_beats === 3 && L[0].likes == 950, 'replayed beat updates counts, not live time')
+await as('anon'); await sync(D1, S1, [{ ...ev('sess_beat', { n: { likes: 300 } }), t: now - 5 * 60000 }]); await as('service')
+L = await q('select live_beats, likes from public.live_sessions'); ok(L[0].live_beats === 3 && L[0].likes == 900, 'a replayed old heartbeat never counts as live time and never lowers totals')
 // server-checked 15 minutes: fake the server clock by moving srv_first back, with few beats -> still not verified
 await db.exec(`update public.live_sessions set srv_first = srv_first - interval '20 minutes'`)
-ok((await q('select public.session_verified(s) v from public.live_sessions s'))[0].v === false, 'needs real heartbeats across 15 minutes, not just two')
+ok((await q('select public.session_plausible(s) v from public.live_sessions s'))[0].v === false, 'needs real heartbeats across 15 minutes, not just two')
 await db.exec(`update public.live_sessions set beat_minutes = (select array_agg(g) from generate_series(1, 16) g)`)
-ok((await q('select public.session_verified(s) v from public.live_sessions s'))[0].v === true, 'verified with 16 minutes of live heartbeats')
+ok((await q('select public.session_plausible(s) v from public.live_sessions s'))[0].v === true, 'verified with 16 minutes of live heartbeats')
 // Test mode never verifies
 await as('anon'); await sync(D1, S1, [{ ...ev('sess_start'), room: 'cd'.repeat(16), test: true }]); await as('service')
-await db.exec(`update public.live_sessions set srv_first = now() - interval '30 minutes', beat_minutes = (select array_agg(g) from generate_series(1, 30) g), likes = 99 where test`)
-ok((await q('select public.session_verified(s) v from public.live_sessions s where test'))[0].v === false, 'test mode never verified')
+ok((await q(`select count(*)::int n from public.live_sessions where room_hash = $1`, ['cd'.repeat(16)]))[0].n === 0, 'Test mode never creates a LIVE, so it can never look plausible')
 // bad events don't break the batch
-await as('anon'); s1 = await sync(D1, S1, [{ id: 'not-a-uuid', k: 'start' }, { k: 'evil', id: crypto.randomUUID() }, ev('conn_fail', { d: 'not-live' })]); ok(s1.ok && s1.accepted === 1, 'bad events skipped, good ones kept')
+await as('anon'); s1 = await sync(D1, S1, [{ id: 'not-a-uuid', k: 'start' }, { k: 'evil', id: crypto.randomUUID() }, ev('conn_fail', { d: 'not-live' })]); ok(s1.ok && s1.accepted === 1 && s1.rejected.length === 2, 'bad events rejected by name, good ones kept')
 // rate limit
 let slow = false; for (let i = 0; i < 32; i++) { const x = await sync(D2, S2, [ev('start')]); if (x.error === 'slow') slow = true } ok(slow, 'rate limited')
 // revoke -> told so
@@ -143,8 +129,8 @@ await as('service')
 const cols = (await q(`select table_name, column_name from information_schema.columns where table_schema = 'public' and table_name in ('app_events','live_sessions')`)).map(x => x.column_name)
 ok(!cols.some(c => /text|message|viewer_name|comment/.test(c)), 'no chat columns')
 // rollback works and has_premium returns to old behaviour
-await db.exec(fs.readFileSync(R + 'supabase/migrations/2026-12-phase1-rollback.sql', 'utf8'))
-ok(await prem('zay.live') === false && await prem('nova.kid') === true, 'rollback restores old premium check')
-await db.exec(fs.readFileSync(R + 'supabase/migrations/2026-12-phase1.sql', 'utf8'))
-ok(await prem('nova.kid') === true, 're-apply after rollback works')
-console.log(`passed ${pass}, failed ${fail}`)
+await x.run(R + 'supabase/migrations/2026-12-phase1-disable.sql')
+ok(await prem('zay.live') === false && await prem('nova.kid') === true, 'disable restores the old premium check')
+await x.run(R + 'supabase/migrations/2026-12-phase1.sql')
+ok(await prem('zay.live') === true && await prem('nova.kid') === true, 're-apply after disable brings memberships back')
+console.log(`sqltest: passed ${pass}, failed ${fail}`); await x.close(); process.exit(fail ? 1 : 0)

@@ -285,7 +285,10 @@ function diag(where, e) {
   try {
     if (!TRACK) return
     let m = String(e?.stack || e?.message || e).split('\n').slice(0, 3).join(' | ')
-    m = m.replace(/\/(Users|home)\/[^/\s]+/g, '/~').replace(/[A-Z]:\\Users\\[^\\\s]+/gi, '~').replace(/[a-f0-9]{24,}/gi, '#').replace(/sb_[a-z]+_\w+/gi, 'key')
+    // nothing personal leaves the computer: emails, links (with their tokens), @names, file paths with user names, long numbers (room ids), IPs, keys
+    m = m.replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
+      .replace(/\/(Users|home|root|var\/folders)\/[^/\s]+/g, '/~').replace(/[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+/gi, '~').replace(/@[\w.]{2,}/g, '@user')
+      .replace(/\b(sb_[a-z]+_|eyJ)[\w.-]+/g, 'key').replace(/\b[a-f0-9]{16,}\b/gi, '#').replace(/\b\d{6,}\b/g, '#').replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, 'ip')
     const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
     TRACK.push('diag', { d: (where + ': ' + m).slice(0, 300) })
   } catch {}

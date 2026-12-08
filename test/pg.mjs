@@ -1,0 +1,89 @@
+// Test database: a real PostgreSQL server (15+) set up the way hosted Supabase is.
+//  - superuser "supabase_admin" owns the cluster; migrations run as "postgres", which (as on Supabase) is NOT a superuser
+//  - pgcrypto lives in the "extensions" schema only; the database search_path is "$user", public, extensions
+//  - API roles anon / authenticated / service_role, switched into by "authenticator" the way PostgREST does
+//  - Supabase's default grants: every new table, sequence and function in public is granted to the API roles
+//  - auth.uid() / auth.role() read request.jwt.claims (JSON) exactly as Supabase's versions do
+//  - pg_cron is loaded, so the nightly cleanup schedule can be checked
+// Needs pg_ctl / initdb (set LL_PG_BIN to their folder). Runs as the "postgres" OS user when started as root.
+import { execSync } from 'child_process'
+import fs from 'fs'; import os from 'os'; import path from 'path'
+import pg from 'pg'
+export const SITE = (process.env.LL_SITE_REPO || new URL('../../ll-repo/', import.meta.url).pathname).replace(/\/?$/, '/')
+const BIN = process.env.LL_PG_BIN || ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin', '/usr/lib/postgresql/15/bin', '/opt/homebrew/bin', '/usr/local/bin'].find(d => fs.existsSync(d + '/pg_ctl'))
+const root = process.getuid && process.getuid() === 0
+const sh = c => execSync(root ? `runuser -u postgres -- ${c}` : c, { stdio: 'pipe' }).toString()
+
+let server = null
+export async function startServer() {
+  if (server) return server
+  if (!BIN) throw new Error('PostgreSQL not found. Install PostgreSQL 15+ or set LL_PG_BIN.')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llpg-')); fs.chmodSync(dir, 0o777)
+  const port = 55000 + Math.floor(Math.random() * 4000)
+  sh(`${BIN}/initdb -D ${dir}/data -U supabase_admin --auth=trust -E UTF8 --no-locale`)
+  let conf = `\nport = ${port}\nunix_socket_directories = '${dir}'\nlisten_addresses = ''\nmax_connections = 60\n`
+  if (fs.existsSync(path.join(BIN, '..', 'lib', 'pg_cron.so'))) conf += `shared_preload_libraries = 'pg_cron'\ncron.database_name = 'postgres'\n`
+  fs.appendFileSync(`${dir}/data/postgresql.conf`, conf)
+  sh(`${BIN}/pg_ctl -D ${dir}/data -l ${dir}/log -w start`)
+  server = { dir, port, stop: () => { try { sh(`${BIN}/pg_ctl -D ${dir}/data -m immediate stop`) } catch {} } }
+  process.on('exit', server.stop)
+  return server
+}
+const conn = async (db, user) => { const c = new pg.Client({ host: server.dir, port: server.port, database: db, user }); await c.connect(); c.on('error', () => {}); return c }
+
+const SETUP = `
+do $$ begin if not exists (select 1 from pg_roles where rolname = 'postgres') then create role postgres login createrole createdb bypassrls; end if;
+  if not exists (select 1 from pg_roles where rolname = 'anon') then
+    create role anon nologin noinherit; create role authenticated nologin noinherit; create role service_role nologin noinherit bypassrls;
+    create role authenticator login noinherit; grant anon, authenticated, service_role to authenticator; grant anon, authenticated, service_role to postgres;
+  end if; end $$;
+create schema extensions; grant usage on schema extensions to postgres, anon, authenticated, service_role;
+create extension pgcrypto with schema extensions;
+create schema auth; create table auth.users (id uuid primary key, email text);
+create function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid $$;
+create function auth.role() returns text language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role'))::text $$;
+grant usage on schema auth to postgres, anon, authenticated, service_role; grant execute on all functions in schema auth to postgres, anon, authenticated, service_role;
+grant all on auth.users to postgres;
+create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit int, allowed_mime_types text[]);
+create table storage.objects (id serial, bucket_id text, name text);
+create function storage.foldername(n text) returns text[] language sql as $$ select string_to_array(n, '/') $$;
+grant usage on schema storage to postgres, anon, authenticated; alter table storage.buckets owner to postgres; alter table storage.objects owner to postgres; grant execute on all functions in schema storage to postgres, anon, authenticated;
+alter schema public owner to postgres; grant usage on schema public to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant execute on functions to anon, authenticated, service_role;
+`
+let dbn = 0
+// a fresh database. migration: false | true | a path to a migration file. pgcryptoIn: 'extensions' (hosted Supabase) or 'public'
+export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name } = {}) {
+  await startServer()
+  const db = name || `t${process.pid}_${++dbn}`
+  if (!name) { const a = await conn('postgres', 'supabase_admin'); await a.query(`create database ${db}`); await a.end() }
+  const su = await conn(db, 'supabase_admin')
+  await su.query(SETUP.replace('create extension pgcrypto with schema extensions', `create extension pgcrypto with schema ${pgcryptoIn}`))
+  await su.query(`alter database ${db} set search_path = "$user", public, extensions; grant all on database ${db} to postgres`)
+  if (db === 'postgres') await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`)
+  await su.end()
+  const admin = await conn(db, 'postgres')   // the Supabase SQL Editor
+  // like the SQL Editor: a script that fails is rolled back and the connection is usable again
+  const sql = async text => { try { return await admin.query(text) } catch (e) { await admin.query('rollback').catch(() => {}); throw e } }
+  const run = f => sql(fs.readFileSync(f, 'utf8'))
+  await run(SITE + 'supabase.sql')
+  if (migration) await run(migration === true ? SITE + 'supabase/migrations/2026-12-phase1.sql' : migration)
+  const clients = []
+  const api = async () => { const c = await conn(db, 'authenticator'); clients.push(c); return c }
+  // act as an API caller on client c: role anon / authenticated (with uid) / service_role, the way PostgREST does
+  const as = async (c, role, uid) => { await c.query(`reset role`); await c.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ role, sub: uid || undefined })]); await c.query(`set role ${role}`) }
+  const user = await api()
+  return {
+    db, admin, user, api, as, run, sql,
+    q: async (s, p, c = admin) => (await c.query(s, p)).rows,
+    rpc: async (c, fn, args) => { const k = Object.keys(args); return (await c.query(`select public.${fn}(${k.map((x, i) => x + ' => $' + (i + 1)).join(',')}) v`, k.map(x => args[x] !== null && typeof args[x] === 'object' ? JSON.stringify(args[x]) : args[x]))).rows[0].v },
+    close: async () => { for (const c of clients) await c.end().catch(() => {}); await admin.end().catch(() => {}) }
+  }
+}
+export function tally(label) {
+  let pass = 0, fail = 0
+  return { ok: (c, m) => { if (c) pass++; else { fail++; console.log('  FAIL', m) } }, done: () => { console.log(`${label}: passed ${pass}, failed ${fail}`); return { pass, fail } } }
+}
+export async function throws(p) { try { await p; return null } catch (e) { return e } }

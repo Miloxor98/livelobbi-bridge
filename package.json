@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -11,7 +11,8 @@
     "start": "electron .",
     "dist:mac": "electron-builder --mac --publish always",
     "dist:win": "electron-builder --win --publish always",
-    "test:phase1": "node test/sqltest.mjs && node test/e2e.mjs"
+    "test:phase1": "node test/sqltest.mjs && node test/qa-phase1.mjs && node test/e2e.mjs",
+    "test:repro-v1": "node test/qa-repro-v1.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
@@ -21,9 +22,9 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.2",
     "electron": "^36.4.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "pg": "^8.13.1"
   },
   "build": {
     "appId": "com.livelobbi.bridge",
