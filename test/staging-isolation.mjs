@@ -17,13 +17,14 @@ ok(g({ LL_SB_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_SB_KEY: 'x', LL
   && g({ LL_SB_URL: 'http://localhost:8092', LL_SB_KEY: 'x', LL_SITE: 'http://localhost:8091' }).status === 3 && g({ LL_SB_URL: 'http://localhost:8092', LL_SITE: 'http://localhost:8091', LL_DATA: tmpData }).status === 3 && fs.readdirSync(tmpData).length === 0,
   'a Bridge in staging mode refuses to start if its server, key, site or data folder is missing or is production\'s (and writes nothing first)')
 // Both launchers from a folder whose name has a space (QA-046: on the Mac the projects live under "/Volumes/Main Drive/...",
+// (macOS reports temp folders under /private/var, so paths are compared by their real location)
 // and a path taken from a URL's pathname reads "Main%20Drive", which does not exist)
 { const sp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'llsp-')), 'Main Drive'), bdir = path.join(sp, 'bridge'), sdir = path.join(sp, 'site'), outFile = path.join(sp, 'started.txt')
   fs.mkdirSync(path.join(bdir, 'scripts'), { recursive: true }); fs.copyFileSync(bridgeScript, path.join(bdir, 'scripts', 'staging.mjs'))
   fs.writeFileSync(path.join(bdir, 'core.mjs'), "import fs from 'fs'; fs.writeFileSync(process.env.LL_OUT, process.argv[1] + '|' + process.env.LL_STAGING); process.exit(0)\n")   // stands in for the Bridge: records how it was started
   const rb = run(path.join(bdir, 'scripts', 'staging.mjs'), { LL_STAGING_URL: 'http://localhost:8092', LL_STAGING_KEY: 'k', LL_STAGING_DATA: path.join(sp, 'data'), LL_OUT: outFile })
   const started = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : ''
-  ok(rb.status === 0 && started === path.join(bdir, 'core.mjs') + '|1', 'the staging Bridge launcher starts the Bridge from a folder with a space in its name' + (rb.status === 0 ? '' : ': ' + String(rb.stderr).split('\n').find(l => /Error|Cannot/.test(l))))
+  ok(rb.status === 0 && started === fs.realpathSync(path.join(bdir, 'core.mjs')) + '|1', 'the staging Bridge launcher starts the Bridge from a folder with a space in its name' + (rb.status === 0 ? '' : ': ' + String(rb.stderr).split('\n').find(l => /Error|Cannot/.test(l))))
   fs.mkdirSync(path.join(sdir, 'scripts'), { recursive: true }); fs.mkdirSync(path.join(sdir, 'assets')); fs.copyFileSync(siteScript, path.join(sdir, 'scripts', 'staging-site.mjs')); fs.copyFileSync(REPO + 'assets/config.js', path.join(sdir, 'assets', 'config.js')); fs.writeFileSync(path.join(sdir, 'index.html'), '<p>spaced</p>')
   const sp2 = spawn(process.execPath, [path.join(sdir, 'scripts', 'staging-site.mjs')], { env: { ...process.env, LL_STAGING_URL: 'http://localhost:8092', LL_STAGING_KEY: 'sb_publishable_STAGINGKEY', LL_STAGING_PORT: '8094' }, stdio: 'ignore' })
   let cfgOk = false, home = ''; for (let i = 0; i < 30 && !cfgOk; i++) { await sleep(150); try { const r = await fetch('http://localhost:8094/assets/config.js'); cfgOk = r.ok && (await r.text()).includes('staging: true'); home = await (await fetch('http://localhost:8094/')).text() } catch {} }

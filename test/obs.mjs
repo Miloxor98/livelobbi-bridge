@@ -25,6 +25,7 @@ const open = await makeObs({ password: null })
 const c2 = keep(await connect({ url: open.url, password: 'unused' }))
 ok(c2.connected && c2.server.authRequired === false && open.identifies.at(-1).hasAuth === false, 'authentication off: connects, and sends no authentication string')
 await c2.close()
+for (let i = 0; i < 60 && open.closes.at(-1) !== 1000; i++) await sleep(25)   // the mock server records the close a moment after the client sees it
 ok(!c2.connected && open.closes.at(-1) === 1000, 'close() ends the connection cleanly (1000)')
 e = await err(connect({ url: 'ws://127.0.0.1:1', connectTimeoutMs: 1500 }))
 ok(e && e.code === 'connect', 'nothing listening: a clear connection error')
