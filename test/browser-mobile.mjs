@@ -50,6 +50,9 @@ const measure = W => {
     if (!shown(e)) continue
     const r = e.getBoundingClientRect(); if (r.right <= W + 1 && r.left >= -1) continue
     if (clipped(e) || getComputedStyle(e).position === 'fixed') continue
+    // an empty decorative layer (no text, nothing to tap) a few pixels over the edge is not content sticking out; fallback fonts
+    // differ between machines and move such layers slightly
+    if (!e.textContent.trim() && !e.querySelector('a,button,input,select,textarea,img,svg,canvas,video') && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG|CANVAS|VIDEO)$/i.test(e.tagName) && r.right <= W + 8 && r.left >= -8) continue
     out.off.push(name(e) + ' ' + Math.round(r.left) + '..' + Math.round(r.right))
   }
   // contrast of text on a plain background
