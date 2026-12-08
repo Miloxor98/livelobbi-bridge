@@ -46,7 +46,8 @@ export function audit(root, name, slug) {
   add('pushes may go only to that address (pre-push check)', gq(root, ['config', '--get', 'll.allowedRemote']) === sshUrl(slug))
   const sc = gq(root, ['config', '--get', 'core.sshCommand'])
   add('git signs in with this repository\'s deploy key only', sc === sshCommand(keyFile(name)) && /IdentitiesOnly=yes/.test(sc))
-  add('no stored web login is offered to git', gq(root, ['config', '--get-all', 'credential.helper']) === '')
+  // this folder's own setting is an empty helper, which RESETS any helper from the system or user config (a Mac's git ships with osxkeychain)
+  add('no stored web login is offered to git', gq(root, ['config', '--local', '--get-regexp', '^credential\\.helper$']) === 'credential.helper' && gq(root, ['config', '--local', '--get-all', 'credential.helper']) === '' && !/^credential\./m.test(gq(root, ['config', '--local', '--get-regexp', '^credential\\.'] ).replace(/^credential\.helper$/m, '')))
   let mode = ''; try { mode = (fs.statSync(keyFile(name)).mode & 0o777).toString(8) } catch {}
   add('the key file exists and is private to this user', process.platform === 'win32' ? !!mode : mode === '600', mode ? 'mode ' + mode : 'missing')
   return out

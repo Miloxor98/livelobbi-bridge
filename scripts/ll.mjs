@@ -334,6 +334,7 @@ async function keysSetup() {
   if (!rp.site || !rp.bridge) { say('   Could not read the two repository names (git remote get-url origin).'); return false }
   const done = async () => { const r = await remotesCheck(true); S.setState({ verified: { ...(S.getState().verified || {}), remotes: r } }); return r && r.ok }
   if (S.getState().repos && await done()) { S.stepDone('keys'); say('   Work folders use their own deploy keys (proven).'); return true }
+  if (S.getState().repos) { say('   The folders are wired, but not everything is proven yet:'); await remotesCheck(false); say('   Send these lines to Claude. (To start over with new keys: ll rotate keys.)'); return false }
   let pub; try { pub = { site: remotes.ensureKey('site'), bridge: remotes.ensureKey('bridge') } } catch (e) { say('   Could not create the keys (ssh-keygen): ' + e.message); return false }
   say(`\n   Deploy keys: each work folder gets a key that works for ONE repository and cannot change its settings, so protection cannot be switched off with what an AI session holds.
    Add each key on GitHub (Settings > Deploy keys > Add deploy key; tick "Allow write access"):
@@ -347,7 +348,7 @@ async function keysSetup() {
   for (const [k, r] of pr) { if (r.own !== 'ok') bad.push(`${k} key cannot push to ${rp[k]} (${r.own}): is it pasted on that repository, with "Allow write access" ticked?`); for (const o of r.others.filter(o => o.result === 'REACHABLE')) bad.push(`${k} key REACHES ${o.slug}. Remove it from GitHub and stop.`) }
   if (bad.length) { bad.forEach(b => say('   ' + b)); say('   Nothing was changed. Run  ll keys  again.'); return false }
   for (const [k, root] of repoDefs()) remotes.wire(root, k, rp[k])
-  S.setState({ repos: rp }); const ok = await done(); if (ok) S.stepDone('keys'); say(ok ? '   Done: the work folders now push and pull with their own deploy keys.' : '   Wired, but not fully proven: ll keys shows which check fails.'); return ok
+  S.setState({ repos: rp }); const ok = await done(); if (ok) S.stepDone('keys'); say(ok ? '   Done: the work folders now push and pull with their own deploy keys.' : '   Wired, but not fully proven. The checks:'); if (!ok) await remotesCheck(false); return ok
 }
 // ---------- staging database: migrations and test accounts (staging only; one run at a time) ----------
 async function withStaging(what, fn) {
