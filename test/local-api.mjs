@@ -25,5 +25,32 @@ const ws = (origin) => new Promise(res => { const w = new WebSocket('ws://localh
 ok(await ws(EVIL) === false, 'another website cannot open the Bridge\'s live connection')
 ok(await ws(SITE) === true, 'overlays on livelobbi.com can')
 ok(await ws('') === true, 'local tools without an Origin can')
+// ---------- who can reach the Bridge over the network (QA-024) ----------
+const lanIp = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address)[0]
+ok((await (await fetch(base + '/api/access')).json()).ok === false, 'a Bridge with no linked account vouches for nothing')
+if (!lanIp) console.log('  (this machine has no network address: network tests skipped)')
+else {
+  const lan = 'http://' + lanIp + ':' + PORT, refused = async u => { try { await fetch(u); return false } catch { return true } }
+  ok(await refused(lan + '/api/state'), 'by default the Bridge cannot be reached from the network at all')
+  ok((await post('/api/lan', EVIL, { on: true })).status === 403, 'another website cannot turn network access on')
+  let r = await (await post('/api/lan', '', { on: true })).json(); const key = r.key
+  ok(r.ok && r.on && key.length >= 30 && r.links[0].includes(lanIp), 'the streamer turns it on from this computer and gets a private link, once')
+  ok(!fs.readFileSync(path.join(HOME, '.livelobbi', 'bridge.json'), 'utf8').includes(key), 'only a fingerprint of the network key is saved')
+  await sleep(300)
+  ok((await fetch(lan + '/api/state')).status === 401 && (await fetch(lan + '/control')).status === 401, 'from the network, without the key: refused')
+  ok((await fetch(lan + '/api/state?lan=' + 'x'.repeat(32))).status === 401 && (await fetch(lan + '/api/state', { headers: { Cookie: 'll_lan=' + 'y'.repeat(32) } })).status === 401, 'a wrong key: refused')
+  ok((await fetch(lan + '/api/quit', { method: 'POST' })).status === 401 && (await fetch(lan + '/api/user', { method: 'POST', body: '{"username":"x"}' })).status === 401, 'no control endpoint answers the network without the key')
+  r = await fetch(lan + '/api/state?lan=' + key, { redirect: 'manual' })
+  ok(r.status === 302 && /ll_lan=.*HttpOnly/.test(r.headers.get('set-cookie') || '') && !r.headers.get('location').includes(key), 'the private link signs the other computer in and takes the key out of the address')
+  ok((await fetch(lan + '/api/state', { headers: { Cookie: 'll_lan=' + key } })).status === 200, 'with the key: works')
+  ok((await fetch(lan + '/api/lan', { headers: { Cookie: 'll_lan=' + key } })).status === 403 && (await fetch(lan + '/api/lan', { method: 'POST', headers: { Cookie: 'll_lan=' + key, 'Content-Type': 'application/json' }, body: '{"on":true}' })).status === 403, 'even with the key, another computer cannot change the network setting or get a new key')
+  const wsl = (q, cookie) => new Promise(res => { const w = new WebSocket('ws://' + lanIp + ':' + PORT + '/' + q, cookie ? { headers: { Cookie: cookie } } : {}); let hello = false; w.on('message', () => { hello = true }); w.on('close', () => res(hello)); w.on('error', () => res(false)); setTimeout(() => { res(hello); try { w.close() } catch {} }, 700) })
+  ok(await wsl('') === false && await wsl('?lan=' + key) === true && await wsl('', 'll_lan=' + key) === true, 'the live connection from the network: only with the key')
+  ok((await fetch(base + '/api/state')).ok && await ws(SITE) === true, 'pages on this computer are unaffected')
+  const r2 = await (await post('/api/lan', '', { on: true })).json(); await sleep(300)
+  ok((await fetch(lan + '/api/state', { headers: { Cookie: 'll_lan=' + key } })).status === 401 && (await fetch(lan + '/api/state', { headers: { Cookie: 'll_lan=' + r2.key } })).status === 200, 'making a new key stops the old one')
+  await post('/api/lan', '', { on: false }); await sleep(300)
+  ok(await refused(lan + '/api/state'), 'turned off: the network cannot reach the Bridge again')
+}
 ok((await post('/api/quit', SITE)).status === 200, 'the dashboard can still turn the Bridge off')
 const { fail } = T.done(); p.kill('SIGKILL'); process.exit(fail ? 1 : 0)

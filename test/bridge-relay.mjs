@@ -1,0 +1,65 @@
+// The Bridge's private relay module (relay.mjs) together with the site's real relay script, the test database and the
+// Realtime stand-in: both ends of the relay as they will run, minus the hosted service itself.
+import crypto from 'crypto'
+import { makeDb, tally, RELAY_SECRET, SITE } from './pg.mjs'
+import { makeBroker } from './mock-realtime.mjs'
+import { makeClock, openPage, onClock } from './page.mjs'
+import { makeRelay, makeGuard, stamp, newSender, route, isState } from '../relay.mjs'
+const T = tally('bridge-relay'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
+const x = await makeDb({ security: true }), uid = () => crypto.randomUUID()
+const acct = async h => { const id = uid(); await x.q(`insert into auth.users (id) values ($1)`, [id]); await x.q(`insert into public.profiles (id, tiktok) values ($1, $2)`, [id, h]); return id }
+const rpc = async (fn, args) => { await x.as(x.user, 'anon'); return x.rpc(x.user, fn, args) }
+const A = await acct('alpha')
+const mk = async caps => { await x.as(x.user, 'authenticated', A); return x.rpc(x.user, 'create_access_key', { p_caps: `{${caps.join(',')}}`, p_label: null }) }
+const pair = async () => { await x.as(x.user, 'authenticated', A); const code = (await x.rpc(x.user, 'create_pair_code', {})).code; return rpc('bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' }) }
+const Av = await mk(['view']), Ac = await mk(['control']); let D = await pair()
+const clock = makeClock(), broker = makeBroker({ secret: RELAY_SECRET, now: () => clock.t }), net = { down: false }
+const heard = [], legacy = []
+const relay = makeRelay({ client: broker.client(), now: () => clock.t, timers: { set: (f, ms) => clock.set(f, ms), clear: id => clock.clear(id) }, onLegacy: on => legacy.push(on), onMessage: (m, ch) => heard.push({ ...m, ch }),
+  getToken: async () => { if (net.down) throw new Error('offline'); return D ? onClock(clock, await rpc('relay_token_device', { p_device: D.device_id, p_secret: D.secret })) : null } })
+relay.start(); await clock.advance(10); await sleep(80)
+ok(relay.ready() && legacy[0] === true, 'a linked Bridge joins its account\'s private room (and is told the old room is still served)')
+const view = openPage({ url: 'https://livelobbi.com/play/hangon/?u=alpha#k=' + Av.key, broker, clock, rpc }), ctl = openPage({ url: 'https://livelobbi.com/play/hangon/control.html?u=alpha#k=' + Ac.key, broker, clock, rpc })
+const vws = view.connect(), cws = ctl.connect(); await sleep(150)
+
+relay.send({ type: 'gift', coins: 30, user: { handle: 'fan' } }); await sleep(30)
+ok(view.got.some(m => m.type === 'gift' && m.coins === 30 && m.sim === undefined), 'a real gift from the Bridge reaches a phone or second computer as a real gift')
+relay.send({ type: 'hangon', cmd: 'start', sim: true }); relay.send({ type: 'hangonstate', round: 2, sim: true }); await sleep(30)
+ok(view.got.some(m => m.cmd === 'start' && m.sim === true) && ctl.got.some(m => m.type === 'hangonstate'), 'commands and state from pages on the streaming computer are passed on as commands and state, never as real events')
+cws.send(JSON.stringify({ type: 'sim', event: { type: 'songs', cmd: 'skip' } })); await sleep(30)
+ok(heard.some(m => m.type === 'songs' && m.cmd === 'skip' && m.sim === true && m.ch === 'cmd'), 'a command from a phone reaches the Bridge (and from there the pages and tools on the streaming computer)')
+vws.send(JSON.stringify({ type: 'sim', event: { type: 'llwin', name: 'fan' } })); vws.send(JSON.stringify({ type: 'sim', event: { type: 'reconnect' } })); await sleep(30)
+ok(heard.some(m => m.type === 'llwin' && m.ch === 'st') && !heard.some(m => m.type === 'reconnect'), 'an overlay link can report a winner, but cannot make the Bridge do anything')
+cws.send(JSON.stringify({ type: 'sim', event: { type: 'gift', coins: 9999 } })); await sleep(30)
+ok(heard.filter(m => m.type === 'gift').every(m => m.sim === true), 'a "gift" from a control page reaches the Bridge marked as a test (so it never counts toward the LIVE\'s totals)')
+// a leaked overlay key used with custom code, writing a command onto the state channel
+const leakT = onClock(clock, await rpc('relay_token', { p_key: Av.key })), leak = broker.client(); await leak.realtime.setAuth(leakT.token)
+const lch = leak.channel('st:' + leakT.room, { config: { private: true } }); await new Promise(r => lch.subscribe(r))
+await lch.send({ type: 'broadcast', event: 'm', payload: stamp({ type: 'reconnect' }, newSender(), clock.t) }); await lch.send({ type: 'broadcast', event: 'm', payload: stamp({ type: 'songs', cmd: 'clear' }, newSender(), clock.t) }); await sleep(30)
+ok(!heard.some(m => m.type === 'reconnect' || m.cmd === 'clear'), 'a leaked overlay link cannot command the Bridge')
+const dupe = broker.log.filter(l => l.payload.cmd === 'skip')[0]; broker.inject(dupe.topic, dupe.payload); broker.inject(dupe.topic, dupe.payload); await sleep(20)
+ok(heard.filter(m => m.cmd === 'skip').length === 1, 'a duplicated or replayed command reaches the Bridge once')
+
+// the two copies of the relay rules (site and Bridge) must agree
+const g1 = makeGuard(), g2 = view.core.guard(), now = clock.t, s = { s: 'x', n: 0 }; let same = true
+for (const [m, ch] of [[stamp({ type: 'chat' }, s, now), 'ev'], [stamp({ type: 'x', cmd: 1 }, s, now), 'cmd'], [stamp({ type: 'x', cmd: 1 }, s, now), 'st'], [stamp({ type: 'xstate' }, s, now), 'st'], [stamp({ type: 'liveTop?' }, s, now), 'st'], [{ type: 'bare' }, 'cmd'], [{ ...stamp({ type: 'old' }, s, now), _t: now - 200000 }, 'cmd'], [stamp({ type: 'gift', sim: false }, s, now), 'cmd'], [stamp({ type: 'gift', sim: true }, s, now), 'ev']])
+  if (JSON.stringify(g1.accept(m, ch, now)) !== JSON.stringify(g2.accept(m, ch, now))) same = false
+for (const t of ['hangon', 'hangonstate', 'hangonhello', 'liveTop?', 'llwin', 'livesrc', 'livesrcstate', 'gift', 'reconnect']) if (isState(t) !== view.core.isState(t) || (isState(t) ? 'st' : 'cmd') !== view.core.route(t)) same = false
+ok(same && route({ type: 'gift' }) === 'ev' && route({ type: 'gift', sim: true }) === 'cmd', 'the Bridge and the site apply the same rules to the same messages')
+
+// ---------- renewal, outage, removal while connected, relink ----------
+net.down = true; await clock.advance(200000); broker.tick(); await sleep(40)
+ok(relay.ready() && relay.send({ type: 'chat', text: 'still here' }), 'LiveLobbi unreachable at renewal time: the relay stays up while its token lasts')
+net.down = false; await clock.advance(25000); broker.tick(); await sleep(40)
+await clock.advance(200000); broker.tick(); await sleep(40)
+ok(relay.ready(), 'and renews when LiveLobbi is back')
+await x.as(x.user, 'authenticated', A); await x.rpc(x.user, 'revoke_device', { p_id: D.device_id })
+await clock.advance(310000); broker.tick(); await sleep(60); await clock.advance(20000); await sleep(60)
+ok(!relay.ready() && relay.send({ type: 'gift', coins: 1 }) === false && relay.status().error === 'revoked', 'a computer removed from the account while connected stops publishing within 5 minutes')
+D = await pair(); relay.restart(); await clock.advance(10); await sleep(100)
+ok(relay.ready(), 'linking the computer again brings the relay back')
+D = null; relay.restart(); await clock.advance(10); await sleep(60)
+ok(!relay.ready() && relay.status().error === 'not linked', 'no linked account: no private relay (the local connection does not depend on it)')
+await x.run(SITE + 'supabase/migrations/2026-12-security-lockdown.sql'); D = await pair(); relay.restart(); await clock.advance(10); await sleep(100)
+ok(relay.ready() && legacy[legacy.length - 1] === false, 'after the lockdown the Bridge is told to leave the old public room')
+const { fail } = T.done(); await x.close(); process.exit(fail ? 1 : 0)

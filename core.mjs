@@ -4,6 +4,7 @@ import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
 import os from 'os'
+import crypto from 'crypto'
 import path from 'path'
 import { exec } from 'child_process'
 import { WebSocketServer, WebSocket as WS } from 'ws'
@@ -13,6 +14,8 @@ import { makeSongs } from './songs.mjs'
 import { makeLive } from './live.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
+import net from 'net'
+import { makeRelay } from './relay.mjs'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
@@ -105,7 +108,14 @@ const server = http.createServer((req, res) => {
   // Only LiveLobbi's own pages (and this computer's own Bridge pages) may talk to the Bridge from a browser. Any other website
   // that happens to be open cannot read its answers, and cannot change anything (QA-023). Requests that do not come from a
   // web page (no Origin: Stream Deck, the app's own windows) are not affected.
-  const origin = String(req.headers.origin || ''), trusted = !origin || ACC_ORIGIN.test(origin)
+  // From another device on the network (only possible when "other computers" is turned on): every request needs the network key.
+  const local = isLocal(req.socket)
+  if (!local) {
+    const q = url.searchParams.get('lan') || '', ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || ''))
+    if (q && lanOk(q)) { url.searchParams.delete('lan'); res.writeHead(302, { 'Set-Cookie': `ll_lan=${q}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`, Location: url.pathname + (url.searchParams.toString() ? '?' + url.searchParams : ''), 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }); return res.end() }
+    if (!ck || !lanOk(ck[1])) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('Open the link from the LiveLobbi Bridge on the streaming computer (Other computers on my network).') }
+  }
+  const origin = String(req.headers.origin || ''), trusted = !origin || ACC_ORIGIN.test(origin) || (!local && origin === 'http://' + req.headers.host)
   const cors = { 'Access-Control-Allow-Origin': origin && trusted ? origin : 'https://livelobbi.com', 'Vary': 'Origin', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
   if (req.method !== 'GET' && req.method !== 'HEAD' && !trusted) { res.writeHead(403, cors); return res.end() }
@@ -191,6 +201,12 @@ const server = http.createServer((req, res) => {
   if (file === false) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end() }
   if (SONGS && SONGS.route(url, req, res, cors)) return
   if (LIVE && LIVE.route(url, req, res, cors)) return
+  // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
+  if (url.pathname === '/api/access' && req.method === 'GET') {
+    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, voices: !!a.voices, early: a.early || [], verified: !!a.verified } : { ok: false })) })
+    return
+  }
+  if (url.pathname === '/api/lan') return lanApi(req, res, cors, local, trusted)
   if (url.pathname.startsWith('/api/account')) return account(url, req, res, cors)
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
   // the Bridge's own pictures, shipped inside the app
@@ -202,6 +218,38 @@ const server = http.createServer((req, res) => {
   if (/^\/(play|assets|lobbiview)\//.test(url.pathname)) return proxy(url, res)
   res.writeHead(404, cors); res.end('Not found')
 })
+
+// ---------- who can reach the Bridge ----------
+// By default only this computer. "Other computers on my network" (for a second streaming or control computer) is off until
+// the streamer turns it on; then every request from another device must carry the network key shown once at that moment.
+// Only its SHA-256 is saved. Turning it on or off, or making a new key, can only be done from this computer.
+const isLocal = sock => /^(127\.|::1$|::ffff:127\.)/.test(String(sock?.remoteAddress || ''))
+const lanOk = k => { const h = cfg.lan && cfg.lan.on && cfg.lan.hash; if (!h || typeof k !== 'string' || k.length < 20) return false
+  const a = Buffer.from(crypto.createHash('sha256').update(k).digest('hex')), b = Buffer.from(h); return a.length === b.length && crypto.timingSafeEqual(a, b) }
+const lanAddrs = () => Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address)
+let lanSrv = [], v6Srv = null
+function listenAll() {
+  const on = !!(cfg.lan && cfg.lan.on && cfg.lan.hash)
+  for (const x of [...lanSrv, v6Srv]) { try { x && x.close() } catch {} } lanSrv = []; v6Srv = null
+  // extra doors into the same server: this computer over IPv6, and (only when turned on) the network
+  // closing a door also cuts the connections that came through it (so turning the network off, or making a new key, takes effect at once)
+  const door = (host) => { const socks = new Set(), d = net.createServer(sock => { socks.add(sock); sock.on('close', () => socks.delete(sock)); server.emit('connection', sock) }); d.on('error', () => {}); d.listen(PORT, host); const end = d.close.bind(d); d.close = () => { for (const k of socks) { try { k.destroy() } catch {} } end() }; return d }
+  v6Srv = door('::1')
+  if (on) lanSrv = lanAddrs().map(a => door(a))
+}
+function lanApi(req, res, cors, local, trusted) {
+  const ok = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+  if (!local || !trusted) return ok({ ok: false }, 403)
+  if (req.method === 'GET') return ok({ ok: true, on: !!(cfg.lan && cfg.lan.on), addresses: lanAddrs() })
+  let body = ''; req.on('data', d => { body += d; if (body.length > 500) req.destroy() })
+  req.on('end', () => {
+    let j = {}; try { j = JSON.parse(body || '{}') } catch {}
+    if (!j.on) { cfg.lan = { on: false }; saveCfg(); listenAll(); return ok({ ok: true, on: false }) }
+    const key = crypto.randomBytes(24).toString('base64url')
+    cfg.lan = { on: true, hash: crypto.createHash('sha256').update(key).digest('hex') }; saveCfg(); listenAll()
+    ok({ ok: true, on: true, key, links: lanAddrs().map(a => `http://${a}:${PORT}/control?lan=${key}`) })
+  })
+}
 
 // ---------- linked account: the dashboard (or this page) sends a one-time code ----------
 const ACC_ORIGIN = new RegExp('^(https://([a-z0-9-]+\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
@@ -229,7 +277,9 @@ const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
-const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
+// fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
+const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev) }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
 LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
@@ -237,13 +287,28 @@ try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } c
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
 const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
-const sbc = createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
+const SB_URL_ = process.env.LL_SB_URL || SB_URL
+const sbc = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
+// the private relay (linked computers only) has its own connection, so its token never touches the old public room
+const sbp = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
+let legacyRoom = true   // the old public room is served until LiveLobbi says it is closed
+const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken() : null, onLegacy: on => { if (on !== legacyRoom) { legacyRoom = on; roomName = ''; joinRoom() } },
+  onMessage: (m, ch) => {
+    // from a private link (a phone, another computer): commands and page state, already checked and marked as not-real-activity
+    if (m.type === 'bridgeHello?') return cloudHello()
+    if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
+    fan(m)
+  } })
+let ACCESS = { at: 0, v: null }
+const access = async () => { if (Date.now() - ACCESS.at < 300000 && ACCESS.v) return ACCESS.v; let v = null; try { v = TRACK ? await TRACK.access() : null } catch {} ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }; return ACCESS.v }
+if (TRACK) TRACK.onLink(() => { ACCESS = { at: 0, v: null }; RELAY.restart() })
+RELAY.start()
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {
   if (roomName === username) return
   if (room) { try { sbc.removeChannel(room) } catch {} room = null; roomOk = false }
   roomName = username
-  if (!username) return
+  if (!username || !legacyRoom) return
   const ch = sbc.channel('room:' + username, { config: { broadcast: { self: false, ack: false } } })
   ch.on('broadcast', { event: 'm' }, ({ payload: m }) => {
     if (!m) return
@@ -257,8 +322,9 @@ function joinRoom() {
   room = ch
 }
 function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }) }
+const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
 function cloudSend(ev) {
-  if (!room || !roomOk) return
+  if (!(room && roomOk) && !RELAY.ready()) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
   if (ev.type === 'like') {                              // likes are bundled every 2 seconds
     // keep who tapped: games that split likes by viewer (Tug of War) read the 'by' list
@@ -266,13 +332,15 @@ function cloudSend(ev) {
     likeBuf.count += ev.count
     const u = ev.user || {}, k = String(u.id || u.handle || '')
     if (k) { const b = likeBuf.by[k] || (likeBuf.by[k] = { ...u, count: 0 }); b.count += ev.count }
-    if (!likeT) likeT = setTimeout(() => { const b = likeBuf; b.by = Object.values(b.by).slice(0, 200); likeBuf = null; likeT = null; room && room.send({ type: 'broadcast', event: 'm', payload: JSON.parse(JSON.stringify(b, safe)) }) }, 2000)
+    if (!likeT) likeT = setTimeout(() => { const b = likeBuf; b.by = Object.values(b.by).slice(0, 200); likeBuf = null; likeT = null; emit(JSON.parse(JSON.stringify(b, safe))) }, 2000)
     return
   }
-  try { room.send({ type: 'broadcast', event: 'm', payload: JSON.parse(JSON.stringify(ev, safe)) }) } catch {}
+  emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 wss.on('connection', (ws, req) => {
+  // another device on the network: only with the network key (a cookie set by the link, or ?lan= on the connection)
+  if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
   ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }))
@@ -293,7 +361,7 @@ function diag(where, e) {
     if (!TRACK) return
     let m = String(e?.stack || e?.message || e).split('\n').slice(0, 3).join(' | ')
     // nothing personal leaves the computer: emails, links (with their tokens), @names, file paths with user names, long numbers (room ids), IPs, keys
-    m = m.replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
+    m = m.replace(/llk_[\w-]+/g, 'key').replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
       .replace(/\/(Users|home|root|var\/folders)\/[^/\s]+/g, '/~').replace(/[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+/gi, '~').replace(/@[\w.]{2,}/g, '@user')
       .replace(/\b(sb_[a-z]+_|eyJ)[\w.-]+/g, 'key').replace(/\b[a-f0-9]{16,}\b/gi, '#').replace(/\b\d{6,}\b/g, '#').replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, 'ip')
     const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
@@ -535,7 +603,7 @@ async function busy() {
     // an older Bridge is still running: turn it off and take its place, so only one is ever running
     say(`   Replacing the older Bridge (${mine.version || 'old version'}) that was still running...`)
     try { await fetch(`http://127.0.0.1:${PORT}/api/quit`, { method: 'POST' }) } catch {}
-    setTimeout(() => server.listen(PORT), 1500); return
+    setTimeout(() => server.listen(PORT, '127.0.0.1'), 1500); return
   }
   if (mine) {
     say('\n   LiveLobbi Bridge is already open on this computer.')
@@ -562,9 +630,10 @@ server.on('listening', () => {
   if (!DESK) banner()
   if (!DESK && !process.env.LL_NO_OPEN) openBrowser()
   DESK && DESK.ready(PORT)
+  listenAll()
   startLive()
 })
-server.listen(PORT)
+server.listen(PORT, '127.0.0.1')
 
 // ---------- the setup page (shown in the browser) ----------
 const FLOAT_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LiveLobbi</title>
@@ -677,6 +746,8 @@ label.f{font-size:13px;color:#ddd6f5}
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>
     <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo">Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
+    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo">Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
+    <div class="acc" id="lanOut" hidden></div>
     <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
 </div>
@@ -732,6 +803,9 @@ $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post
 // linking this computer to a LiveLobbi account (a one-time code from the dashboard)
 let accOpen=false
 $('#accB').onclick=async()=>{const a=S.account||{};if(a.linked){if($('#accB').dataset.arm){delete $('#accB').dataset.arm;await post('/api/account/unlink');poll();return}$('#accB').dataset.arm=1;$('#accB').textContent='Tap again to unlink';setTimeout(()=>{delete $('#accB').dataset.arm;paintAcc()},2500);return}accOpen=!accOpen;$('#accF').hidden=!accOpen;if(accOpen)$('#accC').focus()}
+async function paintLan(){try{const r=await (await fetch('/api/lan')).json();if(!r.ok){$('#lanRow').hidden=true;return}$('#lanInfo').textContent=r.on?'On. Other computers need the private link you were shown.':'Off. Only this computer can use the Bridge.';$('#lanB').textContent=r.on?'Turn off':'Turn on';$('#lanB').dataset.on=r.on?1:''}catch{}}
+$('#lanB').onclick=async()=>{const on=!$('#lanB').dataset.on;const r=await (await fetch('/api/lan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})})).json();const o=$('#lanOut');o.hidden=!(r.on&&r.links&&r.links.length);o.textContent='';if(r.on){const t=document.createElement('span');t.textContent=r.links.length?'Open this link on the other computer. It is shown only this once; turn this off and on again to get a new one (the old one stops working).':'No network found on this computer.';o.appendChild(t);for(const l of r.links||[]){const b=document.createElement('b');b.style.cssText='user-select:all;word-break:break-all;display:block;margin-top:6px';b.textContent=l;o.appendChild(b)}}paintLan()}
+paintLan()
 $('#accF').onsubmit=async e=>{e.preventDefault();$('#accErr').textContent='';$('#accGo').disabled=true;$('#accGo').textContent='Linking...'
   try{const r=await (await fetch('/api/account/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('#accC').value})})).json();if(r.ok){accOpen=false;$('#accF').hidden=true;$('#accC').value=''}else $('#accErr').textContent=r.message||'That code did not work'}catch{$('#accErr').textContent='Could not reach LiveLobbi. Check your internet.'}
   $('#accGo').disabled=false;$('#accGo').textContent='Link this computer';poll()}

@@ -44,6 +44,15 @@ create function auth.uid() returns uuid language sql stable as $$ select coalesc
 create function auth.role() returns text language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role'))::text $$;
 grant usage on schema auth to postgres, anon, authenticated, service_role; grant execute on all functions in schema auth to postgres, anon, authenticated, service_role;
 grant all on auth.users to postgres;
+create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+grant execute on function auth.jwt() to postgres, anon, authenticated, service_role;
+-- Realtime's table and helper, as far as authorization goes: policies on realtime.messages are evaluated with realtime.topic() set to the channel
+create schema realtime; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now());
+create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
+alter table realtime.messages owner to postgres; grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated; grant usage on sequence realtime.messages_id_seq to anon, authenticated;
+-- Supabase Vault, as far as reading a named secret goes
+create schema vault; create table vault.secrets (name text primary key, decrypted_secret text); create view vault.decrypted_secrets as select * from vault.secrets;
+grant usage on schema vault to postgres; grant all on vault.secrets, vault.decrypted_secrets to postgres;
 create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit int, allowed_mime_types text[]);
 create table storage.objects (id serial, bucket_id text, name text);
 create function storage.foldername(n text) returns text[] language sql as $$ select string_to_array(n, '/') $$;
@@ -55,7 +64,8 @@ alter default privileges for role postgres in schema public grant execute on fun
 `
 let dbn = 0
 // a fresh database. migration: false | true | a path to a migration file. pgcryptoIn: 'extensions' (hosted Supabase) or 'public'
-export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name } = {}) {
+export const RELAY_SECRET = 'test-relay-secret-0123456789abcdef0123456789abcdef'
+export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name, security = false } = {}) {
   await startServer()
   const db = name || `t${process.pid}_${++dbn}`
   if (!name) { const a = await conn('postgres', 'supabase_admin'); await a.query(`create database ${db}`); await a.end() }
@@ -70,6 +80,7 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   const run = f => sql(fs.readFileSync(f, 'utf8'))
   await run(SITE + 'supabase.sql')
   if (migration) await run(migration === true ? SITE + 'supabase/migrations/2026-12-phase1.sql' : migration)
+  if (security) { await admin.query(`insert into vault.secrets values ('ll_relay_jwt_secret', $1) on conflict (name) do nothing`, [RELAY_SECRET]); await run(SITE + 'supabase/migrations/2026-12-security.sql') }
   const clients = []
   const api = async () => { const c = await conn(db, 'authenticator'); clients.push(c); return c }
   // act as an API caller on client c: role anon / authenticated (with uid) / service_role, the way PostgREST does
