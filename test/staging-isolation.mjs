@@ -32,7 +32,8 @@ ok(g({ LL_SB_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_SB_KEY: 'x', LL
   ok(cfgOk && home.includes('spaced'), 'the staging site launcher serves its pages from a folder with a space in its name')
   fs.rmSync(path.dirname(sp), { recursive: true, force: true }) }
 let busy = false; try { busy = (await fetch('http://localhost:8787/api/state', { signal: AbortSignal.timeout(1500) })).ok } catch {}
-if (busy) { console.log('  FAIL another Bridge is already running on this computer: close it and run again'); process.exit(1) }
+let busySite = false; try { busySite = (await fetch('http://localhost:8091/assets/config.js', { signal: AbortSignal.timeout(1500) })).ok } catch {}
+if (busy || busySite) { console.log('  FAIL another Bridge or staging site is already running on this computer (ports 8787 / 8091): close it and run again'); console.log('staging-isolation: passed 0, failed 1'); process.exit(1) }
 // a stand-in for the staging server
 const cloud = { hits: 0 }
 const csrv = http.createServer((req, res) => { cloud.hits++; res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Content-Type': 'application/json' }); res.end('{"ok":false}') }).listen(8092)

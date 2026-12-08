@@ -132,6 +132,7 @@ async function check(args) {
   const wantLocal = mode === 'quick' || mode === 'local' || mode === 'full' || mode === 'suite', wantHosted = mode === 'hosted' || mode === 'full'
   if (wantHosted) needHosted()
   if (wantLocal && p0.bridge.running && !p0.bridge.staging) return say('Not run: the real LiveLobbi Bridge is running and the local tests need its port. Quit it, or run  ll check hosted.') || 1
+  if (wantLocal && p0.bridge.running && p0.bridge.staging && !upPids().length) return say('Not run: a staging Bridge that ll did not start is running on port 8787 (and probably a staging site on 8091), and the local tests need those ports. Close them (or run  ll up  then  ll down), then run again.') || 1
   if (wantLocal) { const o = await obsLive(); if (o) return say('Not run: ' + o + '. Tests use a lot of the computer; they wait until the stream or recording ends.') || 1 }
   const lk = S.lock('check ' + mode); if (!lk.ok) return say(`Not run: another run is in progress (${lk.held.what}, started ${Math.round((Date.now() - lk.held.at) / 1000)}s ago). One at a time, so rate-limit and lockdown tests cannot disturb each other.`) || 2
   const wasUp = wantLocal && upPids().length > 0; if (wasUp) { down(true); await sleep(800) }
