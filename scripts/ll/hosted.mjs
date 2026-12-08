@@ -10,8 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 // ---- the database certificate ----
 // Supabase signs its database certificates with its own authority, which is not in any system store. The founder downloads
 // that authority's certificate from the Supabase dashboard (Database > Settings > SSL Configuration) and `ll setup` stores it
-// here after checking it is a certificate authority from Supabase. With it, the connection verifies the server; without it
-// the connection is encrypted but not verified, and status, doctor and autonomy all say so.
+// here after checking it is a certificate authority from Supabase. Without it no staging database connection is made.
 export const caFile = () => path.join(LL_HOME(), 'supabase-ca.crt')
 export const loadCA = () => { try { return fs.readFileSync(caFile(), 'utf8') } catch { return '' } }
 export function checkCA(pem) {
@@ -24,23 +23,29 @@ export function checkCA(pem) {
     if (c.ca && /supabase/i.test(c.subject + ' ' + c.issuer)) authority = true }
   return authority ? { ok: true, why: '' } : { ok: false, why: 'that is not a certificate authority from Supabase (download it from Database > Settings > SSL Configuration)' }
 }
-// Connects with the given certificate (or encrypted only without one). The host name is checked too; if that single check
-// fails while the certificate chain is valid, it retries on the chain alone and says so ("chain-only"). No other failure
-// falls back: a wrong certificate is an error.
+// Connects only with full verification: the server's certificate must chain to the stored Supabase authority AND name the
+// host being connected to. There is no fallback of any kind: no certificate stored, a different authority, or a host name the
+// certificate does not cover are all errors with a plain explanation. ssl settings in the connection string are ignored, so
+// "sslmode=require" (encrypt, do not verify) cannot weaken it.
+export class TlsRefused extends Error {}
 export async function tlsConnect(url, ca, pg) {
   const bare = url.replace(/([?&])(sslmode|ssl|sslrootcert|sslcert|sslkey|uselibpqcompat)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?')
-  const make = ssl => new pg.Client({ connectionString: bare, ssl, statement_timeout: 120000, connectionTimeoutMillis: 15000 })
-  if (!ca) { const c = make({ rejectUnauthorized: false }); await c.connect(); return { c, tls: 'unverified' } }
-  let c = make({ ca, rejectUnauthorized: true })
+  if (!ca) throw new TlsRefused('the database certificate is not stored, so the server cannot be verified and no connection is made. Download it (Supabase > Database > Settings > SSL Configuration) and run ll setup.')
+  const host = (bare.match(/@([^:/?]+)/) || [])[1] || ''
+  const c = new pg.Client({ connectionString: bare, ssl: { ca, rejectUnauthorized: true, servername: host }, statement_timeout: 120000, connectionTimeoutMillis: 15000 })
   try { await c.connect(); return { c, tls: 'verified' } } catch (e) {
-    if (!/ERR_TLS_CERT_ALTNAME_INVALID|does not match certificate|Hostname\/IP/i.test(String(e.code) + ' ' + String(e.message))) throw e
-    c = make({ ca, rejectUnauthorized: true, checkServerIdentity: () => undefined }); await c.connect(); return { c, tls: 'chain-only' } }
+    const t = String(e.code) + ' ' + String(e.message)
+    if (/ALTNAME|does not match certificate|Hostname\/IP/i.test(t)) throw new TlsRefused(`the database certificate does not name the host ${host}, so the connection was refused. Use the connection string whose host the certificate covers (ll doctor shows the options).`)
+    if (/self.signed|unable to verify|UNABLE_TO_GET_ISSUER|CERT_|certificate/i.test(t)) throw new TlsRefused('the database server\'s certificate is not signed by the stored Supabase authority, so the connection was refused. Download the current certificate and run ll setup.')
+    throw e
+  }
 }
 export async function connect() {
   const url = secrets.get('STAGING_DB_URL'), ref = secrets.refOf(secrets.get('STAGING_URL'))
   if (!url || !ref || url.includes(PROD_REF) || !url.includes(ref)) throw new Error('no staging database is set up on this Mac (or the stored address is not the staging project\'s). Run: ll setup')
-  const { default: pg } = await import('pg'), { c, tls } = await tlsConnect(url, loadCA(), pg)
-  setState({ dbTls: tls })
+  const { default: pg } = await import('pg')
+  let r; try { r = await tlsConnect(url, loadCA(), pg) } catch (e) { if (e instanceof TlsRefused) setState({ dbTls: 'refused' }); throw e }
+  const { c, tls } = r; setState({ dbTls: tls })
   return { tls, query: async sql => { const r = await c.query(sql); return Array.isArray(r) ? r : [r] }, end: () => c.end().catch(() => {}) }
 }
 const rowsOf = results => { for (let i = results.length - 1; i >= 0; i--) if (results[i].rows && results[i].rows.length) return results[i].rows; return [] }

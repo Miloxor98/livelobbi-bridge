@@ -36,7 +36,7 @@ function autonomy() {
   const gh = v.github || [], miss = []
   if (!(gh.length === 2 && gh.every(g => g.enforced))) miss.push('GitHub does not enforce protection of main in both repositories (ll protect)')
   if (!(v.remotes && v.remotes.ok)) miss.push('the work folders are not yet proven to use deploy keys that cannot change settings (ll keys)')
-  if (!['verified', 'chain-only'].includes(st.dbTls)) miss.push('the database certificate is not verified (ll setup)')
+  if (st.dbTls !== 'verified') miss.push('the database connection has not been fully verified (certificate and host name) (ll setup, then ll check hosted)')
   return miss.length ? { level: 'guarded', why: miss.join('; ') } : { level: 'full', why: '' }
 }
 const needHosted = () => { const a = autonomy(); if (a.level === 'off') { say('Not run: ' + a.why + '.'); process.exit(3) } }
@@ -200,7 +200,7 @@ async function doctor(fix) {
   const rp = S.getState().repos; add(!!rp, 'work folders use per-repository deploy keys that cannot change settings', 'll keys')
   if (rp) for (const [k, root] of [['site', SITE], ['bridge', BRIDGE]]) if (root) for (const c of remotes.audit(root, k, rp[k]).filter(c => !c.ok)) add(false, `${k === 'bridge' ? 'Bridge' : 'site'}: ${c.name}`, 'll keys repairs it' + (c.detail ? ' (' + c.detail + ')' : ''))
   add(!!hosted.loadCA(), 'Supabase database certificate stored', 'download it from Supabase: Database > Settings > SSL Configuration; ll setup stores it')
-  const tl = S.getState().dbTls; if (tl) add(tl !== 'unverified', 'last database connection: ' + tl, 'the certificate is not stored or did not apply: ll setup')
+  const tl = S.getState().dbTls; if (tl) add(tl === 'verified', 'last database connection: ' + (tl === 'verified' ? 'certificate and host name verified' : 'REFUSED (certificate or host name did not verify)'), 'download the current certificate (ll setup); if the host name is the problem, use the connection string whose host the certificate covers')
   const lk = S.lockInfo(); add(!lk || lk.alive, lk ? `a run is in progress (${lk.what})` : 'no run in progress', 'a run died and left its lock: ll doctor --fix clears it')
   const j = S.getJournal(); add(!j, 'no staging change is waiting to be put back', 'a lockdown rehearsal was interrupted: ll doctor --fix puts staging back')
   const rb = await safe.realBridge(); add(!(rb.running && !rb.staging), 'the real Bridge is not running (staging needs its port)', 'quit the real LiveLobbi Bridge before ll up or local tests')
@@ -262,7 +262,7 @@ async function setup() {
       const f = await ask('   Drag the downloaded file into this window and press Enter (Enter alone skips): ')
       if (f) { try { const pem = fs.readFileSync(path.resolve(f.replace(/^['"]|['"]$/g, '').replace(/\\ /g, ' ').replace(/^~/, os.homedir())), 'utf8'), r = hosted.checkCA(pem); if (!r.ok) say('   ' + r.why); else { fs.mkdirSync(LL_HOME(), { recursive: true, mode: 0o700 }); fs.writeFileSync(hosted.caFile(), pem, { mode: 0o600 }); say('   certificate stored.') } } catch { say('   that file could not be read.') } }
     }
-    if (!hosted.loadCA()) todo.push('Database certificate: download it (Supabase > Database > Settings > SSL Configuration) and run ll setup; until then the database connection is encrypted but not verified.')
+    if (!hosted.loadCA()) todo.push('Database certificate: download it (Supabase > Database > Settings > SSL Configuration) and run ll setup; until then no staging database connection is made.')
   }
   // 4. proof that staging credentials cannot reach production, then the GitHub locks
   if (!secrets.missing().filter(n => !/^LINK_/.test(n)).length) {
@@ -345,6 +345,42 @@ async function keysSetup() {
   for (const [k, root] of repoDefs()) remotes.wire(root, k, rp[k])
   S.setState({ repos: rp }); const ok = await done(); if (ok) S.stepDone('keys'); say(ok ? '   Done: the work folders now push and pull with their own deploy keys.' : '   Wired, but not fully proven: ll keys shows which check fails.'); return ok
 }
+// ---------- pull requests: the founder opens and merges them; ll prints the link ----------
+async function prLinks() {
+  for (const [k, root] of repoDefs()) {
+    const slug = (S.getState().repos || {})[k] || repoSlug(root), br = git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!slug || !br || /^(main|master)$/.test(br)) { say(`${k}: not on a review branch`); continue }
+    git(root, ['fetch', 'origin', '--quiet']); const ahead = git(root, ['rev-list', '--count', `origin/main..origin/${br}`]), unpushed = git(root, ['rev-list', '--count', `origin/${br}..HEAD`])
+    say(`${k === 'bridge' ? 'Bridge' : 'site'}: ${ahead || '?'} commit(s) on ${br} not in main${+unpushed ? `, ${unpushed} not pushed yet` : ''}\n  open, read, then merge yourself: https://github.com/${slug}/compare/main...${encodeURIComponent(br)}?expand=1`)
+  }
+  const lr = S.getState().lastReport; say(`last report: ${lr ? (lr.ok ? 'PASS ' : 'FAIL ') + lr.mode + ' ' + path.basename(lr.file) : 'none'}. Merging is yours; nothing here merges or deploys.`); return 0
+}
+// ---------- credential rotation (founder at the keyboard) ----------
+const ROTATE = {
+  SUPABASE_TOKEN: 'Supabase > Account > Access Tokens: create a new token scoped to the STAGING project only, then revoke the old one there.',
+  STAGING_DB_URL: 'Supabase staging > Database > Settings > Reset database password, then copy the Session pooler string with the new password.',
+  STAGING_KEY: 'Supabase staging > Settings > API Keys: create a new publishable key, update the staging site config if it uses it, then disable the old key.',
+  GITHUB_READ_TOKEN: 'GitHub > Settings > Developer settings > Fine-grained tokens: generate a new READ-ONLY token (Administration: Read-only, the two repositories), then delete the old one.',
+  GOOGLE_TTS_KEY: 'Google Cloud console > APIs and services > Credentials: create a new key restricted to Text-to-Speech, then delete the old one.',
+  LINK_VIEW: 'Test account A dashboard: regenerate the overlay link (the old one stops working).', LINK_CONTROL: 'Test account A dashboard: regenerate the control link.', LINK_HOST: 'Test account A dashboard: regenerate the game host link.', LINK_OTHER: 'Test account B dashboard: regenerate the control link.',
+}
+async function rotate(name) {
+  if (name === 'keys') {
+    if (!TTY) { say('Rotating deploy keys needs the founder at the keyboard: ll rotate keys'); return 1 }
+    if ((await ask('This makes new deploy keys; you add them on GitHub and delete the old ones. Type  rotate : ')) !== 'rotate') return 1
+    for (const k of ['site', 'bridge']) remotes.retireKey(k)
+    S.setState({ verified: { ...(S.getState().verified || {}), remotes: null } }); S.stepClear('keys')
+    say('Old keys moved aside. On GitHub delete the deploy keys titled autonomous-site and autonomous-bridge, then:'); return (await keysSetup()) ? 0 : 1
+  }
+  if (!ROTATE[name]) { say('ll rotate <name>: ' + Object.keys(ROTATE).join(', ') + ', keys'); return 1 }
+  say('1. ' + ROTATE[name])
+  if (!TTY) { say('2. Then run  ll rotate ' + name + '  in Terminal to type the new value.'); return 1 }
+  const v = await ask(`2. New value for ${name} (hidden; Enter cancels and keeps the old one): `, true); if (!v) { say('Kept the old value.'); return 1 }
+  try { secrets.set(name, v) } catch (e) { say(e.message); return 1 }
+  say('Stored. Checking again...'); S.setState({ verified: { ...(S.getState().verified || {}), isolation: null } }); const ok = await doVerify(false)
+  say(ok ? 'Done. Remember to revoke the OLD value where step 1 says, if you have not.' : 'The new value did not pass the checks above. Nothing hosted runs until it does.'); return ok ? 0 : 1
+}
+
 // ---------- nightly (off unless the founder switches it on) ----------
 async function nightly(arg) {
   const label = 'com.livelobbi.dev.nightly', plist = path.join(os.homedir(), 'Library', 'LaunchAgents', label + '.plist')
@@ -369,6 +405,8 @@ const HELP = `ll <word>   LiveLobbi developer workflow. Staging only; production
   update             pull both review branches and install
   check quick|local|hosted|full|suite <name>   run tests and write a report (default quick)
   nightly on|off|status   optional nightly run (off by default)
+  pr                 the pull request links for both review branches (you open, read and merge)
+  rotate <name>|keys replace one credential or the deploy keys, then re-verify
   protect            guide GitHub protection of main in both repositories, then check it is enforced
   keys               give each work folder a deploy key that cannot change repository settings, and prove it
   guard install      the founder accepts changed guard files
@@ -377,6 +415,7 @@ const [cmd, ...rest] = process.argv.slice(2)
 const run = { help: async () => (say(HELP), 0), setup, status, doctor: () => doctor(rest.includes('--fix')), recover: () => doctor(true), verify: async () => (await doVerify(false)) ? 0 : 1,
   up, down: async () => (down(), 0), update: async () => update(), check: () => check(rest), nightly: () => nightly(rest[0]),
   guard: async () => rest[0] === 'install' ? ((await guardInstall()) ? (say('Guards installed.'), 0) : 1) : (guardState().forEach(x => say(`${x.state.padEnd(8)} ${x.f}`)), 0),
+  pr: prLinks, rotate: () => rotate(rest[0]),
   protect: async () => ((await protect()) ? 0 : 1), keys: async () => ((await keysSetup()) ? 0 : 1),
   report: async () => (say((S.getState().lastReport || {}).file || 'no report yet'), 0) }[cmd || 'help']
 if (!run) { say(HELP); process.exit(1) }

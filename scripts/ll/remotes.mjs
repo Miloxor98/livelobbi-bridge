@@ -22,6 +22,9 @@ export function ensureKey(name) {
   return fs.readFileSync(f + '.pub', 'utf8').trim()
 }
 
+// Moves a key aside (kept, not deleted, so nothing is lost if rotation stops half way); the next ensureKey makes a new one.
+export function retireKey(name) { const f = keyFile(name), stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13); for (const ext of ['', '.pub']) if (fs.existsSync(f + ext)) fs.renameSync(f + ext, path.join(keyDir(), `${name}.retired-${stamp}${ext}`)) }
+
 // Points a work folder at its one repository with its one key. Run by ll setup at the founder's keyboard; the guard stops
 // an AI session from doing or undoing this.
 export function wire(root, name, slug) {

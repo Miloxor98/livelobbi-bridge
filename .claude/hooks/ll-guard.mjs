@@ -44,11 +44,13 @@ export function checkCommand(cmd, { cwd = process.cwd(), staging = stagingRef(),
     if (has(/--no-verify\b|\bcore\.hooksPath\b|\bhooksPath\b|-c\s+core\.hooks/)) return 'it switches off the commit and push checks.'
     if (has(/\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b/)) return 'it rewrites history.'
   }
-  // 3. GitHub: no merging, releasing, or changing protection
-  if (has(/\bgh\b/)) {
-    if (has(/\bgh\s+pr\s+merge\b|\bgh\s+release\s+(create|upload|delete|edit)\b|\bgh\s+repo\s+(delete|edit|rename|archive|create)\b|\bgh\s+(secret|variable|ruleset|auth\s+(token|login|refresh))\b/)) return 'merging, releasing, repository settings and GitHub credentials are the founder\'s.'
-    if (has(/\bgh\s+api\b/) && has(/(-X|--method)[= ]*(POST|PUT|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\s/i) && has(/protection|rulesets|\/merges?\b|\/git\/refs|\/pulls\/\d+\/merge|\/releases|\/hooks|\/keys|\/collaborators|\/actions\/secrets|\/pages|\/branches\//)) return 'it changes GitHub protection, refs, releases or access.'
-  }
+  // 3. GitHub: the founder's own login is an administrator's and could switch protection off, so it is never used from here.
+  //    Pushes use each repository's deploy key; protection is read with the read-only token inside ll; pull requests are opened
+  //    by the founder from the link `ll pr` prints.
+  if (has(/(^|[;&|(]\s*|\bnpx\s+|\bxargs\s+)gh(\s|$)/)) return 'the GitHub CLI signs in with the founder\'s own administrator login. ll pr prints the pull request link; ll verify reads protection with the read-only token.'
+  if (has(/\bgit\b[^|;&]*\bcredential(-\w+)?\b\s+(fill|approve|reject|get|store|erase)\b/) || has(/\bgit-credential-\w+/)) return 'it asks git for a stored login.'
+  if (has(/\bapi\.github\.com\b|\bgithub\.com\/login\b/) && has(/\b(curl|wget|http|fetch)\b/) && (has(/-H\s*["']?authorization|--oauth2|-u\s|--user\s|Bearer\s/i) || has(/(-X|--request)\s*(POST|PUT|PATCH|DELETE)/i))) return 'it calls GitHub with a login or changes something there.'
+  if (has(/\$\{?(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|SUPABASE_ACCESS_TOKEN|NETLIFY_AUTH_TOKEN)\b/)) return 'it uses a login token from the environment.'
   // 4. publishing and deploying
   if (has(/\b(netlify|vercel|firebase)\b[^|;&]*\b(deploy|--prod|publish)\b|\bnetlify\s+(deploy|build|sites|env)|\belectron-builder\b|\bnpm\s+(run\s+)?dist(:\w+)?\b|\b(npm|yarn|pnpm)\s+publish\b|--publish[= ]+(always|onTag|onTagOrDraft)/)) return 'it publishes or deploys. Releases and deploys are the founder\'s.'
   // 5. Supabase CLI: staging token only, no account-wide sign-in, no project management
@@ -62,6 +64,8 @@ export function checkCommand(cmd, { cwd = process.cwd(), staging = stagingRef(),
   if (has(/\b(pkill|killall)\b[^|;&]*\b(obs|OBS|TikTok)/)) return 'it would close a streaming app.'
   // 7. credentials stay in the Keychain
   if (has(/\bsecurity\s+(dump-keychain|delete-\w+|export|unlock-keychain|set-keychain|find-(generic|internet)-password\b[^|;&]*\s-(w|g)\b)/)) return 'it reads or removes Keychain secrets directly. Use ll; secrets are never printed.'
+  if (has(/(~|\$HOME|\$\{HOME\}|\/Users\/[^/\s]+|\/home\/[^/\s]+|\/root)\/(\.ssh|\.config\/gh|\.git-credentials|\.netrc|\.aws|\.docker\/config|\.npmrc|Library\/Keychains)\b/) || has(/(^|[\s"'=])\.ssh\//)) return 'it touches the founder\'s personal logins or keys (ssh, GitHub, cloud, Keychain files).'
+  if (has(/\bsecurity\s+(find-internet-password|find-certificate|export|dump)/)) return 'it reads Keychain logins.'
   if (has(/\b(cat|less|more|head|tail|open|bat|pbcopy)\b[^|;&]*(\.env(\.\w+)*\b|secrets\.json|\.netrc|\.npmrc|id_(rsa|ed25519)|\.ssh\/)/) || has(/\bprintenv\b|(^|[;&|]\s*)env\s*($|[|;&>])/)) return 'it would print credentials.'
   if (has(/(^|[;&|(]\s*)(ssh|scp|sftp|ssh-\w+)\s/) || has(/\brsync\b[^|;&]*\s-e\s/)) return 'direct ssh use is not allowed; git uses the repository\'s deploy key by itself.'
   if (has(/\/keys\/(site|bridge)\b|\.livelobbi-dev\/keys|supabase-ca\.crt/)) return 'it touches the deploy keys or the stored database certificate.'
@@ -87,6 +91,17 @@ export function checkWrite(file) {
   return ''
 }
 
+// Returns '' if a file or folder may be read or searched, otherwise the reason it may not.
+export function checkRead(file) {
+  if (!file) return ''
+  const f = path.resolve(String(file).replace(/^~(?=$|\/)/, os.homedir())), home = os.homedir(), under = d => f === d || f.startsWith(d + path.sep)
+  if (['.ssh', '.config/gh', '.git-credentials', '.netrc', '.aws', '.docker/config.json', '.npmrc', 'Library/Keychains', '.gnupg'].some(d => under(path.join(home, d)))) return 'that holds the founder\'s personal logins or keys.'
+  if (under(path.join(LL_HOME(), 'keys'))) return 'those are the deploy keys; git uses them by itself.'
+  if (under(path.join(home, '.livelobbi'))) return 'that is the real Bridge\'s data folder.'
+  if (/(^|\/)\.env(\.[\w.-]+)?$/.test(f) || /(^|\/)secrets\.json$/.test(f)) return 'credentials are kept in the Keychain and never read into a session.'
+  return ''
+}
+
 // ---- run as a Claude Code hook ----
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let raw = ''; process.stdin.setEncoding('utf8'); for await (const d of process.stdin) raw += d
@@ -94,7 +109,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const t = j.tool_name || '', i = j.tool_input || {}
   // anything this guard cannot read is refused rather than waved through
   if (!t) { console.error('LiveLobbi guard: could not read the request, so it is refused.'); process.exit(2) }
-  const why = t === 'Bash' ? checkCommand(i.command, { cwd: j.cwd || process.cwd() }) : /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(t) ? checkWrite(i.file_path || i.notebook_path) : ''
+  const why = t === 'Bash' ? checkCommand(i.command, { cwd: j.cwd || process.cwd() }) : /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(t) ? checkWrite(i.file_path || i.notebook_path) || checkRead(i.file_path || i.notebook_path) : /^(Read|Grep|Glob|LS)$/.test(t) ? checkRead(i.file_path || i.path || (/^[~/]/.test(i.pattern || '') ? i.pattern : '')) : ''
   if (why) { console.error(`LiveLobbi guard refused this: ${why} Do not look for another way to do the same thing. If it is really needed, stop and ask the founder.`); process.exit(2) }
   process.exit(0)
 }

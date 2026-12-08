@@ -13,6 +13,8 @@ Who is who: Milo is the founder, not a developer. Claude is the lead developer. 
 - Never print, log, commit or paste a credential, private link, token or raw diagnostic output. Credentials live in the Keychain; `ll` passes them to the process that needs them.
 - Never touch `~/.livelobbi` (the real Bridge) or close the real Bridge or a streaming app.
 - If the guard refuses something, do not look for another way. Stop and ask Milo.
+- No GitHub CLI and no personal logins: `gh`, ssh keys and git's stored logins belong to Milo's administrator account. Each work folder pushes with its own deploy key. `ll pr` prints pull request links; Milo opens and merges them.
+- The staging database is used only with full certificate and host name verification. If it is refused, report it; never work around it.
 - Guards are changed only in `scripts/ll/guard.mjs` and `scripts/ll/githooks`, reviewed, then installed by Milo (`ll guard install`).
 
 ## Interrupt Milo only for
