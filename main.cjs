@@ -1,6 +1,6 @@
 // LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
 // updates itself, replaces any older Bridge, and tidies away old downloaded copies.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences } = require('electron')
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences, safeStorage } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -152,6 +152,7 @@ function setLogin(on) { try { app.setLoginItemSettings({ openAtLogin: !!on, open
 // Macs only let an app replace itself once it's signed with an Apple Developer ID. Until then the Mac Bridge
 // checks GitHub itself and offers the new .dmg as a one-tap download.
 const MAC_SIGNED = !!require('./package.json').macSigned
+const secureOK = () => { try { return (process.platform !== 'darwin' || MAC_SIGNED) && safeStorage.isEncryptionAvailable() } catch { return false } }
 const newer = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }
 async function checkMac() {
   UPD.state = 'checking'; UPD.error = ''
@@ -247,6 +248,17 @@ app.whenReady().then(async () => {
     install, check, setLogin,
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
     reveal: f => shell.showItemInFolder(f),
+    // the linked-account key, encrypted by the operating system (Windows: your login, Mac: the Keychain).
+    // On a Mac build that isn't Apple-signed yet, the Keychain would ask permission after every update, so it uses a private file there instead.
+    secretSave: text => {
+      try {
+        if (!secureOK()) return false
+        const f = path.join(app.getPath('userData'), 'device.key')
+        if (!text) { try { fs.unlinkSync(f) } catch {} return true }
+        fs.writeFileSync(f, safeStorage.encryptString(text), { mode: 0o600 }); return true
+      } catch { return false }
+    },
+    secretLoad: () => { try { if (!secureOK()) return null; return safeStorage.decryptString(fs.readFileSync(path.join(app.getPath('userData'), 'device.key'))) } catch { return null } },
     openStudio,
     openControl,
     float: on => on ? openFloat() : closeFloat(),

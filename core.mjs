@@ -11,6 +11,7 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 import { makeFx } from './fx.mjs'
 import { makeSongs } from './songs.mjs'
 import { makeLive } from './live.mjs'
+import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
@@ -18,6 +19,7 @@ const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null
 const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
 let LIVE = null    // this LIVE's shared counts, recap, layout sets and hotkeys
+let TRACK = null   // linked account and usage counts (never chat text)
 const HOME = path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
@@ -129,7 +131,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -184,6 +186,7 @@ const server = http.createServer((req, res) => {
   if (file === false) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end() }
   if (SONGS && SONGS.route(url, req, res, cors)) return
   if (LIVE && LIVE.route(url, req, res, cors)) return
+  if (url.pathname.startsWith('/api/account')) return account(url, req, res, cors)
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
@@ -195,15 +198,37 @@ const server = http.createServer((req, res) => {
   res.writeHead(404, cors); res.end('Not found')
 })
 
+// ---------- linked account: the dashboard (or this page) sends a one-time code ----------
+const ACC_ORIGIN = new RegExp('^(https://(www\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
+function account(url, req, res, cors) {
+  const origin = String(req.headers.origin || '')
+  if (origin && !ACC_ORIGIN.test(origin)) { res.writeHead(403, cors); return res.end() }
+  const ok = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+  if (!TRACK) return ok({ ok: false, error: 'off' })
+  if (req.method === 'GET') return ok(TRACK.status())
+  if (req.method !== 'POST') { res.writeHead(405, cors); return res.end() }
+  let body = ''
+  req.on('data', d => { body += d; if (body.length > 2000) req.destroy() })
+  req.on('end', async () => {
+    let j = {}; try { j = JSON.parse(body || '{}') } catch {}
+    try {
+      if (url.pathname === '/api/account/link') return ok(await TRACK.link(j.code))
+      if (url.pathname === '/api/account/unlink') return ok(await TRACK.unlink())
+      ok({ ok: false }, 404)
+    } catch (e) { ok({ ok: false, message: 'Could not reach LiveLobbi. Check your internet and try again.' }) }
+  })
+}
+
 // ---------- websocket for the games ----------
 const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
-const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} }
+const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
 LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
+try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
 const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
@@ -221,6 +246,7 @@ function joinRoom() {
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
+    if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
   room = ch
@@ -248,14 +274,26 @@ wss.on('connection', ws => {
       const m = JSON.parse(raw)
       if (m.type === 'sim' && m.event?.type) send({ ...m.event, sim: true })
       if (m.type === 'reconnect') startLive()
+      if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
     } catch {}
   })
 })
 
-process.on('unhandledRejection', e => { lastError = String(e?.message ?? e) })
+// diagnostics for the founder dashboard: what broke and where, without personal details
+const diagSeen = {}
+function diag(where, e) {
+  try {
+    if (!TRACK) return
+    let m = String(e?.stack || e?.message || e).split('\n').slice(0, 3).join(' | ')
+    m = m.replace(/\/(Users|home)\/[^/\s]+/g, '/~').replace(/[A-Z]:\\Users\\[^\\\s]+/gi, '~').replace(/[a-f0-9]{24,}/gi, '#').replace(/sb_[a-z]+_\w+/gi, 'key')
+    const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
+    TRACK.push('diag', { d: (where + ': ' + m).slice(0, 300) })
+  } catch {}
+}
+process.on('unhandledRejection', e => { lastError = String(e?.message ?? e); diag('promise', e) })
 process.on('uncaughtException', e => {
   if (e?.code === 'EADDRINUSE') { busy(); return }
-  lastError = String(e?.message ?? e)
+  lastError = String(e?.message ?? e); diag('crash', e)
 })
 
 
@@ -331,6 +369,7 @@ function badgesOf(u) {
 let conn = null, gen = 0, retryT = null, last = Date.now(), retry = 0
 function setState(st, err = '') {
   state = st; lastError = err
+  if (TRACK) try { TRACK.state(st, err) } catch {}
   send({ type: st === 'live' ? 'connected' : 'disconnected', username, state: st === 'live' ? 'live' : 'connecting' })
 }
 // ---------- gift catalog: fetched once per connection, kept on disk so it is there offline too ----------
@@ -444,7 +483,7 @@ function startLive() {
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
     .then(st => { if (my === gen) loadGifts(c); return st })
-    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++
@@ -597,6 +636,7 @@ label.f{font-size:13px;color:#ddd6f5}
 .set{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 2px}
 .set+.set{border-top:1px solid rgba(255,255,255,.08)}
 .set b{display:block;font-size:14px}.set span{font-size:12px;color:#cfc6f2}
+.acc{display:flex;flex-direction:column;gap:8px;padding:0 2px 14px}.acc>span{font-size:12px;color:#cfc6f2}.acc .in input{letter-spacing:.18em;text-transform:uppercase}.acc .err{color:#ffb3c2;font-weight:700}
 .tg{position:relative;flex:none;width:48px;height:28px;border-radius:999px;border:0;cursor:pointer;background:rgba(255,255,255,.18)}
 .tg::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
 .tg.on{background:#46c27f}.tg.on::after{transform:translateX(20px)}
@@ -626,6 +666,8 @@ label.f{font-size:13px;color:#ddd6f5}
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>
+    <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo">Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
+    <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
 </div>
 <div class="foot"><span id="cloud"></span><button id="quit">Turn off the Bridge</button></div>
@@ -640,7 +682,7 @@ function set(cls,ic,pill,title,desc){$('#pill').className='pill '+cls;$('#sIc').
 async function poll(){
   try{
     const s=S=await (await fetch('/api/state',{cache:'no-store'})).json()
-    $('#ver').textContent='Version '+s.version
+    $('#ver').textContent='Version '+s.version;try{paintAcc()}catch{}
     const d=s.desk
     $('#sets').hidden=!d
     if(d){
@@ -677,6 +719,14 @@ $('#fltb').onclick=()=>post('/api/float',{on:true})
 $('#lvb').onclick=()=>post('/api/open',{url:'lobbiview'})
 $('#updH').onclick=e=>{e.stopPropagation();S.desk?post('/api/open',{url:'https://livelobbi.com/bridge/#update'}):window.open('https://livelobbi.com/bridge/#update','_blank')}
 $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post('/api/check');setTimeout(poll,1500);setTimeout(poll,4000)}
+// linking this computer to a LiveLobbi account (a one-time code from the dashboard)
+let accOpen=false
+$('#accB').onclick=async()=>{const a=S.account||{};if(a.linked){if($('#accB').dataset.arm){delete $('#accB').dataset.arm;await post('/api/account/unlink');poll();return}$('#accB').dataset.arm=1;$('#accB').textContent='Tap again to unlink';setTimeout(()=>{delete $('#accB').dataset.arm;paintAcc()},2500);return}accOpen=!accOpen;$('#accF').hidden=!accOpen;if(accOpen)$('#accC').focus()}
+$('#accF').onsubmit=async e=>{e.preventDefault();$('#accErr').textContent='';$('#accGo').disabled=true;$('#accGo').textContent='Linking...'
+  try{const r=await (await fetch('/api/account/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('#accC').value})})).json();if(r.ok){accOpen=false;$('#accF').hidden=true;$('#accC').value=''}else $('#accErr').textContent=r.message||'That code did not work'}catch{$('#accErr').textContent='Could not reach LiveLobbi. Check your internet.'}
+  $('#accGo').disabled=false;$('#accGo').textContent='Link this computer';poll()}
+function paintAcc(){const a=S.account;if(!a){$('#accRow').hidden=true;return}$('#accRow').hidden=false
+  $('#accInfo').textContent=a.linked?('Linked to @'+(a.handle||'your account')+(a.name?' as '+a.name:'')):(a.error||'Not linked yet');$('#accB').textContent=a.linked?'Unlink':(accOpen?'Close':'Link')}
 $('#updB').onclick=()=>S.desk?(S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')):window.open('https://livelobbi.com/bridge/','_blank')
 $('#change').onclick=()=>{editing=true;$('#s2').hidden=true;$('#s1').hidden=false;$('#u').value=S.username||'';$('#u').focus()}
 let qArm=false
