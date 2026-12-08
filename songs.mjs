@@ -72,7 +72,10 @@ export function makeSongs({ HOME, send, live }) {
   async function who() { try { const j = await sp('GET', '/me'); me = j?.display_name || j?.id || '' } catch {} }
 
   // ---------- requests ----------
-  const T = t => t && { id: t.id, uri: t.uri, name: t.name, artist: (t.artists || []).map(a => a.name).join(', '), art: (t.album?.images || []).slice(-2)[0]?.url || t.album?.images?.[0]?.url || '', ms: t.duration_ms || 0, explicit: !!t.explicit }
+  const T = t => t && { id: t.id, uri: t.uri, name: t.name, artist: (t.artists || []).map(a => a.name).join(', '), art: (t.album?.images || []).slice(-2)[0]?.url || t.album?.images?.[0]?.url || '', ms: t.duration_ms || 0, explicit: !!t.explicit, linked: t.linked_from?.id || '' }
+  // the same song can come back from Spotify under another id (regional relinking), so match by id, linked id, or name and artist
+  const nk = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const same = (r, t) => !!t && (r.id === t.id || (t.linked && r.id === t.linked) || (r.linked && r.linked === t.id) || (nk(r.name) === nk(t.name) && nk(r.artist) === nk(t.artist)))
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   const person = u => ({ id: uid(u), name: u?.name || u?.handle || 'someone', handle: u?.handle || '', avatar: u?.avatar || '' })
   const toast = (kind, text, u, song) => send({ type: 'songs', toast: { kind, text, user: u ? person(u) : null, song: song || null, at: Date.now() } })
@@ -116,7 +119,7 @@ export function makeSongs({ HOME, send, live }) {
     if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
     const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
     S.list.push(r); if (!test) S.last[uid(u)] = Date.now(); order(); save()
-    if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.ok = true; order(); save() } catch (e) { err = e.message } }
+    if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.sentAt = Date.now(); r.ok = true; order(); save() } catch (e) { err = e.message } }
     toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + (S.list.indexOf(r) + 1) + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
     emit(true); pump()
   }
@@ -152,6 +155,22 @@ export function makeSongs({ HOME, send, live }) {
   }
 
   // ---------- keep Spotify's queue fed: the next request goes in when the current song is almost over ----------
+  // a song handed to Spotify can vanish from Spotify's own queue (skipped, queue cleared, Spotify restarted). Then it would sit in the line forever,
+  // so a handed-over song that is no longer playing or queued is dropped. Only when Spotify's queue was read in full.
+  let lastRecon = 0
+  async function reconcile() {
+    const sentL = S.list.filter(r => r.sent)
+    if (!sentL.length || Date.now() - lastRecon < 8000) return
+    lastRecon = Date.now()
+    try {
+      const q = await sp('GET', '/me/player/queue')
+      const list = (q && q.queue) || []
+      if (!q || list.length >= 20) return
+      const live_ = [q.currently_playing].concat(list).filter(Boolean).map(T)
+      const gone = sentL.filter(r => Date.now() - (r.sentAt || 0) > 30000 && !live_.some(t => same(r, t)))
+      if (gone.length) { S.list = S.list.filter(r => !gone.includes(r)); save() }
+    } catch {}
+  }
   let busy = false
   async function pump() {
     if (busy || !S.refresh) return; busy = true
@@ -160,7 +179,7 @@ export function makeSongs({ HOME, send, live }) {
       player = p; playerAt = Date.now(); err = ''
       const it = p && p.item && p.item.type === 'track' ? T(p.item) : null
       if (it && it.id !== now?.id) {
-        const req = S.list.find(r => r.sent && r.id === it.id) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
+        const req = S.list.find(r => r.sent && same(r, it)) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
         now = { ...it, by: req ? req.by : null }
         // shout out the viewer whose song just started
         if (req && S.opts.shout) toast('playing', 'your song is on: ' + now.name, req.by, now)
@@ -168,11 +187,12 @@ export function makeSongs({ HOME, send, live }) {
         if (req && S.list.includes(req)) { S.list.splice(S.list.indexOf(req), 1); S.played = [{ id: req.id, by: req.by, at: Date.now() }].concat(S.played || []).slice(0, 30); save() }
         if (votesFor !== it.id) { votes = new Set(); votesFor = it.id }
       } else if (!it) now = null
+      await reconcile()
       const left = it ? it.ms - (p.progress_ms || 0) : 0
       order(); const nxt = S.list.find(r => r.ok && !r.sent)
       if (p && p.is_playing && it && nxt && left < (+S.opts.lead || 15) * 1000 && sentFor !== it.id) {
         await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: nxt.uri }))
-        nxt.sent = true; sentFor = it.id; save()
+        nxt.sent = true; nxt.sentAt = Date.now(); sentFor = it.id; save()
       }
     } catch (e) { if (e.message !== 'not connected') err = e.message }
     busy = false; emit()
@@ -194,8 +214,9 @@ export function makeSongs({ HOME, send, live }) {
     if (j.do === 'approve' && i >= 0) S.list[i].ok = true
     if (j.do === 'remove' && i >= 0 && !S.list[i].sent) S.list.splice(i, 1)
     if (j.do === 'top' && i >= 0 && !S.list[i].sent) { S.list[i].pin = Date.now(); order() }
-    if (j.do === 'clear') S.list = S.list.filter(r => r.sent)
-    if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
+    if (j.do === 'clear') S.list = []
+    if (j.do === 'forget' && i >= 0) S.list.splice(i, 1)
+    if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].sentAt = Date.now(); S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
     if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; if (live && live() && !j.fromLive) live().reset() }
     if (j.do === 'skip') await skip('Skipped by the host')
     // Chat Voices lowers the music while someone is being read, then brings it back

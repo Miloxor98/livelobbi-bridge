@@ -107,7 +107,7 @@ async function update() {
 }
 
 // ---------- checks ----------
-const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices']
+const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'songs-queue', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices']
 const QUICK = ['ll', 'tasks', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
 const needs = n => { const src = fs.readFileSync(path.join(BRIDGE, 'test', n + '.mjs'), 'utf8'); return { db: /makeDb\(/.test(src) && n !== 'll', chrome: /chromium/.test(src), port: /8787/.test(src) || /staging\.mjs|core\.mjs/.test(src) } }
 async function runLocal(name, stamp) {
