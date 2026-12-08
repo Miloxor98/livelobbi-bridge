@@ -34,16 +34,25 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
     if (!secure && c) write('device.json', c, 0o600)
     return secure
   }
-  let creds = loadCreds(), lastErr = '', lastSync = 0, back = 0, nextTry = 0, busy = false, lost = 0, info = creds ? { handle: creds.handle, name: creds.name } : null
-  const acct = () => (creds && creds.account) || ''
+  let creds = loadCreds(), lastErr = '', lastSync = 0, back = 0, nextTry = 0, busy = false, lost = 0, lastReject = '', info = creds ? { handle: creds.handle, name: creds.name } : null
+  // Everything that is waiting to be sent, and the LIVE being counted, belongs to ONE link (this computer's key for one account).
+  // owner() names it. gen goes up every time the link changes, so an answer to a request made under an older link is ignored.
+  const owner = () => (creds && creds.device_id) || ''
+  let gen = 0
+  const timers = []
 
   // ---------- the queue ----------
   let Q = read('track-queue.json', []); if (!Array.isArray(Q)) Q = []
+  // a queue written by Bridge 3.3.0 has no owner on its events: they were made under the link this computer has now.
+  // (If that link changed while 3.3.0 was running, the server refuses whatever is older than the new link.) Unlinked: nothing to keep.
+  Q = creds ? Q.filter(e => e && e.id && (!e.a || e.a === owner())).map(e => e.a ? e : { ...e, a: owner() }) : []
   let saveT = 0
-  const saveQ = () => { clearTimeout(saveT); saveT = setTimeout(() => write('track-queue.json', Q), 1500) }
+  // written at most 1.5 seconds after a change (a steady stream of changes can never put the save off)
+  const saveQ = () => { if (saveT) return; saveT = setTimeout(() => { saveT = 0; write('track-queue.json', Q) }, 1500) }
   const push = safe((k, x = {}) => {
-    // a = the account this event belongs to ('' before linking), so a computer moved to another account never sends the old account's events
-    Q.push({ id: uuid(), t: Date.now(), k, test: !!isTest(), ...x, a: acct() })
+    // with no account linked there is nobody these could ever be sent for, so nothing is kept
+    if (!creds) return
+    Q.push({ id: uuid(), t: Date.now(), k, test: !!isTest(), ...x, a: owner() })
     // full queue (a long time offline): drop the oldest heartbeats first, keep starts, ends and connections
     if (Q.length > QMAX) { const i = Q.findIndex(e => e.k === 'sess_beat'); Q.splice(i >= 0 ? i : 0, 1) }
     saveQ()
@@ -54,22 +63,36 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
     if (!r.ok) throw new Error('server ' + r.status)
     return r.json()
   }
+  // The one place the link changes (link, unlink, removed from the dashboard). Whatever belonged to the old link goes with it:
+  // its unsent events are dropped (only its key could have sent them) and a LIVE in progress starts counting again from zero.
+  function setCreds(next) {
+    gen++
+    creds = next; info = next ? { handle: next.handle, name: next.name } : null
+    const secure = saveCreds(next)
+    const n = Q.length; Q = Q.filter(e => next && e.a === next.device_id); if (Q.length !== n) saveQ()
+    back = 0; nextTry = 0; lastErr = ''; lastReject = ''
+    restartRun()
+    return secure
+  }
   async function flush(force) {
     if (busy || (!force && Date.now() < nextTry)) return
     busy = true
+    const g = gen, c = creds          // this request belongs to this link, whatever happens while it is on its way
     try {
-      if (!creds) {
+      if (!c) {
         // not linked yet: just say this install exists, once in a while
         if (!inst.hello || Date.now() - inst.hello > 6 * 3600000) { await rpc('bridge_hello', { p_install: inst.id, p_platform: process.platform, p_version: VERSION }); inst.hello = Date.now(); write('install.json', inst) }
-        back = 0; busy = false; return
+        if (g === gen) back = 0
+        return
       }
-      const mine = e => !e.a || e.a === acct()
+      const mine = e => e.a === c.device_id
       while (Q.some(mine)) {
         const batch = Q.filter(mine).slice(0, BATCH)
         // only what the server needs: internal fields stay here
-        const j = await rpc('bridge_sync', { p_device: creds.device_id, p_secret: creds.secret, p_events: batch.map(({ a, tries, ...e }) => e), p_now: Date.now() })
+        const j = await rpc('bridge_sync', { p_device: c.device_id, p_secret: c.secret, p_events: batch.map(({ a, tries, ...e }) => e), p_now: Date.now() })
+        if (g !== gen) return         // the link changed while this was on its way: the answer is about the old one, ignore all of it
         if (!j || !j.ok) {
-          if (j && (j.error === 'revoked' || j.error === 'auth')) { dropAccount(acct()); creds = null; info = null; saveCreds(null); lastErr = 'This computer was removed from your account. Link it again.'; busy = false; return }
+          if (j && (j.error === 'revoked' || j.error === 'auth')) { setCreds(null); lastErr = 'This computer was removed from your account. Link it again.'; return }
           throw new Error((j && j.error) || 'refused')
         }
         let again = 0
@@ -84,20 +107,20 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
         }
         saveQ()
         info = { handle: j.handle, name: j.name, premium: j.premium }
-        if (creds.handle !== j.handle || creds.name !== j.name) { creds.handle = j.handle; creds.name = j.name; saveCreds(creds) }
+        if (c.handle !== j.handle || c.name !== j.name) { c.handle = j.handle; c.name = j.name; saveCreds(c) }
         if (again) throw new Error('server busy, retrying ' + again)
         if (batch.length < BATCH) break
       }
       lastSync = Date.now(); lastErr = ''; back = 0
     } catch (e) {
-      // offline or the server is down: try again later, waiting longer each time (up to 10 minutes)
-      back = Math.min(600000, back ? back * 2 : 20000); nextTry = Date.now() + back; lastErr = String(e?.message || e)
+      // offline or the server is down: try again later, waiting longer each time (up to 10 minutes). Not if this was for an old link.
+      if (g === gen) { back = Math.min(600000, back ? back * 2 : 20000); nextTry = Date.now() + back; lastErr = String(e?.message || e) }
+    } finally {
+      busy = false
+      if (g !== gen) setTimeout(() => flush(true), 0)   // the link changed meanwhile: send for the new one now
     }
-    busy = false
   }
-  let lastReject = ''
-  const dropAccount = a => { if (!a) return; const n = Q.length; Q = Q.filter(e => e.a !== a); if (Q.length !== n) saveQ() }
-  setInterval(() => { if (Q.length || !creds) flush() }, 20000)
+  timers.push(setInterval(() => { if (Q.length || !creds) flush() }, 20000))
   setTimeout(() => flush(true), 3000)
 
   // ---------- LIVE sessions ----------
@@ -113,9 +136,21 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
     push('sess_end', { ...base(), t: at || Date.now(), n: counts(), tools, d: reason })
     S = null; endT = 0; chatters = new Set(); keepS(); flush(true)
   }
+  // the link changed during a LIVE: the new link counts this LIVE from zero, from now (nothing seen under the old link carries over)
+  function restartRun() {
+    if (!S) return
+    chatters = new Set()
+    S = { room: S.room, start: Date.now(), last: Date.now(), test: !!isTest(), a: owner(), paused: S.paused, gifts: 0, coins: 0, likes: 0, chats: 0, chatters: 0, peak: 0, battles: 0 }
+    if (!S.paused) push('sess_start', { ...base(), t: S.start })
+    keepS()
+  }
   // a LIVE left open by a crash: finish it with the last time it was seen, unless the same LIVE comes back
   const crashed = read('track-session.json', null)
-  if (crashed && crashed.room) {
+  // (only if it was being counted for the link this computer has now; a file from Bridge 3.3.0 has no owner and is this link's)
+  const crashedMine = crashed && crashed.room && (crashed.a === undefined ? !!creds : crashed.a === owner())
+  if (crashed && !crashedMine) { try { fs.unlinkSync(F('track-session.json')) } catch {} }
+  if (crashedMine) {
+    crashed.a = owner()
     if (Date.now() - crashed.last > 6 * 3600000) { S = crashed; end('recovered', crashed.last) }
     else { S = { ...crashed, paused: true }; endT = setTimeout(() => { endT = 0; end('recovered', S && S.last) }, GRACE) }
   }
@@ -125,10 +160,10 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
     const room = H(String(roomId)), test = !!isTest()
     if (S && S.room === room) { clearTimeout(endT); endT = 0; S.paused = false; return }       // same LIVE after a reconnect (or after a crash)
     if (S) end('new-live')
-    S = { room, start: Date.now(), last: Date.now(), test, a: acct(), gifts: 0, coins: 0, likes: 0, chats: 0, chatters: 0, peak: 0, battles: 0 }
+    S = { room, start: Date.now(), last: Date.now(), test, a: owner(), gifts: 0, coins: 0, likes: 0, chats: 0, chatters: 0, peak: 0, battles: 0 }
     chatters = new Set(); push('sess_start', { ...base(), t: S.start }); keepS()
   })
-  setInterval(safe(() => { if (!S || S.paused) return; S.last = Date.now(); push('sess_beat', { ...base(), n: counts(), tools }); keepS(); flush() }), BEAT)
+  timers.push(setInterval(safe(() => { if (!S || S.paused) return; S.last = Date.now(); push('sess_beat', { ...base(), n: counts(), tools }); keepS(); flush() }), BEAT))
   const event = safe(ev => {
     if (!S || !ev || ev.sim) return
     const t = ev.type
@@ -157,27 +192,28 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   push('start', { d: process.platform + ' ' + VERSION })
 
   // ---------- linking ----------
-  async function link(code) {
+  // link and unlink run one at a time, in the order they were asked for
+  let chain = Promise.resolve()
+  const oneAtATime = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p }
+  const link = code => oneAtATime(async () => {
     const name = (os.hostname() || 'My computer').replace(/\.local$/, '').slice(0, 40)
     const j = await rpc('bridge_pair', { p_code: String(code || ''), p_install: inst.id, p_name: name, p_platform: process.platform, p_version: VERSION })
     if (!j || !j.ok) return { ok: false, message: (j && j.message) || 'That code did not work' }
-    const prev = acct()
-    creds = { device_id: j.device_id, secret: j.secret, handle: j.handle, name, account: j.account || '' }
-    // moved to a different account: the old account's unsent events are dropped, and a LIVE in progress starts counting from zero for the new one
-    if (prev && prev !== creds.account) dropAccount(prev)
-    if (S && S.a && S.a !== creds.account) { chatters = new Set(); Object.assign(S, { start: Date.now(), gifts: 0, coins: 0, likes: 0, chats: 0, chatters: 0, peak: 0, battles: 0 }) }
-    if (S) { S.a = creds.account; keepS() }
-    const secure = saveCreds(creds); info = { handle: j.handle, name }; back = 0; nextTry = 0; lastErr = ''
+    const old = creds
+    const secure = setCreds({ device_id: j.device_id, secret: j.secret, handle: j.handle, name })
+    // the key this computer had before is given back (the server never removes another account's computer on our word)
+    if (old && old.device_id !== j.device_id) rpc('bridge_unlink', { p_device: old.device_id, p_secret: old.secret }).catch(() => {})
     flush(true)
     return { ok: true, handle: j.handle, name, secure }
-  }
-  async function unlink() {
-    const c = creds; dropAccount(acct()); creds = null; info = null; saveCreds(null)
-    if (S) { S.a = ''; keepS() }
+  })
+  const unlink = () => oneAtATime(async () => {
+    const c = creds
+    setCreds(null)
     if (c) { try { await rpc('bridge_unlink', { p_device: c.device_id, p_secret: c.secret }) } catch {} }
     return { ok: true }
-  }
+  })
+  const stop = () => { for (const t of timers) clearInterval(t); clearTimeout(endT); clearTimeout(saveT); write('track-queue.json', Q) }
   const status = () => ({ linked: !!creds, handle: info?.handle || '', name: info?.name || '', install: inst.id, queued: Q.length, lastSync, error: lastErr, live: !!S, lost, rejected: lastReject })
 
-  return { push, live, event, state, onSource, link, unlink, status, flush, _q: () => Q, _end: end }
+  return { push, live, event, state, onSource, link, unlink, status, flush, stop, _q: () => Q, _end: end }
 }

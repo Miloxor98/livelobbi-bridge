@@ -73,6 +73,7 @@ ok(!r2.ok && r2.error === 'wait', 'too many wrong tries from one install are slo
 r2 = (await q(`select public.bridge_pair($1, $2, 'Windows PC', 'win32', '3.3.0') v`, [pc4.code, 'aaaaaaaa-0000-0000-0000-000000000003']))[0].v
 ok(r2.ok, 'second computer links')
 const D2 = r2.device_id, S2 = r2.secret
+await as('service'); await db.exec(`update public.devices set created_at = now() - interval '1 hour'`); await as('anon')   // linked a while ago, so the LIVE below began after linking
 let tableRead = false; try { await q('select * from public.pair_codes') } catch { tableRead = true }
 ok(tableRead, 'anon cannot read codes')
 await as('authenticated', A)
@@ -97,17 +98,18 @@ s1 = await sync(D1, S1, [ev('start'), ev('conn_ok'), e1, b1])
 ok(s1.ok && s1.accepted === 4 && s1.handle === 'miloxor', 'sync accepted')
 s1 = await sync(D1, S1, [e1, b1])
 ok(s1.ok && s1.accepted === 0, 'repeated events ignored')
-// the second computer watching the same LIVE: counted once, biggest numbers kept
-await sync(D2, S2, [ev('sess_beat', { n: { gifts: 2, coins: 40, likes: 900, chats: 25, chatters: 10, peak: 100 }, tools: ['songs'] })])
+// the second computer watching the same LIVE: counted once
+// (it joined 30 seconds later, so it has seen a little less)
+await sync(D2, S2, [ev('sess_beat', { s: now - 30000, n: { gifts: 2, coins: 40, likes: 350, chats: 15, chatters: 8, peak: 100 }, tools: ['songs'] })])
 await as('service')
 let L = await q('select * from public.live_sessions')
 ok(L.length === 1, 'one session for two computers')
-ok(L[0].likes == 900 && L[0].coins == 50 && L[0].peak_viewers == 120 && L[0].devices.length === 2, 'max not sum ' + [L[0].likes, L[0].coins, L[0].peak_viewers, L[0].devices.length])
+ok(L[0].likes == 400 && L[0].coins == 50 && L[0].peak_viewers == 120 && L[0].devices.length === 2, 'two computers on one LIVE are counted once, not added up ' + [L[0].likes, L[0].coins, L[0].peak_viewers, L[0].devices.length])
 ok(L[0].tools.sort().join() === 'hangon,overlays,songs', 'tools merged, junk dropped')
 ok(L[0].live_beats === 3, 'live beats counted (start + 2 beats)')
 // replayed old heartbeats (offline queue) never count as live time
 await as('anon'); await sync(D1, S1, [{ ...ev('sess_beat', { n: { likes: 300 } }), t: now - 5 * 60000 }]); await as('service')
-L = await q('select live_beats, likes from public.live_sessions'); ok(L[0].live_beats === 3 && L[0].likes == 900, 'a replayed old heartbeat never counts as live time and never lowers totals')
+L = await q('select live_beats, likes from public.live_sessions'); ok(L[0].live_beats === 3 && L[0].likes == 400, 'a replayed old heartbeat never counts as live time and never lowers totals')
 // server-checked 15 minutes: fake the server clock by moving srv_first back, with few beats -> still not verified
 await db.exec(`update public.live_sessions set srv_first = srv_first - interval '20 minutes'`)
 ok((await q('select public.session_plausible(s) v from public.live_sessions s'))[0].v === false, 'needs real heartbeats across 15 minutes, not just two')

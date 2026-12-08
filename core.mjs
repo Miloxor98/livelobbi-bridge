@@ -102,8 +102,13 @@ function page() { return PAGE_HTML }
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://localhost')
   // the LiveLobbi website may ask this computer if the bridge is running
-  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
+  // Only LiveLobbi's own pages (and this computer's own Bridge pages) may talk to the Bridge from a browser. Any other website
+  // that happens to be open cannot read its answers, and cannot change anything (QA-023). Requests that do not come from a
+  // web page (no Origin: Stream Deck, the app's own windows) are not affected.
+  const origin = String(req.headers.origin || ''), trusted = !origin || ACC_ORIGIN.test(origin)
+  const cors = { 'Access-Control-Allow-Origin': origin && trusted ? origin : 'https://livelobbi.com', 'Vary': 'Origin', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !trusted) { res.writeHead(403, cors); return res.end() }
   // settings backup: every game's saved settings and layouts, kept on this computer so a cleared LIVE Studio or browser gets them back
   if (url.pathname === '/api/backup') {
     const u = clean(url.searchParams.get('u') || ''), f = u && path.join(HOME, 'backup', u + '.json')
@@ -199,7 +204,7 @@ const server = http.createServer((req, res) => {
 })
 
 // ---------- linked account: the dashboard (or this page) sends a one-time code ----------
-const ACC_ORIGIN = new RegExp('^(https://(www\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
+const ACC_ORIGIN = new RegExp('^(https://([a-z0-9-]+\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
 function account(url, req, res, cors) {
   const origin = String(req.headers.origin || '')
   if (origin && !ACC_ORIGIN.test(origin)) { res.writeHead(403, cors); return res.end() }
@@ -267,7 +272,9 @@ function cloudSend(ev) {
   try { room.send({ type: 'broadcast', event: 'm', payload: JSON.parse(JSON.stringify(ev, safe)) }) } catch {}
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  // a page from any other website may not send test events or commands into the stream (QA-023)
+  const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
   ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }))
   ws.on('message', raw => {
     try {

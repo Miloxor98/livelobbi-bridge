@@ -33,9 +33,11 @@ let test = false
 const T1 = makeTrack({ HOME: H1, VERSION: '3.3.0', isTest: () => test })
 await sleep(3500)
 ok((await db.query('select count(*)::int n from public.installs')).rows[0].n === 1, 'unlinked install says hello')
-ok(T1.status().queued >= 1, 'events before linking wait in the queue')
+ok(T1.status().queued === 0, 'nothing is queued before an account is linked')
 let r = await T1.link('bad-code'); ok(!r.ok, 'bad code refused')
 r = await T1.link(await code()); ok(r.ok && r.handle === 'miloxor', 'linked')
+const backdate = () => db.exec(`update public.devices set created_at = now() - interval '1 hour' where created_at > now() - interval '1 hour'`)
+await backdate()
 const st = fs.statSync(path.join(H1, 'device.json')); ok((st.mode & 0o777) === 0o600, 'key file private (0600) when no OS storage')
 // a LIVE
 T1.state('live'); T1.live('7391234567890', 'miloxor')
@@ -45,7 +47,7 @@ await sleep(800); await T1.flush(true)
 let L = (await db.query('select * from public.live_sessions')).rows
 ok(L.length === 1 && L[0].chats == 30 && L[0].chatters == 7 && L[0].coins == 50 && L[0].peak_viewers == 88, 'session counts arrive ' + [L[0]?.chats, L[0]?.chatters, L[0]?.coins, L[0]?.peak_viewers])
 ok(typeof lastBody.p_now === 'number' && lastBody.p_events.every(e => !('a' in e) && !('tries' in e)), 'the Bridge sends its clock and no internal fields')
-const blob = JSON.stringify((await db.query('select * from public.app_events')).rows) + JSON.stringify(L) + fs.readFileSync(path.join(H1, 'track-queue.json'), 'utf8')
+const blob = JSON.stringify((await db.query('select * from public.app_events')).rows) + JSON.stringify(L) + JSON.stringify(T1._q())
 ok(!/secret chat text|"v1"|"v3"/.test(blob), 'no chat text or viewer ids leave the computer')
 // outage: queue grows and is kept on disk, then catches up with no duplicates
 down = true
@@ -61,10 +63,11 @@ const evs = (await db.query('select count(*)::int n, count(distinct id)::int d f
 L = (await db.query('select likes from public.live_sessions')).rows; ok(L[0].likes == 250, 'counts correct after outage (' + L[0].likes + ')')
 // a second computer on the same account watching the same LIVE
 const T2 = makeTrack({ HOME: H2, VERSION: '3.3.0', isTest: () => false })
-r = await T2.link(await code()); ok(r.ok, 'second computer linked')
-T2.state('live'); T2.live('7391234567890', 'miloxor'); T2.event({ type: 'like', count: 100 }); await sleep(400); await T2.flush(true)
+r = await T2.link(await code()); ok(r.ok, 'second computer linked'); await backdate()
+// both computers are connected to the same LIVE, so both see the same 100 likes
+T2.state('live'); T2.live('7391234567890', 'miloxor'); await sleep(350); T1.event({ type: 'like', count: 100 }); T2.event({ type: 'like', count: 100 }); await sleep(700); await T1.flush(true); await T2.flush(true)
 L = (await db.query('select devices, likes from public.live_sessions')).rows
-ok(L.length === 1 && L[0].devices.length === 2 && L[0].likes == 250, 'same LIVE from two computers counted once')
+ok(L.length === 1 && L[0].devices.length === 2 && L[0].likes == 350, 'same LIVE from two computers: what both saw is counted once (250 before the second joined + 100 = ' + L[0].likes + ')')
 // crash: a new Bridge process starts on the same computer while the LIVE was open
 const T1b = makeTrack({ HOME: H1, VERSION: '3.3.0', isTest: () => false })
 T1b.state('live'); T1b.live('7391234567890', 'miloxor'); await sleep(700); await T1b.flush(true)
@@ -88,13 +91,13 @@ ok(L[0].n === 0 && te >= 1, 'Test mode is kept as test events and never becomes 
 // a temporary database problem: the event is kept and sent again, stored once
 const lk = await x.api(); await x.as(lk, 'service_role'); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions for update`)
 const rh7 = crypto.createHash('sha256').update('ll:7391234567890').digest('hex').slice(0, 32)
-lockTimeout = 300; T2.event({ type: 'like', count: 7 })
+lockTimeout = 300; T2.event({ type: 'like', count: 7 }); T1b.event({ type: 'like', count: 7 })
 let held = null; for (let i = 0; i < 30 && !held; i++) { await T2.flush(true); await sleep(100); const s2 = T2.status(); if (/retrying/.test(s2.error)) held = s2 }
 ok(held && held.queued >= 1, 'a "retry" answer keeps the event (' + (held ? held.queued + ' waiting: ' + held.error : 'never saw a retry') + ')')
 await lk.query('rollback'); lockTimeout = 0
 let seen = 0; for (let i = 0; i < 30; i++) { await T2.flush(true); await sleep(100); seen = (await db.query(`select r.n[3]::int v from public.live_session_runs r join public.live_sessions s on s.id = r.session_id where s.room_hash = $1 order by r.first_t desc limit 1`, [rh7])).rows[0].v; if (seen >= 107) break }
 ok(seen === 107 && T2.status().lost === 0, 'sent again once the problem clears: that computer\'s total moves 100 -> 107, nothing lost (' + seen + ')')
-ok(+(await db.query(`select likes from public.live_sessions where room_hash = $1`, [rh7])).rows[0].likes === 250, 'two computers on the same LIVE in the same minute still count once (250)')
+ok(+(await db.query(`select likes from public.live_sessions where room_hash = $1`, [rh7])).rows[0].likes === 357, 'and the 7 likes both computers saw are counted once (357)')
 const dup = (await db.query('select count(*)::int n, count(distinct id)::int d from public.app_events')).rows[0]; ok(dup.n === dup.d, 'still no duplicates after retries')
 // corrupted files on disk don't break anything
 const H4 = fs.mkdtempSync(path.join(os.tmpdir(), 'llh4-')); fs.writeFileSync(path.join(H4, 'track-queue.json'), '{{{nope'); fs.writeFileSync(path.join(H4, 'install.json'), 'garbage'); fs.writeFileSync(path.join(H4, 'track-session.json'), '[1,2')

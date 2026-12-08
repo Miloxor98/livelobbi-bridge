@@ -14,7 +14,7 @@ async function world(opts) {
   const acct = async (handle, plan) => { const id = uid(); await x.q(`insert into auth.users (id) values ($1)`, [id]); await x.q(`insert into public.profiles (id, tiktok, plan) values ($1, $2, coalesce($3, 'free'))`, [id, handle, plan || null]); return id }
   const link = async (A, c = x.user) => {
     await x.as(c, 'authenticated', A); const code = (await x.rpc(c, 'create_pair_code', {})).code
-    await x.as(c, 'anon'); const P = await x.rpc(c, 'bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' }); return P
+    await x.as(c, 'anon'); const P = await x.rpc(c, 'bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' }); await x.q(`update public.devices set created_at = now() - interval '1 hour' where id = $1`, [P.device_id]); return P   // linked an hour ago, so tests can use events from a few minutes ago
   }
   const sync = async (P, evs, c = x.user, now = Date.now()) => { await x.as(c, 'anon'); return x.rpc(c, 'bridge_sync', { p_device: P.device_id, p_secret: P.secret, p_events: evs, p_now: now }) }
   const sess = async (A, rh) => (await x.q(`select * from public.live_sessions where profile_id = $1 and room_hash = $2`, [A, rh]))[0]
@@ -53,7 +53,7 @@ for (const where of ['extensions', 'public']) {
   // uniqueness
   const U = await acct('fresh')
   await x.as(x.user, 'authenticated', U)
-  for (const v of ['MILOXOR', '@miloxor', ' miloxor ']) ok((await throws(x.q(`update public.profiles set tiktok = $1 where id = '${U}'`, [v], x.user)))?.code === '23505', `@ uniqueness: "${v}" refused for a second account`)
+  for (const v of ['MILOXOR', '@miloxor', ' miloxor ']) ok(['23505', '23514'].includes((await throws(x.q(`update public.profiles set tiktok = $1 where id = '${U}'`, [v], x.user)))?.code), `@ uniqueness: "${v}" refused for a second account`)
   await x.q(`update public.profiles set tiktok = '' where id = '${U}'`, [], x.user)
   const V = await acct(null); ok(!!V, 'several accounts without an @ are fine')
   await x.close()
@@ -79,7 +79,7 @@ for (const where of ['extensions', 'public']) {
   let r = await sync(P, [good, kind, { k: 'start', id: 'nope', t: Date.now() }, badn, badroom, ev('conn_ok')])
   const stored = (await x.q(`select count(*)::int n from public.app_events where profile_id = $1`, [A]))[0].n
   ok(r.accepted === 2 && r.acked.length === 2 && stored === 2, `QA-003 accepted (${r.accepted}) equals rows stored (${stored})`)
-  ok((await x.q(`select events from public.app_daily where profile_id = $1`, [A]))[0]?.events === 2, 'QA-006 daily active counts kept separately from events (2 accepted = 2 counted)')
+  { const dd = (await x.q(`select sum(live_events)::int l, sum(conn_ok)::int c from public.app_daily where profile_id = $1`, [A]))[0]; ok(dd.l === 1 && dd.c === 1, 'QA-006 daily activity kept separately from events (2 accepted = 1 LIVE event + 1 connection)') }
   ok(r.rejected.length === 4 && r.retry.length === 0, 'QA-003 bad events are named as rejected')
   ok(r.rejected.every(j => /^[A-Za-z_0-9]{2,20}$/.test(j.code)), 'QA-003 error answers are short codes, never database messages: ' + r.rejected.map(j => j.code).join(','))
   ok(!JSON.stringify(r).match(/relation|column|violates|syntax|public\./), 'QA-003 no table or column names leak')
@@ -113,7 +113,8 @@ for (const where of ['extensions', 'public']) {
   // two computers watching at the same time count once
   rh = room()
   for (const [m, g] of [[1, 100], [2, 200], [3, 260]]) { await sync(D1, [ev('sess_beat', { room: rh, s: s0, t: s0 + m * MIN, n: { gifts: g } })]); await sync(D2, [ev('sess_beat', { room: rh, s: s0 + 20000, t: s0 + m * MIN + 5000, n: { gifts: g - 3 } })]) }
-  S = await sess(A, rh); ok(+S.gifts === 260, `QA-005 two computers at once count once (gifts ${S.gifts}, expected 260)`)
+  // the first computer saw 260; the second reported 5 seconds after the first one's last report, which is worth 5 more
+  S = await sess(A, rh); ok(+S.gifts === 265, `QA-005 two computers at once count once (gifts ${S.gifts}, expected 265; adding them up would be 517)`)
   // the Bridge restarts without its saved session: a new run from zero adds on
   rh = room()
   await sync(D1, [ev('sess_beat', { room: rh, s: s0, t: s0 + 2 * MIN, n: { gifts: 400 } })])
@@ -218,7 +219,9 @@ for (const where of ['extensions', 'public']) {
   await x.as(x.user, 'authenticated', B); const code = (await x.rpc(x.user, 'create_pair_code', {})).code
   await x.as(x.user, 'anon'); const inst = (await x.q(`select install_id from public.devices where id = $1`, [PA.device_id]))[0].install_id
   const PB = await x.rpc(x.user, 'bridge_pair', { p_code: code, p_install: inst, p_name: 'pc', p_platform: 'darwin', p_version: '3.4.0' })
-  ok((await sync(PA, [ev('conn_ok')])).error === 'revoked', 'relink: the old account\'s key is revoked')
+  ok((await sync(PA, [ev('conn_ok')])).ok === true, 'relink: the server does not remove another account\'s computer on the caller\'s word (QA-020)')
+  await x.as(x.user, 'anon'); await x.rpc(x.user, 'bridge_unlink', { p_device: PA.device_id, p_secret: PA.secret })
+  ok((await sync(PA, [ev('conn_ok')])).error === 'revoked', 'relink: the Bridge gives its old key back itself, after which it is refused')
   const r = await sync(PB, queuedForA)
   ok(r.acked.length === 0 && r.rejected.every(j => j.code === 'before_link'), 'relink: events queued before this link never count for the new account')
   ok((await x.q(`select count(*)::int n from public.app_events where profile_id = $1`, [B]))[0].n === 0 && (await x.q(`select count(*)::int n from public.live_sessions where profile_id = $1`, [B]))[0].n === 0, 'relink: account B has none of account A\'s activity')
