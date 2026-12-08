@@ -5,6 +5,8 @@ import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os';
 import WebSocket from 'ws'
 import { tally } from './pg.mjs'
 const T = tally('local-api'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
+// These tests send requests to port 8787. If anything already answers there (the real Bridge, or one a test left running), stop before sending a thing.
+if (await fetch('http://127.0.0.1:8787/api/state', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) { console.log('  FAIL port 8787 is free for this test (another Bridge is running: close it and run again)'); console.log('local-api: passed 0, failed 1'); process.exit(1) }
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llb-')), PORT = 8787, base = 'http://localhost:' + PORT
 let bridgeErr = ''
 const p = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: 'http://127.0.0.1:9' }, stdio: 'ignore' })

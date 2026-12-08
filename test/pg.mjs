@@ -15,7 +15,8 @@ const BIN = process.env.LL_PG_BIN || ['/usr/lib/postgresql/17/bin', '/usr/lib/po
 const root = process.getuid && process.getuid() === 0
 const sh = c => execSync(root ? `runuser -u postgres -- ${c}` : c, { stdio: 'pipe' }).toString()
 
-let server = null
+let server = null, cronOn = false
+export const hasCron = () => cronOn
 export async function startServer() {
   if (server) return server
   if (!BIN) throw new Error('PostgreSQL not found. Install PostgreSQL 15+ or set LL_PG_BIN.')
@@ -99,7 +100,9 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   await su.query(setup)
   if (realtime === 'open') await su.query(`drop event trigger zz_supautils_start; drop event trigger zz_supautils_end; drop function zz_harness.zz_supautils_start(); drop function zz_harness.zz_supautils_end(); drop table realtime.messages; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now()); alter table realtime.messages owner to postgres; alter sequence realtime.messages_id_seq owner to postgres; grant select, insert on realtime.messages to anon, authenticated, service_role; grant usage on sequence realtime.messages_id_seq to anon, authenticated; alter schema realtime owner to postgres`)
   await su.query(`alter database ${db} set search_path = "$user", public, extensions; grant all on database ${db} to postgres`)
-  if (db === 'postgres') await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`)
+  // pg_cron is a separate package (Homebrew's PostgreSQL does not include it): load it only where it exists, and say so
+  if (db === 'postgres') { cronOn = (await su.query(`select 1 from pg_available_extensions where name = 'pg_cron'`)).rows.length > 0
+    if (cronOn) await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`) }
   await su.end()
   const admin = await conn(db, 'postgres')   // the Supabase SQL Editor
   // like the SQL Editor: a script that fails is rolled back and the connection is usable again
@@ -124,7 +127,7 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   }
 }
 export function tally(label) {
-  let pass = 0, fail = 0
-  return { ok: (c, m) => { if (c) pass++; else { fail++; console.log('  FAIL', m) } }, done: () => { console.log(`${label}: passed ${pass}, failed ${fail}`); return { pass, fail } } }
+  let pass = 0, fail = 0, skipped = 0
+  return { ok: (c, m) => { if (c) pass++; else { fail++; console.log('  FAIL', m) } }, skip: m => { skipped++; console.log('  SKIP', m) }, done: () => { console.log(`${label}: passed ${pass}, failed ${fail}` + (skipped ? `, skipped ${skipped}` : '')); return { pass, fail, skipped } } }
 }
 export async function throws(p) { try { await p; return null } catch (e) { return e } }

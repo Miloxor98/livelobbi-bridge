@@ -249,7 +249,8 @@ function listenAll() {
   for (const x of [...lanSrv, v6Srv]) { try { x && x.close() } catch {} } lanSrv = []; v6Srv = null
   // extra doors into the same server: this computer over IPv6, and (only when turned on) the network
   // closing a door also cuts the connections that came through it (so turning the network off, or making a new key, takes effect at once)
-  const door = (host) => { const socks = new Set(), d = net.createServer(sock => { socks.add(sock); sock.on('close', () => socks.delete(sock)); server.emit('connection', sock) }); d.on('error', () => {}); d.listen(PORT, host); const end = d.close.bind(d); d.close = () => { for (const k of socks) { try { k.destroy() } catch {} } end() }; return d }
+  // closing a door: end() first, so the answer being sent through it still arrives (macOS loopback dropped it); the connection is gone within 100 ms
+  const door = (host) => { const socks = new Set(), d = net.createServer(sock => { socks.add(sock); sock.on('close', () => socks.delete(sock)); server.emit('connection', sock) }); d.on('error', () => {}); d.listen(PORT, host); const end = d.close.bind(d); d.close = () => { for (const k of socks) { try { k.end(); setTimeout(() => { try { k.destroy() } catch {} }, 100).unref() } catch {} } end() }; return d }
   v6Srv = door('::1')
   if (on) lanSrv = lanAddrs().map(a => door(a))
 }

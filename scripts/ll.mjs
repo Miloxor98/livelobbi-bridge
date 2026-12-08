@@ -119,10 +119,10 @@ async function runLocal(name, stamp) {
   const nonet = S.logFile(`${stamp}-${name}.nonet`), env = { ...process.env, LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}), NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --import=' + pathToFileURL(path.join(BRIDGE, 'test', 'no-net.mjs')).href).trim(), LL_NONET_LOG: nonet }
   const r = await new Promise(res => { let o = ''; const p = spawn(process.execPath, [path.join(BRIDGE, 'test', name + '.mjs')], { cwd: BRIDGE, env }); const t = setTimeout(() => { o += '\nTIMED OUT after 15 minutes'; p.kill('SIGKILL') }, 900000); p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('exit', code => { clearTimeout(t); res({ code, o }) }) })
   fs.writeFileSync(S.logFile(`${stamp}-${name}.log`), secrets.scrub(r.o))
-  const m = [...r.o.matchAll(/passed (\d+), failed (\d+)/g)].pop(), fails = r.o.split('\n').filter(l => /^\s*FAIL\b/.test(l)).map(l => secrets.scrub(l.trim().replace(/^FAIL\s*/, '')).slice(0, 260))
+  const m = [...r.o.matchAll(/passed (\d+), failed (\d+)(?:, skipped (\d+))?/g)].pop(), fails = r.o.split('\n').filter(l => /^\s*FAIL\b/.test(l)).map(l => secrets.scrub(l.trim().replace(/^FAIL\s*/, '')).slice(0, 260))
   let refusedHosts = []; try { refusedHosts = [...new Set(fs.readFileSync(nonet, 'utf8').split('\n').filter(Boolean))].slice(0, 6) } catch {}
   if (!m) return { name, where: 'local', pass: 0, fail: 1, fails: ['did not finish: ' + secrets.scrub(r.o.trim().split('\n').slice(-2).join(' / ')).slice(0, 240)] }
-  return { name, where: 'local', pass: +m[1], fail: +m[2] + (r.code && !+m[2] ? 1 : 0), fails: fails.length ? fails : (r.code ? ['exit code ' + r.code] : []), ...(refusedHosts.length ? { outside: refusedHosts } : {}) }
+  return { name, where: 'local', pass: +m[1], fail: +m[2] + (r.code && !+m[2] ? 1 : 0), skip: +(m[3] || 0), fails: fails.length ? fails : (r.code ? ['exit code ' + r.code] : []), ...(refusedHosts.length ? { outside: refusedHosts } : {}) }
 }
 async function check(args) {
   const mode = ['quick', 'local', 'hosted', 'full', 'suite'].includes(args[0]) ? args[0] : 'quick', nightly = args.includes('--nightly'), startedAt = Date.now(), stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12)
