@@ -53,9 +53,10 @@ export function audit(root, name, slug) {
 }
 
 // What a deploy key can and cannot WRITE to. A dry-run push contacts GitHub and checks the key's write access, and sends
-// nothing. (Reading proves nothing: any key can read a public repository.) `ls(url, name, cwd)` returns { ok, text }.
+// nothing. (Reading proves nothing: any key can read a public repository.) --no-verify skips our own pre-push check, so a
+// refusal here always comes from GitHub, never from the local guard (which would otherwise fake the cross-repository proof). `ls(url, name, cwd)` returns { ok, text }.
 export function lsRemote(url, name, cwd) {
-  try { execFileSync('git', ['push', '--dry-run', url, 'HEAD:refs/heads/ll-write-probe'], { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, env: { ...process.env, GIT_SSH_COMMAND: sshCommand(keyFile(name)), GIT_TERMINAL_PROMPT: '0' } }); return { ok: true, text: '' } }
+  try { execFileSync('git', ['push', '--dry-run', '--no-verify', url, 'HEAD:refs/heads/qa/ll-write-probe'], { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, env: { ...process.env, GIT_SSH_COMMAND: sshCommand(keyFile(name)), GIT_TERMINAL_PROMPT: '0' } }); return { ok: true, text: '' } }
   catch (e) { return { ok: false, text: String(e.stderr || '') + String(e.stdout || '') + String(e.message || '') } }
 }
 export function reach(name, slug, others = [], ls = lsRemote, cwd) {

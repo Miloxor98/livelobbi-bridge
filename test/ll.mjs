@@ -192,6 +192,7 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   const r1 = remotes.reach('site', 'o/site', ['o/site', 'o/bridge'], lsFor(['git@github.com:o/site.git'])), r2 = remotes.reach('site', 'o/site', ['o/bridge'], lsFor(['git@github.com:o/site.git', 'git@github.com:o/bridge.git']))
   const r3 = remotes.reach('site', 'o/site', ['o/bridge'], lsFor([], 'ssh: Could not resolve hostname github.com')), r4 = remotes.reach('site', 'o/site', ['o/bridge'], lsFor([]))
   ok(r1.proven && r1.others.length === 1 && r1.others[0].result === 'denied' && !r2.proven && r2.others[0].result === 'REACHABLE' && !r3.proven && r3.own === 'unknown' && !r4.proven && r4.own === 'refused', 'the reach proof: proven only when the key works on its own repository and is refused by the other; a reachable other repository, an offline Mac and a missing key are each reported as not proven, never as proven')
+  { const probe = remotes.lsRemote(bare2, 'site', wc), sent = sh(bare2, 'for-each-ref').stdout.includes('ll-write-probe'); ok(probe.ok && !sent, 'the write probe is not blocked by the local pre-push check (which would fake a refusal, or fake the cross-repository proof) and sends nothing') }
   // 10d. reading GitHub's protection with a read-only token (a fake GitHub on this machine)
   let mode = 'enforced', seen = []
   const prot = { enforce_admins: { enabled: true }, required_pull_request_reviews: { required_approving_review_count: 0 }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false } }
