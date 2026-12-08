@@ -89,7 +89,7 @@ L = (await db.query(`select count(*)::int n from public.live_sessions where room
 const te = (await db.query(`select count(*)::int n from public.app_events where test`)).rows[0].n
 ok(L[0].n === 0 && te >= 1, 'Test mode is kept as test events and never becomes a LIVE')
 // a temporary database problem: the event is kept and sent again, stored once
-const lk = await x.api(); await x.as(lk, 'service_role'); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions for update`)
+const lk = await x.locker(); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions for update`)
 const rh7 = crypto.createHash('sha256').update('ll:7391234567890').digest('hex').slice(0, 32)
 lockTimeout = 300; T2.event({ type: 'like', count: 7 }); T1b.event({ type: 'like', count: 7 })
 let held = null; for (let i = 0; i < 30 && !held; i++) { await T2.flush(true); await sleep(100); const s2 = T2.status(); if (/retrying/.test(s2.error)) held = s2 }

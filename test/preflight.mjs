@@ -1,10 +1,12 @@
 // The two read-only preflight scripts, on databases that lack the things they look at (QA: preflight failed in production on a
 // missing public.tts_usage). Each scenario is a fresh PostgreSQL set up like hosted Supabase, then damaged on purpose.
 import fs from 'fs'
+import { execFileSync } from 'child_process'
 import { makeDb, conn, SITE as R, tally } from './pg.mjs'
 const T = tally('preflight'), ok = T.ok
 const PRE = fs.readFileSync(R + 'supabase/preflight.sql', 'utf8'), SEC = fs.readFileSync(R + 'supabase/preflight-security.sql', 'utf8')
-const OLD_SEC = fs.readFileSync('/tmp/old-preflight-security.sql', 'utf8')
+// the script as it was when it failed in production (site repo commit 8cc97a0, before the fix)
+const OLD_SEC = execFileSync('git', ['-C', R, 'show', '8cc97a0:supabase/preflight-security.sql'], { encoding: 'utf8' })
 const U = '11111111-1111-1111-1111-111111111111', V = '22222222-2222-2222-2222-222222222222', W = '33333333-3333-3333-3333-333333333333'
 // run a script inside a READ ONLY transaction (so any write, even to a temp table, fails), return every result set
 async function ro(x, text) {

@@ -65,12 +65,16 @@ alter default privileges for role postgres in schema public grant execute on fun
 let dbn = 0
 // a fresh database. migration: false | true | a path to a migration file. pgcryptoIn: 'extensions' (hosted Supabase) or 'public'
 export const RELAY_SECRET = 'test-relay-secret-0123456789abcdef0123456789abcdef'
-export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name, security = false } = {}) {
+// defaultGrants: false reproduces a newly created hosted project that no longer hands anon / authenticated / service_role every new
+// table and sequence by default (the Data API only reaches what a script grants explicitly). LL_NO_DEFAULT_GRANTS=1 does it for any test.
+export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name, security = false, defaultGrants = process.env.LL_NO_DEFAULT_GRANTS !== '1' } = {}) {
   await startServer()
   const db = name || `t${process.pid}_${++dbn}`
   if (!name) { const a = await conn('postgres', 'supabase_admin'); await a.query(`create database ${db}`); await a.end() }
   const su = await conn(db, 'supabase_admin')
-  await su.query(SETUP.replace('create extension pgcrypto with schema extensions', `create extension pgcrypto with schema ${pgcryptoIn}`))
+  let setup = SETUP.replace('create extension pgcrypto with schema extensions', `create extension pgcrypto with schema ${pgcryptoIn}`)
+  if (!defaultGrants) setup = setup.split('\n').filter(l => !/^alter default privileges for role postgres in schema public grant (all on tables|all on sequences)/.test(l)).join('\n')
+  await su.query(setup)
   await su.query(`alter database ${db} set search_path = "$user", public, extensions; grant all on database ${db} to postgres`)
   if (db === 'postgres') await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`)
   await su.end()
@@ -88,6 +92,8 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   const user = await api()
   return {
     db, admin, user, api, as, run, sql,
+    // a connection that holds row locks for lock-timeout tests: the table owner, since the API roles are not meant to touch these tables directly
+    locker: async () => { const c = await conn(db, 'postgres'); clients.push(c); return c },
     q: async (s, p, c = admin) => (await c.query(s, p)).rows,
     rpc: async (c, fn, args) => { const k = Object.keys(args); return (await c.query(`select public.${fn}(${k.map((x, i) => x + ' => $' + (i + 1)).join(',')}) v`, k.map(x => args[x] !== null && typeof args[x] === 'object' ? JSON.stringify(args[x]) : args[x]))).rows[0].v },
     close: async () => { for (const c of clients) await c.end().catch(() => {}); await admin.end().catch(() => {}) }

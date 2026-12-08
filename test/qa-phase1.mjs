@@ -46,9 +46,9 @@ for (const where of ['extensions', 'public']) {
   const adm = await x.q(`select id from public.profiles where is_admin`)
   ok(adm.length === 1 && adm[0].id === M, 'QA-001 admin-grant makes exactly that account admin, whatever its @')
   ok((await x.q(`select count(*)::int n from public.admin_audit where action = 'admin_grant' and target = '${M}'`))[0].n === 1, 'QA-001 the grant is in the audit log')
-  await x.as(x.user, 'authenticated', O); await x.q(`update public.profiles set is_admin = true where id = '${O}'`, [], x.user)
+  await x.as(x.user, 'authenticated', O); await x.q(`update public.profiles set is_admin = true where id = '${O}'`, [], x.user).catch(e => { if (e.code !== '42501') throw e })
   ok(!(await x.q(`select is_admin from public.profiles where id = '${O}'`))[0].is_admin, 'QA-001 nobody can make themselves admin (keep_plan)')
-  await x.as(x.user, 'anon'); await x.q(`update public.profiles set is_admin = true`, [], x.user)
+  await x.as(x.user, 'anon'); await x.q(`update public.profiles set is_admin = true`, [], x.user).catch(e => { if (e.code !== '42501') throw e })
   ok((await x.q(`select count(*)::int n from public.profiles where is_admin`))[0].n === 1, 'QA-001 signed-out callers cannot change profiles')
   // uniqueness
   const U = await acct('fresh')
@@ -84,7 +84,7 @@ for (const where of ['extensions', 'public']) {
   ok(r.rejected.every(j => /^[A-Za-z_0-9]{2,20}$/.test(j.code)), 'QA-003 error answers are short codes, never database messages: ' + r.rejected.map(j => j.code).join(','))
   ok(!JSON.stringify(r).match(/relation|column|violates|syntax|public\./), 'QA-003 no table or column names leak')
   // a temporary failure: another connection holds the LIVE row; this event must come back as retry, store nothing, and work later
-  const lockC = await x.api(); await x.as(lockC, 'service_role'); await lockC.query('begin'); await lockC.query(`select 1 from public.live_sessions where room_hash = $1 for update`, [rh])
+  const lockC = await x.locker(); await lockC.query('begin'); await lockC.query(`select 1 from public.live_sessions where room_hash = $1 for update`, [rh])
   const slow = await x.api(); await slow.query(`set lock_timeout = '300ms'`)
   const beat = ev('sess_beat', { room: rh, s, n: { gifts: 7 } })
   r = await sync(P, [beat, ev('conn_ok')], slow)

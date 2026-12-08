@@ -39,7 +39,7 @@ await as('authenticated', C); await db.exec(`update public.profiles set tiktok =
 ok(await prem('zay.live') === true && await prem('zay') === false, 'membership follows the account, not the @')
 // people cannot make themselves admin, paid or give themselves memberships
 await as('authenticated', C)
-await db.exec(`update public.profiles set is_admin = true, plan = 'pro' where id = '${C}'`)
+await db.exec(`update public.profiles set is_admin = true, plan = 'pro' where id = '${C}'`).catch(e => { if (e.code !== '42501') throw e })
 let denied = false; try { await db.exec(`insert into public.entitlements (profile_id, kind) values ('${C}','ai_voices')`) } catch { denied = true }
 ok(denied, 'cannot grant self a membership')
 const acc = (await q('select public.my_access() v'))[0].v

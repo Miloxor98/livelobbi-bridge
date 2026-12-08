@@ -112,7 +112,7 @@ r = await anon('key_access', { p_key: Avv.key }); ok(r.caps.includes('voice') &&
 
 // ---------- TikTok @ ownership (QA-008) ----------
 const ADM = await acct('boss'); await x.q(`update public.profiles set is_admin = true where id = $1`, [ADM])
-await asUser(B); await x.q(`update public.profiles set tiktok_verified_at = now(), tiktok_verified_by = id where id = $1`, [B], x.user)
+await asUser(B); await x.q(`update public.profiles set tiktok_verified_at = now(), tiktok_verified_by = id where id = $1`, [B], x.user).catch(e => { if (e.code !== '42501') throw e })
 ok((await x.q(`select tiktok_verified_at v from public.profiles where id = $1`, [B]))[0].v === null, 'nobody can mark their own @ as verified')
 ok((await throws(x.rpc(x.user, 'admin_verify_handle', { p_profile: B, p_on: true })))?.code === '42501', 'only an admin can verify an @')
 await asUser(ADM); ok(await x.rpc(x.user, 'admin_verify_handle', { p_profile: B, p_on: true }) === true && (await anon('key_access', { p_key: Bc.key })).verified === true, 'an admin verifies an @')
@@ -279,7 +279,7 @@ await asUser(B); await x.q(`update public.profiles set tiktok = 'bravo3' where i
   ok(await cnt('access_keys_') === keysBefore && (await x.q(`select to_regclass('public.access_keys') t`))[0].t === null, 'removal archives every private link first')
   await asAnon(); ok(await x.rpc(x.user, 'has_premium', { handle: 'alpha' }) === true && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 0, 'after removal the old lookups answer again (even if the lockdown had been run) and the relay rules are gone')
   ok(usage === 0 || (await x.q(`select coalesce(sum(chars), 0)::int n from public.tts_usage t join public.profiles p on public.norm_handle(p.tiktok) = t.handle`))[0].n >= usage, 'voice usage counted per account is written back under the current @, so the month\'s count survives')
-  await asUser(B); await x.q(`update public.profiles set relay = 'local' where id = $1`, [B], x.user); await x.q(`update public.profiles set is_admin = true where id = $1`, [B], x.user)
+  await asUser(B); await x.q(`update public.profiles set relay = 'local' where id = $1`, [B], x.user); await x.q(`update public.profiles set is_admin = true where id = $1`, [B], x.user).catch(e => { if (e.code !== '42501') throw e })
   ok((await x.q(`select is_admin from public.profiles where id = $1`, [B]))[0].is_admin === false, 'the profile guard still works after removal')
   await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
   ok((await x.q(`select count(*)::int n from public.access_keys`))[0].n === 0 && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 2, 'and the security migration can be run again afterwards')

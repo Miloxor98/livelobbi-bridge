@@ -131,7 +131,7 @@ const coins = async who => +(await x.q(`select coalesce(sum(coins), 0) c from pu
 {
   const D = await link(A), rh = room(), s = Date.now() - 5 * MIN
   await sync(D, [ev('sess_start', { room: rh, s, t: s })], null)
-  const lk = await x.api(); await x.as(lk, 'service_role'); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions where room_hash = $1 for update`, [rh])
+  const lk = await x.locker(); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions where room_hash = $1 for update`, [rh])
   const slow = await x.api(); await x.as(slow, 'anon'); await slow.query(`set lock_timeout = '300ms'`)
   const beat = ev('sess_beat', { room: rh, s, n: { likes: 7 } })
   const r = await x.rpc(slow, 'bridge_sync', { p_device: D.device_id, p_secret: D.secret, p_events: [ev('conn_ok'), beat] })

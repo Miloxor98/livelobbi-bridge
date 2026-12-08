@@ -30,7 +30,7 @@ const gift = (b, c) => b.call('event', { type: 'gift', count: 1, coins: c })
   ok(r.ok && await until(async () => await sum(A) === 100, 6000), `3.3.0 links and its LIVE counts arrive (coins ${await sum(A)})`)
   ok(await until(async () => (await b.call('status')).queued === 0, 4000), '3.3.0 empties its queue')
   // 2. a temporary database problem while 3.3.0 is sending: it must keep the batch, not lose it
-  const lk = await x.api(); await x.as(lk, 'service_role'); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions where profile_id = $1 for update`, [A])
+  const lk = await x.locker(); await lk.query('begin'); await lk.query(`select 1 from public.live_sessions where profile_id = $1 for update`, [A])
   api.lockTimeout = 250; await b.call('event', { type: 'like', count: 70 }); await sleep(1500)   // several heartbeats hit the lock
   await lk.query('rollback'); api.lockTimeout = 0
   const got = await until(async () => await sum(A, 'likes') === 70, 45000, 500)   // 3.3.0 waits 20 seconds before it tries again
