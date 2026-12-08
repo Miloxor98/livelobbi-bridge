@@ -14,6 +14,11 @@ while read local_ref local_sha remote_ref remote_sha; do
       echo "Push refused: $remote_ref is changed only by a pull request the founder approves on GitHub." >&2
       exit 1 ;;
   esac
+  case "$remote_ref" in
+    refs/heads/qa/*) ;;
+    *) echo "Push refused: work is pushed only to review branches (qa/...), not to $remote_ref." >&2
+       exit 1 ;;
+  esac
   if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
     echo "Push refused: deleting a branch on GitHub is the founder's." >&2
     exit 1

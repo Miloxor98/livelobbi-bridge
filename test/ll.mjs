@@ -168,8 +168,8 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   fs.writeFileSync(path.join(wc, 'a.txt'), 'a'); sh(wc, 'add', '.'); sh(wc, 'commit', '-q', '-m', 'a'); sh(wc, 'remote', 'add', 'origin', bare1); sh(wc, 'remote', 'add', 'other', bare2)
   fs.copyFileSync(path.join(LLD, 'githooks', 'pre-push'), path.join(wc, '.git', 'hooks', 'pre-push')); fs.chmodSync(path.join(wc, '.git', 'hooks', 'pre-push'), 0o755)
   const before = sh(wc, 'push', 'other', 'qa/x'); sh(wc, 'config', 'll.allowedRemote', bare1)
-  const toOwn = sh(wc, 'push', 'origin', 'qa/x'), toOther = sh(wc, 'push', 'other', 'qa/x:qa/y'), toMain = sh(wc, 'push', 'origin', 'qa/x:main')
-  ok(before.status === 0 && toOwn.status === 0 && toOther.status !== 0 && /only to its own repository/.test(toOther.stderr) && toMain.status !== 0 && !fs.existsSync(path.join(bare2, 'refs/heads/qa/y')), 'pre-push (real git): without a wired repository pushes work as before; once wired, only that repository takes a push, and main is still refused')
+  const toOwn = sh(wc, 'push', 'origin', 'qa/x'), toOther = sh(wc, 'push', 'other', 'qa/x:qa/y'), toMain = sh(wc, 'push', 'origin', 'qa/x:main'), toFeature = sh(wc, 'push', 'origin', 'qa/x:feature/z'), toTag = sh(wc, 'push', 'origin', 'HEAD:refs/tags/v9')
+  ok(before.status === 0 && toOwn.status === 0 && toOther.status !== 0 && /only to its own repository/.test(toOther.stderr) && toMain.status !== 0 && toFeature.status !== 0 && /review branches/.test(toFeature.stderr) && toTag.status !== 0 && !fs.existsSync(path.join(bare2, 'refs/heads/qa/y')), 'pre-push (real git): once wired, only that repository takes a push; only review branches (qa/...) are pushed, never main, another branch or a tag')
   // 10c. deploy keys: wiring, the offline audit, and the "own repository yes, the other no" proof
   // (the cloud workspace injects its own global address rewrite through GIT_CONFIG_*; the checks below start from a clean environment)
   const savedCfg = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^GIT_CONFIG_/.test(k))); for (const k of Object.keys(savedCfg)) delete process.env[k]
