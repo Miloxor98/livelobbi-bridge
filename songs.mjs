@@ -188,6 +188,7 @@ export function makeSongs({ HOME, send, live }) {
     lastPush = k; emit.t = Date.now(); send({ type: 'songs', state: s })
   }
 
+  let duckWas = 0
   async function act(j) {
     const i = S.list.findIndex(r => r.key === j.key)
     if (j.do === 'approve' && i >= 0) S.list[i].ok = true
@@ -197,6 +198,9 @@ export function makeSongs({ HOME, send, live }) {
     if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
     if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; if (live && live() && !j.fromLive) live().reset() }
     if (j.do === 'skip') await skip('Skipped by the host')
+    // Chat Voices lowers the music while someone is being read, then brings it back
+    if (j.do === 'duck' && S.refresh && !duckWas) { const p = await sp('GET', '/me/player').catch(() => null); const v = p?.device?.volume_percent; if (typeof v === 'number' && p.device.supports_volume !== false) { duckWas = v; await sp('PUT', '/me/player/volume?volume_percent=' + Math.round(v * Math.max(.1, Math.min(.9, (+j.to || 35) / 100)))).catch(() => {}) } }
+    if (j.do === 'unduck' && duckWas) { const v = duckWas; duckWas = 0; await sp('PUT', '/me/player/volume?volume_percent=' + v).catch(() => {}) }
     if (j.do === 'pause') await sp('PUT', '/me/player/pause').catch(e => { err = e.message })
     if (j.do === 'play') await sp('PUT', '/me/player/play').catch(e => { err = e.message })
     if (j.do === 'test') {
