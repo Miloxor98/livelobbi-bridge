@@ -8,15 +8,17 @@ import crypto from 'crypto'
 const API = 'https://api.spotify.com/v1'
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
 export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
-const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true }
+const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
 
-export function makeSongs({ HOME, send, gifts }) {
+export function makeSongs({ HOME, send, live }) {
   const FILE = path.join(HOME, 'songs.json')
   let S = {}; try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
   S.opts = Object.assign({}, DEF, S.opts || {}); S.coins = S.coins || {}; S.coinsAt = S.coinsAt || 0
   // coins each viewer sent this LIVE (resets after 4 quiet hours, or with Start fresh)
   if (Date.now() - S.coinsAt > 4 * 3600000) S.coins = {}
-  const coinsOf = id => S.coins[id] || 0
+  // the Bridge keeps one count of coins this LIVE for every tool (top gifter crown, recap, song priority)
+  const coinsOf = id => live && live() ? live().coinsOf(id) : (S.coins[id] || 0)
+  S.last = S.last || {}
   // the line: songs already handed to Spotify first, then the biggest gifters this LIVE, then first come first served
   const order = () => S.list.sort((a, b) => (b.sent - a.sent) || ((b.pin || 0) - (a.pin || 0)) || (S.opts.prio ? coinsOf(b.by.id) - coinsOf(a.by.id) : 0) || (a.at - b.at))
   S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
@@ -101,6 +103,8 @@ export function makeSongs({ HOME, send, gifts }) {
     if (!test && !allowed(u)) return toast('nope', needWord(), u)
     const mine = S.list.filter(r => r.by.id === uid(u)).length
     if (!test && !u?.me && mine >= (+o.perUser || 2)) return toast('nope', 'You already have ' + mine + ' in line. Wait for one to play', u)
+    const wait = (+o.cool || 0) * 60000 - (Date.now() - (S.last[uid(u)] || 0))
+    if (!test && !u?.me && !u?.mod && wait > 0) return toast('nope', 'You can request again in ' + (wait > 60000 ? Math.ceil(wait / 60000) + ' min' : Math.ceil(wait / 1000) + ' sec'), u)
     if (S.list.length >= (+o.queueMax || 25)) return toast('nope', 'The song line is full', u)
     let t; try { t = await find(q) } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
     if (!t) return toast('nope', 'No song found for "' + q.slice(0, 40) + '"', u)
@@ -111,7 +115,7 @@ export function makeSongs({ HOME, send, gifts }) {
     if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
     if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
     const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
-    S.list.push(r); order(); save()
+    S.list.push(r); if (!test) S.last[uid(u)] = Date.now(); order(); save()
     if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.ok = true; order(); save() } catch (e) { err = e.message } }
     toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + (S.list.indexOf(r) + 1) + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
     emit(true); pump()
@@ -158,6 +162,9 @@ export function makeSongs({ HOME, send, gifts }) {
       if (it && it.id !== now?.id) {
         const req = S.list.find(r => r.sent && r.id === it.id) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
         now = { ...it, by: req ? req.by : null }
+        // shout out the viewer whose song just started
+        if (req && S.opts.shout) toast('playing', 'your song is on: ' + now.name, req.by, now)
+        if (req && live && live()) live().song(now)
         if (req && S.list.includes(req)) { S.list.splice(S.list.indexOf(req), 1); S.played = [{ id: req.id, by: req.by, at: Date.now() }].concat(S.played || []).slice(0, 30); save() }
         if (votesFor !== it.id) { votes = new Set(); votesFor = it.id }
       } else if (!it) now = null
@@ -188,7 +195,7 @@ export function makeSongs({ HOME, send, gifts }) {
     if (j.do === 'top' && i >= 0 && !S.list[i].sent) { S.list[i].pin = Date.now(); order() }
     if (j.do === 'clear') S.list = S.list.filter(r => r.sent)
     if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
-    if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {} }
+    if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; if (live && live() && !j.fromLive) live().reset() }
     if (j.do === 'skip') await skip('Skipped by the host')
     if (j.do === 'pause') await sp('PUT', '/me/player/pause').catch(e => { err = e.message })
     if (j.do === 'play') await sp('PUT', '/me/player/play').catch(e => { err = e.message })
@@ -241,5 +248,5 @@ export function makeSongs({ HOME, send, gifts }) {
   }
 
   if (S.refresh) { who(); setTimeout(pump, 1500) }
-  return { onEvent, route, state: pub }
+  return { onEvent, route, state: pub, act: j => act(j).catch(() => {}), fresh: () => { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; save(); emit(true) } }
 }

@@ -1,0 +1,140 @@
+// This LIVE: one shared count for every tool (coins each viewer sent, likes, follows, songs played, game winners,
+// battles), the LIVE recap, saved layout sets across tools, and hotkeys (keyboard, Stream Deck, global).
+import fs from 'fs'
+import path from 'path'
+import crypto from 'crypto'
+
+const QUIET = 4 * 3600000            // a new LIVE starts after 4 quiet hours
+const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks' }
+const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
+// global shortcuts: Ctrl+Alt (Windows) or Cmd+Option (Mac) plus a key, so they never clash with typing
+export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
+
+export function makeLive({ HOME, send, isTest, songs }) {
+  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json')
+  const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, songs: [], wins: [], battles: [] })
+  let S = fresh(); try { S = Object.assign(fresh(), JSON.parse(fs.readFileSync(F, 'utf8'))) } catch {}
+  let SETS = { list: [], cur: '', token: '', keys: KEYS_DEF }; try { SETS = Object.assign(SETS, JSON.parse(fs.readFileSync(FS, 'utf8'))) } catch {}
+  if (!SETS.token) { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets() }
+  SETS.keys = Object.assign({}, KEYS_DEF, SETS.keys || {})
+  let saveT = 0
+  function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { fs.writeFileSync(F, JSON.stringify(S)) } catch {} }, 800) }
+  function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
+  const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
+  function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
+  function reset(quiet) { S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
+  const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
+  let topT = 0, topKey = ''
+  function top(now) {
+    const go = () => { topT = 0; const list = topList(10), k = JSON.stringify(list.map(p => p.id + p.coins)); if (!now && k === topKey) return; topKey = k; send({ type: 'liveTop', sid: S.sid, top: list, total: S.total, since: S.since }) }
+    if (now) { clearTimeout(topT); return go() }
+    if (!topT) topT = setTimeout(go, 600)
+  }
+
+  function onEvent(ev) {
+    if (!ev || !ev.type) return
+    if (ev.type === 'liveTop?') return top(true)
+    if (ev.type === 'llwin') return win(ev)
+    if (ev.test || (isTest() && ev.type !== 'battleEnd')) return
+    if (ev.sim && !['llwin'].includes(ev.type)) return
+    if (ev.type === 'gift') {
+      touch(); const id = uid(ev.user); if (!id) return
+      const p = S.coins[id] || (S.coins[id] = { name: ev.user.name || ev.user.handle || id, avatar: '', c: 0 })
+      p.c += Number(ev.coins) || 0; if (ev.user.avatar) p.avatar = ev.user.avatar; p.name = ev.user.name || p.name
+      S.total += Number(ev.coins) || 0; S.gifts += Number(ev.count) || 1; save(); top()
+    }
+    else if (ev.type === 'like') { touch(); S.likes = Math.max(S.likes + (Number(ev.count) || 0), 0); save() }
+    else if (ev.type === 'follow') { touch(); S.follows++; save() }
+    else if (ev.type === 'share') { touch(); S.shares++; save() }
+    else if (ev.type === 'viewers') { S.peak = Math.max(S.peak, Number(ev.count) || 0); save() }
+    else if (ev.type === 'battleEnd') {
+      touch(); const r = (ev.results || []).find(x => x.me) || null, them = (ev.results || []).filter(x => x !== r).sort((a, b) => b.score - a.score)[0]
+      if (r && !S.battles.some(b => b.id === ev.battleId)) { S.battles.push({ id: ev.battleId, res: r.result, us: r.score, them: them ? them.score : 0, vs: them ? (them.name || them.handle) : '', at: Date.now() }); save() }
+    }
+    else if (ev.type === 'streamEnd') { S.ended = Date.now(); save(); send({ type: 'liveEnd', sid: S.sid }) }
+  }
+  function win(ev) {
+    const name = String(ev.name || '').slice(0, 40); if (!name) return
+    const game = String(ev.game || '').slice(0, 30), what = String(ev.what || '').slice(0, 40)
+    if (S.wins.some(w => w.game === game && w.name === name && Date.now() - w.at < 8000)) return
+    touch(); S.wins.push({ game, name, avatar: String(ev.avatar || '').slice(0, 400), what, at: Date.now() }); S.wins = S.wins.slice(-60); save()
+  }
+  function song(s) { if (!s || !s.by) return; touch(); if (S.songs.some(x => x.id === s.id && Date.now() - x.at < 600000)) return; S.songs.push({ id: s.id, name: s.name, artist: s.artist, art: s.art, by: s.by.name, at: Date.now() }); S.songs = S.songs.slice(-80); save() }
+
+  const recap = () => {
+    const w = {}; S.wins.forEach(x => { const k = x.name.toLowerCase(); (w[k] = w[k] || { name: x.name, avatar: x.avatar, n: 0, games: [] }).n++; if (!w[k].games.includes(x.game)) w[k].games.push(x.game) })
+    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak,
+      top: topList(10), songs: S.songs.slice(-40), wins: S.wins.slice(-40), champs: Object.values(w).sort((a, b) => b.n - a.n).slice(0, 5),
+      battles: { w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, list: S.battles.slice(-20) } }
+  }
+
+  // ---------- layout sets: which tools are on stream, and where every piece sits, in one tap ----------
+  let applyT = []
+  function apply(id) {
+    const s = SETS.list.find(x => x.id === id); if (!s) return false
+    applyT.forEach(clearTimeout); applyT = []
+    SETS.cur = s.id; saveSets()
+    send({ type: 'livesrc', cmd: 'clear', on: false })
+    send({ type: 'livesrc', cmd: 'game', game: s.onAir || '' })
+    send({ type: 'livesrc', cmd: 'layers', extra: s.extra || [], always: s.always || {} })
+    // tools still loading miss the first round, so the layouts go out twice, spaced so the cloud relay keeps up
+    const msgs = Object.entries(s.lay || {}).filter(([k]) => /^[a-z]{2,12}$/.test(k)).map(([k, ls]) => ({ type: k, cmd: 'layoutMany', ls, save: true }))
+    ;[600, 6000].forEach(at => msgs.forEach((m, i) => applyT.push(setTimeout(() => send(m), at + i * 200))))
+    send({ type: 'liveSet', id: s.id, name: s.name })
+    return true
+  }
+  function hotkey(what) {
+    if (what === 'clear') return send({ type: 'livesrc', cmd: 'clear' }), true
+    if (what === 'skip') return songs() ? (songs().act({ do: 'skip' }), true) : false
+    if (what === 'hook') return send({ type: 'texthooks', cmd: 'next' }), true
+    if (what === 'setnext') { const L = SETS.list; if (!L.length) return false; const i = L.findIndex(x => x.id === SETS.cur); return apply(L[(i + 1) % L.length].id) }
+    const m = /^set([1-9])$/.exec(what || ''); if (m) { const s = SETS.list[+m[1] - 1]; return s ? apply(s.id) : false }
+    return false
+  }
+  function syncKeys() {
+    try { const L = globalThis.LLD; if (L && L.setKeyGroup) L.setKeyGroup('live', SETS.keys.on ? HOTKEYS.map(([id, k]) => ({ id, key: 'CommandOrControl+Alt+' + k })) : [], hotkey) } catch {}
+  }
+  setTimeout(syncKeys, 1500)
+
+  // ---------- http ----------
+  const OK_ORIGIN = new RegExp('^(https://(www\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
+  function route(url, req, res, cors) {
+    const p = url.pathname
+    const ok = o => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    // Stream Deck (Website action, "GET request in background") and other apps: /api/hotkey/clear?k=your-key
+    const hk = /^\/api\/hotkey\/([a-z0-9]{3,8})$/.exec(p)
+    if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true } ok({ ok: hotkey(hk[1]) }); return true }
+    if (!p.startsWith('/api/live')) return false
+    const origin = String(req.headers.origin || '')
+    if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }
+    if (req.method === 'GET') {
+      if (p === '/api/live') { ok({ recap: recap(), sets: SETS.list.map(({ id, name, onAir, extra, always }) => ({ id, name, onAir, extra, always })), cur: SETS.cur, keys: SETS.keys, hotkeys: HOTKEYS, token: SETS.token, desk: !!globalThis.LLD }); return true }
+      res.writeHead(404, cors); res.end(); return true
+    }
+    let body = ''
+    req.on('data', d => { body += d; if (body.length > 400000) req.destroy() })
+    req.on('end', () => {
+      let j = {}; try { j = JSON.parse(body || '{}') } catch {}
+      if (p === '/api/live/reset') { reset(false); return ok({ ok: true, recap: recap() }) }
+      if (p === '/api/live/hotkey') return ok({ ok: hotkey(String(j.do || '')) })
+      if (p === '/api/live/keys') { SETS.keys.on = !!j.on; saveSets(); syncKeys(); return ok({ ok: true, keys: SETS.keys }) }
+      if (p === '/api/live/token') { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets(); return ok({ ok: true, token: SETS.token }) }
+      if (p === '/api/live/sets/save') {
+        const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
+        const s = { id: j.id && SETS.list.some(x => x.id === j.id) ? j.id : crypto.randomBytes(4).toString('hex'), name, onAir: String(j.onAir || '').slice(0, 20), extra: (Array.isArray(j.extra) ? j.extra : []).map(String).slice(0, 8), always: j.always && typeof j.always === 'object' ? j.always : {}, lay: {} }
+        for (const k in (j.lay || {})) if (/^[a-z]{2,12}$/.test(k) && j.lay[k] && typeof j.lay[k] === 'object') {
+          s.lay[k] = {}; for (const pc in j.lay[k]) { const l = j.lay[k][pc]; if (/^[a-zA-Z0-9_]{1,20}$/.test(pc) && l) s.lay[k][pc] = { x: Math.round(+l.x || 0), y: Math.round(+l.y || 0), s: +(+l.s || 1).toFixed(3), hide: !!l.hide } }
+        }
+        const i = SETS.list.findIndex(x => x.id === s.id); if (i >= 0) SETS.list[i] = s; else { if (SETS.list.length >= 9) return ok({ ok: false, error: 'You can keep 9 layout sets. Delete one first.' }); SETS.list.push(s) }
+        SETS.cur = s.id; saveSets(); return ok({ ok: true, id: s.id })
+      }
+      if (p === '/api/live/sets/apply') return ok({ ok: apply(String(j.id || '')) })
+      if (p === '/api/live/sets/delete') { SETS.list = SETS.list.filter(x => x.id !== j.id); saveSets(); return ok({ ok: true }) }
+      if (p === '/api/live/sets/move') { const i = SETS.list.findIndex(x => x.id === j.id), k = i + (j.dir < 0 ? -1 : 1); if (i >= 0 && k >= 0 && k < SETS.list.length) { const [x] = SETS.list.splice(i, 1); SETS.list.splice(k, 0, x); saveSets() } return ok({ ok: true }) }
+      res.writeHead(404, cors); res.end()
+    })
+    return true
+  }
+  return { onEvent, route, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG }
+}

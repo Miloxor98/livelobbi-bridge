@@ -222,6 +222,8 @@ function macTidy() {
   }, 4000)
   return false
 }
+const KEYG = {}, KEYW = {}
+function regKeys() { globalShortcut.unregisterAll(); for (const g in KEYG) for (const { key, fn } of KEYG[g]) { try { globalShortcut.register(key, fn) } catch {} } }
 app.whenReady().then(async () => {
   if (macTidy()) return
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
@@ -241,8 +243,12 @@ app.whenReady().then(async () => {
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
       const want = JSON.stringify(list); if (want === LLKEYS) return; LLKEYS = want
-      globalShortcut.unregisterAll()
-      for (const { key, id } of list) { try { globalShortcut.register(key, () => play(id)) } catch {} }
+      KEYG.fx = list.map(({ key, id }) => ({ key, fn: () => play(id) })); regKeys()
+    },
+    // LiveLobbi hotkeys (clear screen, skip song, next hook, layout sets): Ctrl+Alt or Cmd+Option plus a key
+    setKeyGroup: (g, list, run) => {
+      const want = JSON.stringify(list); if (KEYW[g] === want) return; KEYW[g] = want
+      KEYG[g] = list.map(({ key, id }) => ({ key, fn: () => run(id) })); regKeys()
     },
     // Overlay FX sound: a hidden player that is allowed to play audio, so you always hear your animations
     setSoundWindow: (on, user) => {
