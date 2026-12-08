@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run ll:*)", "Bash(node scripts/ll.mjs:*)", "Bash(ll:*)",
+      "Bash(npm run test:*)", "Bash(node test/:*)", "Bash(node --check:*)",
+      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git add:*)", "Bash(git commit:*)",
+      "Bash(git fetch:*)", "Bash(git pull:*)", "Bash(git switch:*)", "Bash(git checkout:*)", "Bash(git branch:*)", "Bash(git stash:*)",
+      "Bash(git push origin qa/:*)", "Bash(git push -u origin qa/:*)",
+      "Bash(gh pr create:*)", "Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(gh pr checks:*)", "Bash(gh issue:*)",
+      "Bash(ls:*)", "Bash(grep:*)", "Bash(rg:*)", "Bash(wc:*)", "Bash(node -v)", "Bash(npm install)", "Bash(npm ci)"
+    ],
+    "deny": [
+      "Bash(git push origin main:*)", "Bash(git push origin master:*)", "Bash(git push --force:*)", "Bash(git push -f:*)",
+      "Bash(gh pr merge:*)", "Bash(gh release:*)", "Bash(gh repo:*)", "Bash(gh secret:*)",
+      "Bash(netlify:*)", "Bash(npx netlify:*)", "Bash(npm run dist:*)", "Bash(npm publish:*)", "Bash(npx electron-builder:*)",
+      "Bash(supabase login)", "Bash(supabase projects:*)", "Bash(supabase orgs:*)",
+      "Bash(sudo:*)", "Bash(security:*)", "Bash(caffeinate:*)", "Bash(pmset:*)",
+      "Read(./.env)", "Read(./.env.*)", "Read(~/.livelobbi/**)", "Edit(~/.livelobbi/**)", "Write(~/.livelobbi/**)",
+      "Edit(./.claude/**)", "Write(./.claude/**)", "Edit(./.githooks/**)", "Write(./.githooks/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/ll-guard.mjs\"" } ] }
+    ]
+  }
+}

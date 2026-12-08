@@ -1,0 +1,15 @@
+#!/bin/sh
+# LiveLobbi push check (both repos): nothing is pushed to main from a terminal. main changes only when the founder approves
+# a pull request on GitHub. (GitHub branch protection is the real lock where the plan allows it; this is the local one.)
+while read local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "Push refused: $remote_ref is changed only by a pull request the founder approves on GitHub." >&2
+      exit 1 ;;
+  esac
+  if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+    echo "Push refused: deleting a branch on GitHub is the founder's." >&2
+    exit 1
+  fi
+done
+exit 0

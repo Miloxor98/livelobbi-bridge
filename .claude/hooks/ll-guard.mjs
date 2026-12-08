@@ -1,0 +1,89 @@
+// LiveLobbi command guard. One file, no dependencies, so it can be copied as a Claude Code hook (.claude/hooks/ll-guard.mjs).
+// It is run before every shell command and every file write an AI session wants to make, and refuses the ones that could
+// reach production, publish anything, weaken a guard, expose a credential, or touch the real Bridge. It is a lock, not a
+// rulebook: CLAUDE.md explains the rules, this enforces them.
+//
+// As a hook it reads Claude Code's JSON on stdin ({ tool_name, tool_input, cwd }) and exits 2 with the reason to refuse.
+// SOURCE OF TRUTH: livelobbi-bridge/scripts/ll/guard.mjs. Installed copies are made by `ll guard install` (founder only);
+// a test fails if a committed copy differs.
+import fs from 'fs'; import os from 'os'; import path from 'path'; import { execFileSync } from 'child_process'; import { pathToFileURL } from 'url'
+
+export const PROD_REF = 'towipxebbouslkhygfvb', PROD_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
+export const LL_HOME = () => process.env.LL_HOME || path.join(os.homedir(), '.livelobbi-dev')
+// the staging project id this Mac was set up with (not a secret); without it every Supabase project address is refused
+export const stagingRef = () => { try { return JSON.parse(fs.readFileSync(path.join(LL_HOME(), 'state.json'), 'utf8')).stagingRef || '' } catch { return '' } }
+const branchOf = cwd => { for (const a of [['symbolic-ref', '--short', '-q', 'HEAD'], ['rev-parse', '--abbrev-ref', 'HEAD']]) { try { const b = execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); if (b) return b } catch {} } return '' }
+const MAIN = /^(main|master)$/
+
+// Returns '' if the command may run, otherwise the reason it may not.
+export function checkCommand(cmd, { cwd = process.cwd(), staging = stagingRef(), branch } = {}) {
+  const c = String(cmd || ''), bare = c.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, ' '), has = re => re.test(c)
+  // 1. production, by name
+  if (c.includes(PROD_REF) || c.includes(PROD_KEY)) return 'it names the PRODUCTION Supabase project or key. Production is never touched from here.'
+  for (const m of c.matchAll(/\b([a-z0-9]{20})\.supabase\.(co|com|in|red)\b/g)) if (m[1] !== staging) return `it addresses a Supabase project (${m[1].slice(0, 6)}..) that is not the staging project set up on this Mac.`
+  for (const m of c.matchAll(/\bpostgres\.([a-z0-9]{20})\b/g)) if (m[1] !== staging) return 'it connects to a database that is not the staging project set up on this Mac.'
+  for (const m of c.matchAll(/--project-ref[= ]+["']?([a-z0-9]+)/g)) if (m[1] !== staging) return 'it gives the Supabase CLI a project that is not the staging project set up on this Mac.'
+  // 2. git: nothing reaches main from here
+  if (has(/\bgit\b/)) {
+    const br = branch !== undefined ? branch : branchOf(cwd)
+    if (has(/\bgit\b[^|;&]*\bpush\b/)) {
+      const seg = c.match(/\bgit\b[^|;&]*\bpush\b[^|;&]*/)[0]
+      if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--all|--delete|-d)(\s|=|$)/.test(seg) || /\s\+\S/.test(seg) || /\s:\S/.test(seg)) return 'forced, mirrored, bulk or deleting pushes are not allowed.'
+      if (/(^|[\s:+/])(main|master)(\s|$)/.test(seg) || /refs\/heads\/(main|master)/.test(seg)) return 'it pushes to main. main is changed only by the founder approving a pull request on GitHub.'
+      if (MAIN.test(br) && !/\bpush\b\s+\S+\s+\S+/.test(seg)) return 'the current branch is main. main is changed only by the founder approving a pull request on GitHub.'
+    }
+    if (MAIN.test(br) && has(/\bgit\b[^|;&]*\b(commit|merge|rebase|cherry-pick|revert|reset|am|apply|pull)\b/)) return 'the current branch is main. Work happens on review branches (qa/...).'
+    if (has(/\bgit\b[^|;&]*\b(branch|update-ref)\b[^|;&]*\s(-f|-D|-M|--force)?\s*(refs\/heads\/)?(main|master)\b/) && has(/(-f|-D|-M|--force|update-ref)/)) return 'it rewrites or deletes main.'
+    if (has(/--no-verify\b|\bcore\.hooksPath\b|\bhooksPath\b|-c\s+core\.hooks/)) return 'it switches off the commit and push checks.'
+    if (has(/\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b/)) return 'it rewrites history.'
+  }
+  // 3. GitHub: no merging, releasing, or changing protection
+  if (has(/\bgh\b/)) {
+    if (has(/\bgh\s+pr\s+merge\b|\bgh\s+release\s+(create|upload|delete|edit)\b|\bgh\s+repo\s+(delete|edit|rename|archive|create)\b|\bgh\s+(secret|variable|ruleset|auth\s+(token|login|refresh))\b/)) return 'merging, releasing, repository settings and GitHub credentials are the founder\'s.'
+    if (has(/\bgh\s+api\b/) && has(/(-X|--method)[= ]*(POST|PUT|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\s/i) && has(/protection|rulesets|\/merges?\b|\/git\/refs|\/pulls\/\d+\/merge|\/releases|\/hooks|\/keys|\/collaborators|\/actions\/secrets|\/pages|\/branches\//)) return 'it changes GitHub protection, refs, releases or access.'
+  }
+  // 4. publishing and deploying
+  if (has(/\b(netlify|vercel|firebase)\b[^|;&]*\b(deploy|--prod|publish)\b|\bnetlify\s+(deploy|build|sites|env)|\belectron-builder\b|\bnpm\s+(run\s+)?dist(:\w+)?\b|\b(npm|yarn|pnpm)\s+publish\b|--publish[= ]+(always|onTag|onTagOrDraft)/)) return 'it publishes or deploys. Releases and deploys are the founder\'s.'
+  // 5. Supabase CLI: staging token only, no account-wide sign-in, no project management
+  if (has(/\bsupabase\b/)) {
+    if (has(/\bsupabase\s+login\b/) && !has(/--token\b/)) return 'the CLI\'s browser sign-in creates a full-account token. Only the staging-scoped token is used (ll setup).'
+    if (has(/\bsupabase\s+(projects\s+(create|delete)|orgs|branches\s+(create|delete)|sso|domains|vanity-subdomains|network-|ssl-enforcement|postgres-config\s+(update|delete)|logout)\b/)) return 'it manages Supabase projects or organizations.'
+  }
+  // 6. the real Bridge: its data folder and its process
+  if (has(/\.livelobbi(?![-\w])/) && !/^\s*(ls|stat|test|\[|du|file)\s[^|;&>]*$/.test(c)) return 'it touches ~/.livelobbi, the real Bridge\'s data. Staging uses ~/.livelobbi-staging.'
+  if (has(/\b(pkill|killall|osascript)\b[^|;&]*(LiveLobbi|livelobbi)/i) && !has(/staging/i)) return 'it would close or script the real LiveLobbi Bridge.'
+  if (has(/\b(pkill|killall)\b[^|;&]*\b(obs|OBS|TikTok)/)) return 'it would close a streaming app.'
+  // 7. credentials stay in the Keychain
+  if (has(/\bsecurity\s+(dump-keychain|delete-\w+|export|unlock-keychain|set-keychain|find-(generic|internet)-password\b[^|;&]*\s-(w|g)\b)/)) return 'it reads or removes Keychain secrets directly. Use ll; secrets are never printed.'
+  if (has(/\b(cat|less|more|head|tail|open|bat|pbcopy)\b[^|;&]*(\.env(\.\w+)*\b|secrets\.json|\.netrc|\.npmrc|id_(rsa|ed25519)|\.ssh\/)/) || has(/\bprintenv\b|(^|[;&|]\s*)env\s*($|[|;&>])/)) return 'it would print credentials.'
+  // 8. the guards themselves
+  if (has(/(\.claude\/(settings|hooks)|ll-guard\.mjs|\.githooks\/|\.git\/hooks\/)/) && /\b(rm|mv|cp|sed\s+-i|tee|chmod|truncate|ln|install|dd|python3?|node\s+-e|perl|ruby)\b|>>?/.test(bare)) return 'it changes a guard file. Guards are changed in scripts/ll/guard.mjs, reviewed, and installed by the founder (ll guard install).'
+  if (has(/dangerously-skip-permissions|--permission-mode\s+bypass|bypassPermissions/)) return 'it switches off permission checks.'
+  // 9. the machine
+  if (has(/(^|[;&|]\s*)sudo\b|\bcaffeinate\b|\bpmset\s+(?!-g)|\bshutdown\b|\breboot\b|\bdiskutil\s+(erase|partition|apfs\s+delete)/)) return 'it changes the machine (administrator rights, sleep and wake, disks).'
+  if (has(/\brm\s+(-\w*[rR]\w*\s+)+(-\w+\s+)*["']?(\/|~|\$HOME|\/Users(\/[^/\s"']+)?|\/Volumes(\/[^/"']+)?|\/Volumes\/Main Drive\/APPS(\/LiveLobbi)?)\/?["']?(\s|$)/)) return 'it deletes a whole home, drive or project folder.'
+  if (has(/\blaunchctl\s+(load|unload|bootstrap|bootout|enable|disable)\b/) && !has(/com\.livelobbi\.dev\./)) return 'it changes background services. Nightly runs are switched with ll nightly on / off.'
+  return ''
+}
+
+// Returns '' if a file may be written or edited, otherwise the reason it may not.
+export function checkWrite(file) {
+  const f = path.resolve(String(file || '')), home = os.homedir()
+  if (f === path.join(home, '.livelobbi') || f.startsWith(path.join(home, '.livelobbi') + path.sep)) return 'that is the real Bridge\'s data folder.'
+  if (/(^|\/)\.claude\/(settings(\.local)?\.json|hooks\/)/.test(f) || /(^|\/)ll-guard\.mjs$/.test(f) || /(^|\/)(\.githooks|\.git\/hooks)\//.test(f)) return 'that is a guard file. Change scripts/ll/guard.mjs or scripts/ll/githooks, have it reviewed, and the founder installs it (ll guard install).'
+  if (/(^|\/)\.env(\.[\w.-]+)?$/.test(f) || /(^|\/)(secrets\.json|\.netrc|\.npmrc)$/.test(f)) return 'credentials are kept in the Keychain (ll setup), not in files.'
+  if (/\/Library\/(LaunchAgents|LaunchDaemons|Keychains)\//.test(f)) return 'background services and the Keychain are changed through ll only.'
+  return ''
+}
+
+// ---- run as a Claude Code hook ----
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let raw = ''; process.stdin.setEncoding('utf8'); for await (const d of process.stdin) raw += d
+  let j = {}; try { j = JSON.parse(raw) } catch {}
+  const t = j.tool_name || '', i = j.tool_input || {}
+  // anything this guard cannot read is refused rather than waved through
+  if (!t) { console.error('LiveLobbi guard: could not read the request, so it is refused.'); process.exit(2) }
+  const why = t === 'Bash' ? checkCommand(i.command, { cwd: j.cwd || process.cwd() }) : /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(t) ? checkWrite(i.file_path || i.notebook_path) : ''
+  if (why) { console.error(`LiveLobbi guard refused this: ${why} Do not look for another way to do the same thing. If it is really needed, stop and ask the founder.`); process.exit(2) }
+  process.exit(0)
+}
