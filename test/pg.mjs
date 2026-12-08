@@ -6,10 +6,11 @@
 //  - auth.uid() / auth.role() read request.jwt.claims (JSON) exactly as Supabase's versions do
 //  - pg_cron is loaded, so the nightly cleanup schedule can be checked
 // Needs pg_ctl / initdb (set LL_PG_BIN to their folder). Runs as the "postgres" OS user when started as root.
+import { fileURLToPath } from 'url'
 import { execSync } from 'child_process'
 import fs from 'fs'; import os from 'os'; import path from 'path'
 import pg from 'pg'
-export const SITE = (process.env.LL_SITE_REPO || new URL('../../ll-repo/', import.meta.url).pathname).replace(/\/?$/, '/')
+export const SITE = (process.env.LL_SITE_REPO || fileURLToPath(new URL('../../ll-repo/', import.meta.url))).replace(/\/?$/, '/')
 const BIN = process.env.LL_PG_BIN || ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin', '/usr/lib/postgresql/15/bin', '/opt/homebrew/bin', '/usr/local/bin'].find(d => fs.existsSync(d + '/pg_ctl'))
 const root = process.getuid && process.getuid() === 0
 const sh = c => execSync(root ? `runuser -u postgres -- ${c}` : c, { stdio: 'pipe' }).toString()

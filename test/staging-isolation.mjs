@@ -1,12 +1,13 @@
 // Staging must not be able to talk to production. This starts the staging site and the staging Bridge exactly as the runbook
 // does (pointed at a stand-in for the staging server), then checks every file the site serves, every request a real browser
 // makes on the main pages, and every connection the Bridge process opens.
+import { fileURLToPath } from 'url'
 import { spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import { chromium } from 'playwright-core'
 import { tally, SITE as REPO } from './pg.mjs'
 const T = tally('staging-isolation'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const PROD = /towipxebbouslkhygfvb|sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG/, PRODNET = /towipxebbouslkhygfvb|(^|[./])livelobbi\.com|stripe\.com|supabase\.co/
-const here = path.dirname(new URL(import.meta.url).pathname), siteScript = REPO + 'scripts/staging-site.mjs', bridgeScript = path.join(here, '..', 'scripts', 'staging.mjs')
+const here = path.dirname(fileURLToPath(import.meta.url)), siteScript = REPO + 'scripts/staging-site.mjs', bridgeScript = path.join(here, '..', 'scripts', 'staging.mjs')
 const run = (file, env) => spawnSync(process.execPath, [file], { env: { PATH: process.env.PATH, HOME: os.tmpdir(), ...env }, timeout: 8000 })
 // refusals
 ok(run(siteScript, {}).status === 2 && run(siteScript, { LL_STAGING_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_STAGING_KEY: 'k' }).status === 3 && run(siteScript, { LL_STAGING_URL: 'https://stage.supabase.co', LL_STAGING_KEY: 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG' }).status === 3, 'the staging site refuses to start without settings, with production\'s address, or with production\'s key')
@@ -15,6 +16,20 @@ const g = env => run(core, { LL_STAGING: '1', LL_NO_OPEN: '1', ...env })
 ok(g({ LL_SB_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_SB_KEY: 'x', LL_SITE: 'http://localhost:8091', LL_DATA: tmpData }).status === 3 && g({ LL_SB_URL: 'http://localhost:8092', LL_SB_KEY: 'x', LL_SITE: 'https://livelobbi.com', LL_DATA: tmpData }).status === 3
   && g({ LL_SB_URL: 'http://localhost:8092', LL_SB_KEY: 'x', LL_SITE: 'http://localhost:8091' }).status === 3 && g({ LL_SB_URL: 'http://localhost:8092', LL_SITE: 'http://localhost:8091', LL_DATA: tmpData }).status === 3 && fs.readdirSync(tmpData).length === 0,
   'a Bridge in staging mode refuses to start if its server, key, site or data folder is missing or is production\'s (and writes nothing first)')
+// Both launchers from a folder whose name has a space (QA-046: on the Mac the projects live under "/Volumes/Main Drive/...",
+// and a path taken from a URL's pathname reads "Main%20Drive", which does not exist)
+{ const sp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'llsp-')), 'Main Drive'), bdir = path.join(sp, 'bridge'), sdir = path.join(sp, 'site'), outFile = path.join(sp, 'started.txt')
+  fs.mkdirSync(path.join(bdir, 'scripts'), { recursive: true }); fs.copyFileSync(bridgeScript, path.join(bdir, 'scripts', 'staging.mjs'))
+  fs.writeFileSync(path.join(bdir, 'core.mjs'), "import fs from 'fs'; fs.writeFileSync(process.env.LL_OUT, process.argv[1] + '|' + process.env.LL_STAGING); process.exit(0)\n")   // stands in for the Bridge: records how it was started
+  const rb = run(path.join(bdir, 'scripts', 'staging.mjs'), { LL_STAGING_URL: 'http://localhost:8092', LL_STAGING_KEY: 'k', LL_STAGING_DATA: path.join(sp, 'data'), LL_OUT: outFile })
+  const started = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : ''
+  ok(rb.status === 0 && started === path.join(bdir, 'core.mjs') + '|1', 'the staging Bridge launcher starts the Bridge from a folder with a space in its name' + (rb.status === 0 ? '' : ': ' + String(rb.stderr).split('\n').find(l => /Error|Cannot/.test(l))))
+  fs.mkdirSync(path.join(sdir, 'scripts'), { recursive: true }); fs.mkdirSync(path.join(sdir, 'assets')); fs.copyFileSync(siteScript, path.join(sdir, 'scripts', 'staging-site.mjs')); fs.copyFileSync(REPO + 'assets/config.js', path.join(sdir, 'assets', 'config.js')); fs.writeFileSync(path.join(sdir, 'index.html'), '<p>spaced</p>')
+  const sp2 = spawn(process.execPath, [path.join(sdir, 'scripts', 'staging-site.mjs')], { env: { ...process.env, LL_STAGING_URL: 'http://localhost:8092', LL_STAGING_KEY: 'sb_publishable_STAGINGKEY', LL_STAGING_PORT: '8094' }, stdio: 'ignore' })
+  let cfgOk = false, home = ''; for (let i = 0; i < 30 && !cfgOk; i++) { await sleep(150); try { const r = await fetch('http://localhost:8094/assets/config.js'); cfgOk = r.ok && (await r.text()).includes('staging: true'); home = await (await fetch('http://localhost:8094/')).text() } catch {} }
+  sp2.kill('SIGKILL')
+  ok(cfgOk && home.includes('spaced'), 'the staging site launcher serves its pages from a folder with a space in its name')
+  fs.rmSync(path.dirname(sp), { recursive: true, force: true }) }
 let busy = false; try { busy = (await fetch('http://localhost:8787/api/state', { signal: AbortSignal.timeout(1500) })).ok } catch {}
 if (busy) { console.log('  FAIL another Bridge is already running on this computer: close it and run again'); process.exit(1) }
 // a stand-in for the staging server

@@ -3,6 +3,7 @@
 // behaviour. Checks that each page still connects to the Bridge on this computer, receives live events and Test mode events,
 // that commands still travel between pages, and that hotkey links (Stream Deck) still work.
 // Not covered here: OBS, TikTok LIVE Studio, a physical Stream Deck and global keyboard shortcuts (manual checks M11, M13).
+import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import WebSocket from 'ws'
 import { chromium } from 'playwright-core'
@@ -25,7 +26,7 @@ const cloud = http.createServer((req, res) => { let b = ''; req.on('data', d => 
   res.writeHead(200, cors); res.end(JSON.stringify(req.url.endsWith('/key_access') ? (j.p_key === KEY ? { ok: true, handle: 'miloxor', premium: true, theme: false, themes: [], caps: ['view'], early: [] } : { ok: false, error: 'key' }) : { ok: false, error: 'off' })) }) }).listen(8092)
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llcp-')), B = 'http://localhost:8787', S = 'http://localhost:8091'
 fs.mkdirSync(path.join(HOME, '.livelobbi'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.livelobbi', 'bridge.json'), JSON.stringify({ username: 'miloxor' }))
-const bridge = spawn(process.execPath, [new URL('../core.mjs', import.meta.url).pathname], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: S, LL_DEV_ORIGIN: S }, stdio: 'ignore' })
+const bridge = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: S, LL_DEV_ORIGIN: S }, stdio: 'ignore' })
 process.on('exit', () => bridge.kill('SIGKILL'))
 let up = false; for (let i = 0; i < 40 && !up; i++) { await sleep(250); try { up = (await fetch(B + '/api/state')).ok } catch {} }
 ok(up, 'the Bridge starts')

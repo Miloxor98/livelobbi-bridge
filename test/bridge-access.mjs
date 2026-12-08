@@ -1,5 +1,6 @@
 // The real Bridge vouching for its linked account to pages on the same computer (/api/access), against the test database:
 // what it answers, what it remembers when LiveLobbi cannot be reached, and when it forgets (QA-012, QA-028).
+import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'
 import { tally } from './pg.mjs'
 import { makeApi, sleep, until } from './api.mjs'
@@ -8,7 +9,7 @@ const api = await makeApi({ port: 8893, security: true }), x = api.x
 const A = await api.acct('alpha'); await x.q(`update public.profiles set plan = 'premium', theme_addon = true where id = $1`, [A]); await x.q(`insert into public.signature_themes values ($1, 'c_halo_ks9o')`, [A])
 const Bf = await api.acct('bravo')
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llba-')), B = 'http://localhost:8787'
-const start = () => { const p = spawn(process.execPath, [new URL('../core.mjs', import.meta.url).pathname], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: api.url, LL_SITE: 'http://127.0.0.1:9', LL_ACCESS_TTL: '400', LL_ACCESS_GRACE: '6000' }, stdio: 'ignore' }); process.on('exit', () => p.kill('SIGKILL')); return p }
+const start = () => { const p = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: api.url, LL_SITE: 'http://127.0.0.1:9', LL_ACCESS_TTL: '400', LL_ACCESS_GRACE: '6000' }, stdio: 'ignore' }); process.on('exit', () => p.kill('SIGKILL')); return p }
 let bridge = start()
 const get = async () => (await fetch(B + '/api/access')).json()
 const post = (p, body) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json())

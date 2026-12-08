@@ -15,7 +15,7 @@ import { makeLive } from './live.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import net from 'net'
-import { makeRelay } from './relay.mjs'
+import { makeRelay, privateClient } from './relay.mjs'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
@@ -306,7 +306,7 @@ const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = process.env.
 const SB_URL_ = process.env.LL_SB_URL || SB_URL
 const sbc = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
 // the private relay (linked computers only) has its own connection, so its token never touches the old public room
-const sbp = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
+const sbp = privateClient(createClient, SB_URL_, SB_KEY, { transport: WS })
 let legacyRoom = true   // the old public room is served until LiveLobbi says it is closed
 const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken() : null, onLegacy: on => { if (on !== legacyRoom) { legacyRoom = on; roomName = ''; joinRoom() } },
   onMessage: (m, ch) => {

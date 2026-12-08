@@ -82,5 +82,16 @@ await bad('no usage on the realtime schema', `revoke usage on schema realtime fr
   const z = await makeDb({ migration: false }); const su = await (await import('./pg.mjs')).conn(z.db, 'supabase_admin'); await su.query(`drop event trigger zz_supautils_start; drop event trigger zz_supautils_end; drop schema realtime cascade; drop schema vault cascade; drop schema storage cascade`); await su.end()
   d = await ro(z, 'no realtime, vault or storage'); ok(d.length > 15 && get(d, 'exists') === 'MISSING' && /MISSING/.test(get(d, 'decrypted_secrets')), 'with Realtime, Vault and storage all missing it still runs and says MISSING'); await z.close()
   ok(!/\b(insert|update|delete|drop|create|alter|truncate|grant|revoke)\b/i.test(D.replace(/--.*$/gm, '').replace(/'[^']*'/g, "''")), 'the diagnostic contains no write statement') }
+// ---- 9. the relay token diagnostic: read-only, prints no secret or token, and tells a right Vault value from a wrong one
+{ const D = fs.readFileSync(R + 'supabase/diagnostics/relay-token.sql', 'utf8'), crypto = await import('crypto'), { RELAY_SECRET } = await import('./pg.mjs')
+  const b = o => Buffer.from(JSON.stringify(o)).toString('base64url'), anon = sec => { const hb = b({ alg: 'HS256', typ: 'JWT' }) + '.' + b({ iss: 'supabase', ref: 'stagingref', role: 'anon', iat: 1, exp: 9999999999 }); return hb + '.' + crypto.createHmac('sha256', sec).update(hb).digest('base64url') }
+  const y = await makeDb({ security: true })
+  const ro = async sql => { await y.admin.query('begin read only'); try { const r = await y.admin.query(sql); await y.admin.query('rollback'); return r.rows } catch (e) { await y.admin.query('rollback').catch(() => {}); ok(false, 'relay token diagnostic: ' + e.message); return [] } }
+  const row = (rows, n) => (rows.find(z => z.n === n) || {}).result
+  const d0 = await ro(D), d1 = await ro(D.replace('PASTE_LEGACY_ANON_KEY_HERE', anon(RELAY_SECRET))), d2 = await ro(D.replace('PASTE_LEGACY_ANON_KEY_HERE', anon('some-other-secret-0123456789abcdef0123456789')))
+  ok(d0.length === 8 && row(d0, 1) === 'true' && row(d0, 2) === 'false' && row(d0, 3) === 'true' && /"alg":"HS256"/.test(row(d0, 4)) && /^(ll_relay|authenticated) \/ authenticated \/ livelobbi-relay$/.test(row(d0, 5)) && row(d0, 6) === '300, true' && /^not checked/.test(row(d0, 8)), 'the relay token diagnostic runs read-only and reports the Vault value, the header, the claims and the role')
+  ok(row(d1, 8) === 'yes' && /^NO:/.test(row(d2, 8)), 'given the legacy anon key it tells whether the Vault value is the secret the project signs with: yes for the right one, NO for another')
+  const all = JSON.stringify([d0, d1, d2]); ok(!all.includes(RELAY_SECRET) && !/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/.test(all) && !/\b(insert|update|delete|drop|create|alter|truncate|grant|revoke)\b/i.test(D.replace(/--.*$/gm, '').replace(/'[^']*'/g, "''")), 'its output contains no secret, no token and no signature, and the file contains no write statement')
+  await y.close() }
 for (const f of ['/tmp/old-security-staging.sql', '/tmp/old-security-staging2.sql']) try { fs.unlinkSync(f) } catch {}
 T.done()

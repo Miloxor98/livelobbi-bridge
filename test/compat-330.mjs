@@ -1,12 +1,13 @@
 // Release compatibility: the Bridge that is already on people's computers (3.3.0, commit 93e9493) against the revised
 // database, and the update from 3.3.0 to the current Bridge on the same computer. Each Bridge runs in its own process.
 //   LL_MIG=/path/to/older-migration.sql node test/compat-330.mjs     shows the same checks against an older database revision
+import { fileURLToPath } from 'url'
 import { spawn, execSync } from 'child_process'
 import fs from 'fs'; import os from 'os'; import path from 'path'
 import { tally } from './pg.mjs'
 import { makeApi, sleep, until, roomHash } from './api.mjs'
 const T = tally('compat-330'), ok = T.ok
-const here = path.dirname(new URL(import.meta.url).pathname)
+const here = path.dirname(fileURLToPath(import.meta.url))
 const OLD = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'll330-')), 'track-330.mjs')
 fs.writeFileSync(OLD, execSync('git show 93e9493:track.mjs', { cwd: path.join(here, '..') }))
 const NEW = path.join(here, '..', 'track.mjs')

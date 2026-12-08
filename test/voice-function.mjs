@@ -1,11 +1,12 @@
 // The real voice function (supabase/functions/tts/index.ts) running under Deno, exactly the file that gets deployed,
 // against the test database (through the API stand-in) and a stand-in for Google's voice service. Covers QA-013, QA-026, QA-027.
 // Not covered: Supabase's function hosting itself and real Google voices (manual check M15).
+import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import crypto from 'crypto'; import path from 'path'
 import { tally, SITE } from './pg.mjs'
 import { makeApi, SERVICE_KEY, sleep, until } from './api.mjs'
 const T = tally('voice-function'), ok = T.ok
-const DENO = process.env.LL_DENO || path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'node_modules', '.bin', 'deno')
+const DENO = process.env.LL_DENO || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '.bin', 'deno')
 const api = await makeApi({ port: 8895, security: true, conns: 12 }), x = api.x, uid = () => crypto.randomUUID()
 const acct = async (h, plan) => { const id = uid(); await x.q(`insert into auth.users (id) values ($1)`, [id]); await x.q(`insert into public.profiles (id, tiktok, plan) values ($1, $2, $3)`, [id, h, plan]); return id }
 const mk = async (who, caps) => { await x.as(x.user, 'authenticated', who); return x.rpc(x.user, 'create_access_key', { p_caps: `{${caps.join(',')}}`, p_label: null }) }

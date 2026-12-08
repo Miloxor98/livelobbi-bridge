@@ -38,10 +38,22 @@ export function makeGuard(opts) {
     return out
   } }
 }
+// A Supabase client for the private relay. The relay token has to be the library's own token source: if it is only handed over
+// with setAuth(), the library goes back to its default source (the project's public key) as soon as the first channel has
+// joined, and every later channel is refused (found on hosted staging, QA-045). Before a token exists the source is empty,
+// which opens no private channel.
+export function privateClient(createClient, url, key, realtime) {
+  let cur = ''
+  const c = createClient(url, key, { accessToken: async () => cur, realtime: realtime || {} })
+  const set = c.realtime.setAuth.bind(c.realtime)
+  c.realtime.setAuth = t => { if (typeof t === 'string' && t) cur = t; return set(t) }
+  return c
+}
 export function makeRelay({ client, getToken, onMessage, onLegacy, now = () => Date.now(), timers = { set: setTimeout, clear: clearTimeout } }) {
   let tok = null, chs = null, ready = 0, timer = 0, busy = false, gen = 0, err = ''
   const guard = makeGuard(), snd = newSender()
-  const leave = () => { if (chs) for (const n in chs) { try { client.removeChannel(chs[n]) } catch {} } chs = null; ready = 0 }
+  // (the channels are forgotten first: removing one makes the library report it closed, which must not start another leave)
+  const leave = () => { const old = chs; chs = null; ready = 0; gen++; if (old) for (const n in old) { try { client.removeChannel(old[n]) } catch {} } }
   const later = ms => { timers.clear(timer); timer = timers.set(() => { tick() }, ms) }
   function join(t) {
     leave(); const mine = ++gen; chs = {}

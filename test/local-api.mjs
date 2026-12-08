@@ -1,11 +1,12 @@
 // The Bridge's own local server (QA-023): a web page from any other site must not be able to change anything or read answers.
 // Starts the real Bridge (no TikTok account set, tracking pointed at nothing) and talks to it the way browsers do.
+import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import WebSocket from 'ws'
 import { tally } from './pg.mjs'
 const T = tally('local-api'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llb-')), PORT = 8787, base = 'http://localhost:' + PORT
-const p = spawn(process.execPath, [new URL('../core.mjs', import.meta.url).pathname], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: 'http://127.0.0.1:9' }, stdio: 'ignore' })
+const p = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: 'http://127.0.0.1:9' }, stdio: 'ignore' })
 process.on('exit', () => p.kill('SIGKILL'))
 let up = false; for (let i = 0; i < 40 && !up; i++) { await sleep(250); try { up = (await fetch(base + '/api/state')).ok } catch {} }
 ok(up, 'the Bridge starts')

@@ -12,21 +12,50 @@
 //      Add LL_EXPIRY=1 to also wait 6 minutes and confirm a connection is closed when its token runs out without renewal.
 import { createClient } from '@supabase/supabase-js'
 import WS from 'ws'
+import { privateClient } from '../relay.mjs'
 const E = process.env, need = ['LL_URL', 'LL_KEY', 'LL_VIEW', 'LL_CONTROL', 'LL_OTHER'].filter(k => !E[k])
 if (need.length) { console.log('Missing: ' + need.join(', ') + '. See the top of this file.'); process.exit(2) }
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS  ' : 'FAIL  ') + m) }, sleep = ms => new Promise(r => setTimeout(r, ms))
 const rpc = async (fn, body) => (await fetch(E.LL_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: E.LL_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
-const client = async tok => { const c = createClient(E.LL_URL, E.LL_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } }); if (tok) await c.realtime.setAuth(tok); return c }
+// The relay token is the client's own token source (relay.mjs, privateClient): exactly what the Bridge does.
+const client = async tok => { const c = privateClient(createClient, E.LL_URL, E.LL_KEY, { transport: WS }); if (tok) await c.realtime.setAuth(tok); return c }
+// nothing secret is ever printed: tokens and keys are cut out of any server message, rooms are shortened
+const clean = v => String(v == null ? '' : v instanceof Error ? v.message + (v.cause ? ' / ' + (v.cause.message || v.cause) : '') : typeof v === 'string' ? v : JSON.stringify(v)).replace(/[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, '<token>').replace(/(sb_[a-z]+_|llk_)[A-Za-z0-9_-]+/g, '$1<hidden>').replace(/[0-9a-f]{32}/g, m => m.slice(0, 6) + '..').slice(0, 220)
 const join = (c, topic, priv = true) => new Promise(res => { const got = []; const ch = c.channel(topic, { config: { private: priv, broadcast: { self: false } } }); ch.on('broadcast', { event: 'm' }, ({ payload }) => got.push(payload)); let done = false
-  ch.subscribe(st => { if (!done && st !== 'CLOSED') { done = true; res({ ch, got, st }) } else if (st === 'CLOSED') got.closed = true }); setTimeout(() => { if (!done) { done = true; res({ ch, got, st: 'TIMED_OUT' }) } }, 8000) })
-const say = (j, type) => j.ch.send({ type: 'broadcast', event: 'm', payload: { type, _s: 'check', _n: Date.now(), _t: Date.now() } })
+  ch.subscribe((st, err) => { if (!done && st !== 'CLOSED') { done = true; res({ ch, got, st, why: clean(err), name: topic.split(':')[0] }) } else if (st === 'CLOSED') got.closed = true }); setTimeout(() => { if (!done) { done = true; res({ ch, got, st: 'TIMED_OUT', why: 'no answer in 8 seconds', name: topic.split(':')[0] }) } }, 8000) })
+// One join sent straight to Realtime, without the client library: the server's own answer for this token on this channel.
+const raw = (topic, token, priv = true) => new Promise(res => { let done = false; const end = v => { if (!done) { done = true; try { w.close() } catch {} res(v) } }
+  const w = new WS(E.LL_URL.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(E.LL_KEY) + '&vsn=1.0.0')
+  w.on('open', () => w.send(JSON.stringify({ topic: 'realtime:' + topic, event: 'phx_join', payload: { config: { private: priv, broadcast: { self: false }, presence: { key: '' }, postgres_changes: [] }, ...(token ? { access_token: token } : {}) }, ref: '1', join_ref: '1' })))
+  w.on('message', d => { let m; try { m = JSON.parse(d) } catch { return } if (m.event === 'phx_reply' && m.ref === '1') end({ ok: m.payload?.status === 'ok', why: clean(m.payload?.response?.reason || m.payload?.response || '') }); else if (m.event === 'phx_error' || m.event === 'phx_close' || (m.event === 'system' && m.payload?.status === 'error')) end({ ok: false, why: clean(m.payload?.message || m.event) }) })
+  w.on('unexpected-response', (_q, r) => end({ ok: false, why: 'connection refused with HTTP ' + r.statusCode + ' (the address or the publishable key)' }))
+  w.on('error', e => end({ ok: false, why: 'connection error: ' + clean(e.message) })); w.on('close', c => end({ ok: false, why: 'connection closed (' + c + ')' })); setTimeout(() => end({ ok: false, why: 'no answer in 8 seconds' }), 8000) })
+const cause = why => /expired/i.test(why) ? 'TOKEN EXPIRED (clock difference?)' : /signature|JWS|signer|jwk|kid|alg/i.test(why) ? 'SIGNING KEY: Realtime does not accept the signature. The value in Vault is not the secret this project still verifies HS256 tokens with (run supabase/diagnostics/relay-token.sql)'
+  : /role.*exp|required|claim|Malformed|not a valid JWT/i.test(why) ? 'TOKEN FORMAT: Realtime rejects the header or claims' : /permission|Unauthorized|policy|RLS/i.test(why) ? 'CHANNEL RULES: the token is accepted, the database rules refuse this role on this channel (role, grants or policy)'
+  : /private/i.test(why) ? 'PROJECT SETTING: private channels' : /HTTP|connection|no answer/i.test(why) ? 'CONNECTION: Realtime was not reached' : 'UNKNOWN (send this line back)'
+const say = (j, type) => j.st !== 'SUBSCRIBED' ? null : j.ch.send({ type: 'broadcast', event: 'm', payload: { type, _s: 'check', _n: Date.now(), _t: Date.now() } })
 const tv = await rpc('relay_token', { p_key: E.LL_VIEW }), tc = await rpc('relay_token', { p_key: E.LL_CONTROL }), to = await rpc('relay_token', { p_key: E.LL_OTHER })
 ok(tv.ok && tc.ok && to.ok && tv.room === tc.room && tv.room !== to.room, 'tokens are issued, one room per account' + (tv.ok ? '' : ' (' + (tv.error || 'no answer') + ': is the relay secret set?)'))
 if (!tv.ok || !tc.ok) process.exit(1)
-const room = tv.room, V = await client(tv.token), C = await client(tc.token), O = await client(to.token), N = await client(null)
-console.log('token role: ' + JSON.parse(Buffer.from(tv.token.split('.')[1], 'base64url')).role)
+const room = tv.room, part = t => JSON.parse(Buffer.from(t, 'base64url'))
+// ---------- diagnostics (safe to share: no token, no key, no secret) ----------
+{ const h = part(tv.token.split('.')[0]), c = part(tv.token.split('.')[1]), n = Math.floor(Date.now() / 1000)
+  console.log(`token header: alg ${h.alg}, typ ${h.typ}, kid ${h.kid ? 'present' : 'none'}`)
+  console.log(`token claims: role ${c.role}, aud ${c.aud}, iss ${c.iss}, sub ${c.sub ? 'present' : 'MISSING'}, expires in ${c.exp - n}s (server said ${tv.exp - tv.now}s; this computer's clock differs from the server's by ${tv.now - n}s), may listen on ${(c.ll_listen || []).length} channels, may send on ${(c.ll_send || []).length}; names this room's event channel: ${(c.ll_listen || []).includes('ev:' + room) ? 'yes' : 'NO'}`) }
+const bad = tc.token.slice(0, -3) + (tc.token.endsWith('AAA') ? 'BBB' : 'AAA')
+const r1 = await raw('ev:' + room, tv.token), r2 = await raw('cmd:' + room, tc.token), r3 = await raw('cmd:' + room, bad), r4 = await raw('cmd:' + room, ''), r5 = await raw('cmd:' + room, to.token)
+console.log('direct join, overlay token, event channel:    ' + (r1.ok ? 'accepted' : 'REFUSED: ' + r1.why))
+console.log('direct join, control token, command channel:  ' + (r2.ok ? 'accepted' : 'REFUSED: ' + r2.why))
+console.log('direct join, changed signature:               ' + (r3.ok ? 'ACCEPTED' : 'refused: ' + r3.why))
+console.log('direct join, no token:                        ' + (r4.ok ? 'ACCEPTED' : 'refused: ' + r4.why))
+console.log('direct join, another account\'s token:         ' + (r5.ok ? 'ACCEPTED' : 'refused: ' + r5.why))
+ok(r1.ok && r2.ok, 'hosted Realtime itself accepts the database-signed tokens on their private channels' + (r1.ok && r2.ok ? '' : '. CAUSE: ' + cause(r1.ok ? r2.why : r1.why)))
+ok(!r3.ok && !r4.ok && !r5.ok, 'and refuses a changed signature, a missing token and another account\'s token' + (r1.ok && r2.ok ? '' : ' (not conclusive while the line above fails)'))
+const V = await client(tv.token), C = await client(tc.token), O = await client(to.token), N = await client(null)
 const vEv = await join(V, 'ev:' + room), vCmd = await join(V, 'cmd:' + room), vRes = await join(V, 'res:' + room), vAsk = await join(V, 'ask:' + room), cEv = await join(C, 'ev:' + room), cCmd = await join(C, 'cmd:' + room), cRes = await join(C, 'res:' + room), cAsk = await join(C, 'ask:' + room)
-ok([vEv, vCmd, vRes, vAsk, cEv, cCmd, cRes, cAsk].every(j => j.st === 'SUBSCRIBED'), 'hosted Realtime accepts the tokens: an overlay link and a control link join their four private channels (if this fails with role ll_relay, set relay_role to authenticated: see QA/STAGING_RUNBOOK.md)')
+const eight = [vEv, vCmd, vRes, vAsk, cEv, cCmd, cRes, cAsk], lost = eight.filter(j => j.st !== 'SUBSCRIBED')
+for (const j of lost) console.log(`  ${eight.indexOf(j) < 4 ? 'overlay' : 'control'} link, ${j.name} channel: ${j.st}${j.why ? ' (' + j.why + ')' : ''}`)
+ok(!lost.length, 'through the client library, an overlay link and a control link join their four private channels' + (!lost.length ? '' : r1.ok && r2.ok ? '. CAUSE: CLIENT LIBRARY: Realtime accepts these tokens directly, so the library is not sending them' : '. CAUSE: see the direct joins above'))
 await say(cCmd, 'check-command'); await say(vCmd, 'view-command'); await say(cEv, 'forged-event'); await say(vEv, 'forged-event-2'); await say(vRes, 'forgedstate'); await say(cRes, 'forgedstate2'); await say(vAsk, 'check?'); await sleep(2500)
 ok(vCmd.got.some(m => m.type === 'check-command'), 'a control link\'s command is delivered')
 ok(!cCmd.got.some(m => m.type === 'view-command'), 'an overlay link\'s command is NOT delivered')
@@ -35,7 +64,7 @@ ok(!cRes.got.some(m => /forgedstate/.test(m.type)) && !vRes.got.some(m => /forge
 ok(cAsk.got.some(m => m.type === 'check?'), 'a view link\'s question is delivered')
 const oJoin = await join(O, 'cmd:' + room), nJoin = await join(N, 'cmd:' + room)
 ok(oJoin.st !== 'SUBSCRIBED' && nJoin.st !== 'SUBSCRIBED', `another account's link and a caller with no token cannot join the private room (${oJoin.st}, ${nJoin.st})`)
-const pub = await join(N, 'cmd:' + room, false); if (pub.st === 'SUBSCRIBED') { await say(pub, 'public-inject'); await say(cCmd, 'check-2'); await sleep(2000) }
+const pub = await join(await client(null), 'cmd:' + room, false)   // (a fresh connection: the one above already holds a refused private channel of this name); if (pub.st === 'SUBSCRIBED') { await say(pub, 'public-inject'); await say(cCmd, 'check-2'); await sleep(2000) }
 ok(pub.st !== 'SUBSCRIBED' || (!vCmd.got.some(m => m.type === 'public-inject') && !pub.got.some(m => m.type === 'check-2')), pub.st === 'SUBSCRIBED' ? 'a public channel with the same name is a separate room: nothing crosses (turn "Allow public access" off after the lockdown)' : 'public channels are switched off')
 // a relay token must open nothing else on this project
 { const H = { apikey: E.LL_KEY, Authorization: 'Bearer ' + tc.token, 'Content-Type': 'application/json' }, tryIt = async (u, o) => { try { const r = await fetch(E.LL_URL + u, { headers: H, ...o }); return { s: r.status, t: (await r.text()).slice(0, 200) } } catch (e) { return { s: 0, t: String(e) } } }

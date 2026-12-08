@@ -7,6 +7,9 @@
   "homepage": "https://livelobbi.com",
   "license": "UNLICENSED",
   "main": "main.cjs",
+  "engines": {
+    "node": ">=20 <25"
+  },
   "scripts": {
     "start": "electron .",
     "dist:mac": "electron-builder --mac --publish always",
@@ -14,12 +17,13 @@
     "test:phase1": "node test/sqltest.mjs && node test/qa-phase1.mjs && node test/qa-review2.mjs && node test/e2e.mjs && node test/compat-330.mjs && node test/local-api.mjs",
     "test:repro-v1": "node test/qa-repro-v1.mjs",
     "test:security": "node test/security.mjs && node test/relay-client.mjs && node test/bridge-relay.mjs && node test/bridge-access.mjs && node test/voice-function.mjs && node test/local-api.mjs && node test/compat-pages.mjs",
-    "test:all": "npm run test:phase1 && npm run test:security && npm run test:staging && npm run test:preflight && npm run test:grants && npm run test:realtime",
+    "test:all": "npm run test:phase1 && npm run test:security && npm run test:staging && npm run test:preflight && npm run test:grants && npm run test:realtime && npm run test:wire",
     "staging": "node scripts/staging.mjs",
     "test:staging": "node test/staging-isolation.mjs",
     "test:preflight": "node test/preflight.mjs",
     "test:grants": "node test/hosted-grants.mjs",
-    "test:realtime": "node test/hosted-realtime.mjs"
+    "test:realtime": "node test/hosted-realtime.mjs",
+    "test:wire": "node test/relay-wire.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
