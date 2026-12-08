@@ -74,11 +74,12 @@ T1b.state('live'); T1b.live('7391234567890', 'miloxor'); await sleep(700); await
 ok(T1b.status().live, 'after a crash the same LIVE continues')
 // crash and the LIVE is over: it gets ended with its last time
 const H3 = fs.mkdtempSync(path.join(os.tmpdir(), 'llh3-')); fs.copyFileSync(path.join(H1, 'device.json'), path.join(H3, 'device.json'))
-fs.writeFileSync(path.join(H3, 'track-session.json'), JSON.stringify({ room: 'ef'.repeat(16), start: Date.now() - 540e3, last: Date.now() - 360e3, gifts: 1, coins: 1, likes: 1, chats: 1, chatters: 1, peak: 1, battles: 0 }))
+const LAST3 = Date.now() - 360e3
+fs.writeFileSync(path.join(H3, 'track-session.json'), JSON.stringify({ room: 'ef'.repeat(16), start: Date.now() - 540e3, last: LAST3, gifts: 1, coins: 1, likes: 1, chats: 1, chatters: 1, peak: 1, battles: 0 }))
 const T3 = makeTrack({ HOME: H3, VERSION: '3.3.0', isTest: () => false })
-await sleep(1600); await T3.flush(true)
-L = (await db.query(`select ended_at, last_at from public.live_sessions where room_hash = '${'ef'.repeat(16)}'`)).rows
-ok(L.length === 1 && L[0].ended_at && Math.abs(new Date(L[0].ended_at) - (Date.now() - 360e3)) < 8000, 'an interrupted LIVE is closed at its last heartbeat')
+// (polls: on a busy machine the background close can take longer than a fixed wait)
+for (let i = 0; i < 40; i++) { await sleep(400); await T3.flush(true); L = (await db.query(`select ended_at, last_at from public.live_sessions where room_hash = '${'ef'.repeat(16)}'`)).rows; if (L.length && L[0].ended_at) break }
+ok(L.length === 1 && L[0].ended_at && Math.abs(new Date(L[0].ended_at) - LAST3) < 8000, 'an interrupted LIVE is closed at its last heartbeat')
 // disconnect and come back inside the grace time: same session
 T2.state('offline', 'not-live'); await sleep(300); T2.state('live'); T2.live('7391234567890', 'miloxor'); await sleep(1200)
 ok(T2.status().live, 'short drop keeps the LIVE going')
