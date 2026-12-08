@@ -14,6 +14,7 @@ export const SECRETS = {
   LINK_CONTROL: { ask: 'Test account A: control link', need: true, link: true },
   LINK_HOST: { ask: 'Test account A: game host link', need: true, link: true },
   LINK_OTHER: { ask: 'Test account B: control link', need: true, link: true },
+  GITHUB_READ_TOKEN: { ask: 'GitHub fine-grained token, READ-ONLY (github_pat_...): both repositories, permission Administration = Read-only, nothing else', need: false, ok: v => /^github_pat_[A-Za-z0-9_]{40,}$/.test(v) },
   GOOGLE_TTS_KEY: { ask: 'Google voice key for staging (optional for now)', need: false, ok: v => v.length >= 20 },
 }
 export const linkKey = v => { const m = String(v).match(/llk_[A-Za-z0-9_-]{43}/); return m ? m[0] : '' }

@@ -5,7 +5,7 @@ import fs from 'fs'; import os from 'os'; import path from 'path'; import readli
 import { spawn, spawnSync, execFileSync } from 'child_process'; import { fileURLToPath } from 'url'
 import { PROD_REF, LL_HOME } from './ll/guard.mjs'
 import * as S from './ll/state.mjs'; import * as secrets from './ll/secrets.mjs'; import * as safe from './ll/safe.mjs'
-import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
+import * as remotes from './ll/remotes.mjs'; import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
 
 const BRIDGE = path.resolve(fileURLToPath(new URL('..', import.meta.url))), LLDIR = path.join(BRIDGE, 'scripts', 'll')
 const isSite = d => fs.existsSync(path.join(d, 'supabase.sql')) && fs.existsSync(path.join(d, 'assets', 'config.js'))
@@ -25,15 +25,19 @@ const CHROME = process.env.LL_CHROME || ['/Applications/Google Chrome.app/Conten
 const nodeOk = () => { const m = +process.versions.node.split('.')[0]; return m >= 20 && m < 25 }
 
 // ---------- what may run ----------
-// "off": nothing hosted runs. "guarded": staging proven separate from production; main is protected by the local guards only.
-// "full": the same, and GitHub itself refuses changes to main in both repositories.
+// "off": nothing hosted runs. "guarded": staging proven separate from production; the local guards protect main.
+// "full": ALSO verified, today, by reading and probing (not assumed): (1) GitHub refuses changes to main in both repositories,
+// (2) the work folders use deploy keys that cannot change those settings, (3) the database certificate is verified.
 function autonomy() {
   const st = S.getState(), v = st.verified || {}, iso = v.isolation
   if (!iso || !iso.ok) return { level: 'off', why: 'staging has not been proven separate from production yet (ll verify)' }
   const fp = verify.fingerprint(secrets.get('SUPABASE_TOKEN') + '|' + secrets.refOf(secrets.get('STAGING_URL')) + '|' + secrets.get('STAGING_KEY'))
   if (fp !== iso.tokenFp) return { level: 'off', why: 'the stored credentials changed since they were verified (ll verify)' }
-  const gh = v.github || []
-  return gh.length === 2 && gh.every(g => g.enforced) ? { level: 'full', why: '' } : { level: 'guarded', why: 'GitHub does not enforce protection of main in both repositories (ll verify shows which)' }
+  const gh = v.github || [], miss = []
+  if (!(gh.length === 2 && gh.every(g => g.enforced))) miss.push('GitHub does not enforce protection of main in both repositories (ll protect)')
+  if (!(v.remotes && v.remotes.ok)) miss.push('the work folders are not yet proven to use deploy keys that cannot change settings (ll keys)')
+  if (!['verified', 'chain-only'].includes(st.dbTls)) miss.push('the database certificate is not verified (ll setup)')
+  return miss.length ? { level: 'guarded', why: miss.join('; ') } : { level: 'full', why: '' }
 }
 const needHosted = () => { const a = autonomy(); if (a.level === 'off') { say('Not run: ' + a.why + '.'); process.exit(3) } }
 
@@ -167,12 +171,13 @@ function repoSlug(root) { const u = git(root, ['remote', 'get-url', 'origin']) |
 async function doVerify(quiet) {
   const miss = secrets.missing().filter(n => !/^LINK_/.test(n))
   if (miss.length) { if (!quiet) say('Cannot verify yet: these are not stored (ll setup): ' + miss.join(', ')); return false }
-  const iso = await verify.isolation(), gh = [SITE, BRIDGE].filter(Boolean).map(r => verify.github(repoSlug(r) || path.basename(r)))
-  S.setState({ stagingRef: iso.ref, verified: { isolation: iso, github: gh } })
+  const iso = await verify.isolation(), gh = await readGithub(), rem = await remotesCheck(true)
+  S.setState({ stagingRef: iso.ref, verified: { isolation: iso, github: gh, remotes: rem } })
   if (!quiet) {
     say('Staging separate from production: ' + (iso.ok ? 'PROVEN' : 'NOT PROVEN'))
     for (const c of iso.checks) say(`  ${c.ok ? 'ok  ' : 'FAIL'}  ${c.name}${c.detail ? ' (' + c.detail + ')' : ''}`)
     say('GitHub protection of main:'); for (const g of gh) say(`  ${g.enforced ? 'ok  ' : 'NO  '}  ${g.slug}: ${g.note}`)
+    for (const l of locks()) say('  ' + l)
     const a = autonomy(); say('Autonomous work: ' + a.level + (a.why ? ' (' + a.why + ')' : ''))
   }
   return iso.ok
@@ -186,12 +191,16 @@ async function doctor(fix) {
   add(fs.existsSync(path.join(BRIDGE, 'node_modules', 'pg')), 'Bridge packages installed', 'npm install in the Bridge folder')
   add(!!CHROME, 'Google Chrome found (browser tests)', 'install Google Chrome')
   add(!!PG_BIN, 'PostgreSQL found (local database tests)', 'brew install postgresql@16  (a new tool: the founder approves the install). Without it only the non-database suites run.')
-  add(!!which('gh'), 'GitHub CLI found (reads branch protection, opens pull requests)', 'brew install gh, then gh auth login')
+  add(!!secrets.get('GITHUB_READ_TOKEN'), 'read-only GitHub token stored (reads branch protection)', 'll setup asks for it (fine-grained, Administration = Read-only)')
   for (const [n, root] of [['site', SITE], ['Bridge', BRIDGE]]) if (root) { const br = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']); add(br && !/^(main|master)$/.test(br), `${n} is on a review branch (${br})`, 'git switch qa/phase1-r2'); add(hooksOn(root), `${n}: commit and push checks are on`, 'll setup (or ll doctor --fix)') }
   const gs = guardState(); add(gs.every(x => x.state === 'ok'), 'guard files are installed and match the reviewed source', gs.some(x => x.state === 'differs') ? 'the founder runs: ll guard install' : 'll setup (or ll doctor --fix)')
   const miss = secrets.missing(); add(!miss.length, 'staging credentials stored', 'll setup asks for: ' + miss.join(', '))
   const a = autonomy(); add(a.level !== 'off', 'staging proven separate from production', a.why)
-  add(a.level === 'full', 'GitHub enforces protection of main in both repositories', 'see ll verify; until then main is protected by the local guards only')
+  const gh0 = (S.getState().verified || {}).github || []; add(gh0.length === 2 && gh0.every(g => g.enforced), 'GitHub enforces protection of main in both repositories', 'll protect shows the exact settings and checks them')
+  const rp = S.getState().repos; add(!!rp, 'work folders use per-repository deploy keys that cannot change settings', 'll keys')
+  if (rp) for (const [k, root] of [['site', SITE], ['bridge', BRIDGE]]) if (root) for (const c of remotes.audit(root, k, rp[k]).filter(c => !c.ok)) add(false, `${k === 'bridge' ? 'Bridge' : 'site'}: ${c.name}`, 'll keys repairs it' + (c.detail ? ' (' + c.detail + ')' : ''))
+  add(!!hosted.loadCA(), 'Supabase database certificate stored', 'download it from Supabase: Database > Settings > SSL Configuration; ll setup stores it')
+  const tl = S.getState().dbTls; if (tl) add(tl !== 'unverified', 'last database connection: ' + tl, 'the certificate is not stored or did not apply: ll setup')
   const lk = S.lockInfo(); add(!lk || lk.alive, lk ? `a run is in progress (${lk.what})` : 'no run in progress', 'a run died and left its lock: ll doctor --fix clears it')
   const j = S.getJournal(); add(!j, 'no staging change is waiting to be put back', 'a lockdown rehearsal was interrupted: ll doctor --fix puts staging back')
   const rb = await safe.realBridge(); add(!(rb.running && !rb.staging), 'the real Bridge is not running (staging needs its port)', 'quit the real LiveLobbi Bridge before ll up or local tests')
@@ -217,6 +226,7 @@ async function status() {
   say(`branches: site ${SITE ? git(SITE, ['rev-parse', '--abbrev-ref', 'HEAD']) + '@' + git(SITE, ['rev-parse', '--short', 'HEAD']) : 'NOT FOUND'}, Bridge ${git(BRIDGE, ['rev-parse', '--abbrev-ref', 'HEAD'])}@${git(BRIDGE, ['rev-parse', '--short', 'HEAD'])}`)
   say(`setup: ${Object.keys(st.steps || {}).join(', ') || 'not started'}${miss.length ? ' | missing credentials: ' + miss.join(', ') : ' | credentials stored'}`)
   say(`autonomy: ${a.level}${a.why ? ' (' + a.why + ')' : ''}`)
+  for (const l of locks()) say('locks: ' + l)
   say(`staging: ${upPids().length ? 'running' : 'stopped'}${st.stagingRef ? ', project ' + st.stagingRef.slice(0, 6) + '..' : ''}${lk && lk.alive ? ' | run in progress: ' + lk.what : ''}${j ? ' | A LOCKDOWN REHEARSAL NEEDS UNDOING: ll doctor --fix' : ''}`)
   say(`last report: ${st.lastReport ? (st.lastReport.ok ? 'PASS ' : 'FAIL ') + st.lastReport.mode + ' ' + st.lastReport.at.slice(0, 16) + ' ' + path.basename(st.lastReport.file) : 'none yet'}`)
   say(`nightly: ${st.nightly ? 'on' : 'off'} | next: read QA/PROGRESS.md in the site folder`)
@@ -245,26 +255,96 @@ async function setup() {
   }
   miss = secrets.missing()
   if (!miss.length) { S.stepDone('credentials'); S.setState({ stagingRef: secrets.refOf(secrets.get('STAGING_URL')) }); say('2. Credentials stored in the Keychain.') } else S.stepClear('credentials')
-  // 4. proof that staging credentials cannot reach production, and what GitHub enforces
+  // 3b. the database certificate (the trust anchor is the file the founder downloads from his own Supabase dashboard)
+  if (!hosted.loadCA()) {
+    if (TTY) {
+      say('   Database certificate: Supabase dashboard > your staging project > Database > Settings > SSL Configuration > Download certificate.')
+      const f = await ask('   Drag the downloaded file into this window and press Enter (Enter alone skips): ')
+      if (f) { try { const pem = fs.readFileSync(path.resolve(f.replace(/^['"]|['"]$/g, '').replace(/\\ /g, ' ').replace(/^~/, os.homedir())), 'utf8'), r = hosted.checkCA(pem); if (!r.ok) say('   ' + r.why); else { fs.mkdirSync(LL_HOME(), { recursive: true, mode: 0o700 }); fs.writeFileSync(hosted.caFile(), pem, { mode: 0o600 }); say('   certificate stored.') } } catch { say('   that file could not be read.') } }
+    }
+    if (!hosted.loadCA()) todo.push('Database certificate: download it (Supabase > Database > Settings > SSL Configuration) and run ll setup; until then the database connection is encrypted but not verified.')
+  }
+  // 4. proof that staging credentials cannot reach production, then the GitHub locks
   if (!secrets.missing().filter(n => !/^LINK_/.test(n)).length) {
     say('3. Checking that nothing stored here can reach production...'); const ok = await doVerify(false)
     if (ok) S.stepDone('isolation'); else { S.stepClear('isolation'); todo.push('Staging is not proven separate from production (see the FAIL lines above). Nothing hosted will run until it is.') }
-    const gh = (S.getState().verified || {}).github || []
-    for (const g of gh.filter(g => !g.enforced)) todo.push(`GitHub, ${g.slug}: ${g.note}.` + (g.available === false ? ' Decision for the founder: GitHub Pro, or accept the local guards only.' : g.available ? ' Switch it on: Settings > Branches > Add rule for main > require a pull request, do not allow bypassing, no force pushes.' : ''))
   }
+  if (!await protect()) todo.push('GitHub protection of main is not enforced in both repositories yet: ll protect')
+  if (!await keysSetup()) todo.push('Deploy keys for the work folders are not proven yet: ll keys')
   // 5. staging smoke test
   if (autonomy().level !== 'off' && !secrets.missing().length) {
     try { const db = await hosted.connect(); try { const f = await hosted.securityFacts(db); if (f.fail) todo.push('Staging database: ' + f.fails.join('; ')); else { S.stepDone('staging-db'); say('4. Staging database reached; security facts hold.') } } finally { await db.end() } } catch (e) { todo.push('Staging database not reached: ' + secrets.scrub(e.message).slice(0, 160)) }
   }
   // 6. tools that widen what can be tested (never installed without the founder)
   if (!PG_BIN) todo.push('Optional: PostgreSQL for the local database tests (brew install postgresql@16).')
-  if (!which('gh')) todo.push('Optional: GitHub CLI (brew install gh, then gh auth login) so protection can be read and pull requests opened.')
   if (!CHROME) todo.push('Optional: Google Chrome for the browser tests.')
   say(''); if (todo.length) { say('Still open:'); todo.forEach((t, i) => say(`  ${i + 1}. ${t}`)) } else say('Setup complete.')
   const a = autonomy(); say(`\nAutonomous work: ${a.level}${a.why ? ' (' + a.why + ')' : ''}. Next: ll up, then ll check hosted.`)
   return todo.some(t => !/^Optional/.test(t)) ? 1 : 0
 }
 
+// ---------- GitHub locks: protection of main, and keys that cannot change it ----------
+const repoDefs = () => [['site', SITE], ['bridge', BRIDGE]].filter(r => r[1])
+const slugOf = (k, root) => repoSlug(root) || (S.getState().repos || {})[k] || path.basename(root)
+async function readGithub() { const tok = secrets.get('GITHUB_READ_TOKEN'); return Promise.all(repoDefs().map(([k, r]) => verify.github(slugOf(k, r), tok))) }
+function locks() {
+  const v = S.getState().verified || {}, gh = v.github || [], r = v.remotes, st = S.getState(), out = []
+  out.push('GitHub main protection: ' + (gh.length ? gh.map(g => `${g.slug.split('/')[1]} ${g.enforced ? 'ENFORCED' : 'not enforced'}`).join(', ') : 'not read yet (ll protect)'))
+  out.push('deploy keys (cannot change settings): ' + (r ? `site ${r.site ? 'proven' : 'NOT proven'}, Bridge ${r.bridge ? 'proven' : 'NOT proven'}` : 'not set up (ll keys)'))
+  out.push('database certificate: ' + (st.dbTls || (hosted.loadCA() ? 'stored, not used yet' : 'not stored (ll setup)')))
+  return out
+}
+// Guides the founder through the classic branch protection rule, then re-reads GitHub until it is enforced (or he skips).
+async function protect() {
+  if (!secrets.get('GITHUB_READ_TOKEN') && TTY) {
+    say('   GitHub read-only token (lets ll CHECK the protection; it cannot change anything):\n   GitHub > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token. Repository access: only the two LiveLobbi repositories.\n   Permissions > Repository permissions > Administration: Read-only (nothing else). Expiry: 90 days.')
+    const v = await ask('   Paste the token (hidden; Enter skips): ', true); if (v) { try { secrets.set('GITHUB_READ_TOKEN', v); say('   stored.') } catch (e) { say('   ' + e.message) } }
+  }
+  for (let round = 0; round < 8; round++) {
+    const gh = await readGithub(); S.setState({ verified: { ...(S.getState().verified || {}), github: gh } })
+    const bad = gh.filter(g => !g.enforced); if (!bad.length) { say('   GitHub enforces protection of main in both repositories.'); S.stepDone('protection'); return true }
+    S.stepClear('protection')
+    for (const g of bad) { say(`\n   ${g.slug}: ${g.note}.`); if (g.available !== null) say(`   Switch it on (about two minutes): https://github.com/${g.slug}/settings/branches
+     1. "Add classic branch protection rule" (not "Add ruleset"). Branch name pattern: main
+     2. Tick "Require a pull request before merging". Leave "Require approvals" UNTICKED (every commit is under your account, so you could not approve your own).
+     3. Tick "Do not allow bypassing the above settings" (this includes you, the administrator).
+     4. Leave "Allow force pushes" and "Allow deletions" UNTICKED. Click Create or Save changes.`) }
+    if (!TTY) return false
+    if ((await ask('\n   Press Enter to check again, or type s to skip for now: ')).toLowerCase() === 's') return false
+  }
+  return false
+}
+// Probes with each deploy key (a dry-run push: nothing is sent): its own repository must accept it, the other must refuse it.
+async function remotesCheck(quiet) {
+  const rp = S.getState().repos; if (!rp) return null
+  const res = { at: new Date().toISOString(), site: false, bridge: false, ok: false, notes: [] }
+  for (const [k, root] of repoDefs()) {
+    const au = remotes.audit(root, k, rp[k]), rc = remotes.reach(k, rp[k], Object.values(rp), remotes.lsRemote, root); res[k] = au.every(c => c.ok) && rc.proven
+    if (!quiet) { say(`${k === 'bridge' ? 'Bridge' : 'Site'} (${rp[k]}):`); for (const c of au) say(`  ${c.ok ? 'ok  ' : 'FAIL'}  ${c.name}${c.detail ? ' (' + c.detail + ')' : ''}`); say(`  ${rc.own === 'ok' ? 'ok  ' : 'FAIL'}  the deploy key can push to its own repository (${rc.own})`); for (const o of rc.others) say(`  ${o.result === 'denied' ? 'ok  ' : 'FAIL'}  the deploy key is refused by ${o.slug} (${o.result})`) }
+    if (!rc.proven) res.notes.push(`${k}: ` + (rc.own !== 'ok' ? 'own repository ' + rc.own : rc.others.filter(o => o.result !== 'denied').map(o => o.slug + ' ' + o.result).join(', ')))
+  }
+  res.ok = res.site && res.bridge; return res
+}
+async function keysSetup() {
+  const rp = S.getState().repos || { site: SITE && repoSlug(SITE), bridge: repoSlug(BRIDGE) }
+  if (!rp.site || !rp.bridge) { say('   Could not read the two repository names (git remote get-url origin).'); return false }
+  const done = async () => { const r = await remotesCheck(true); S.setState({ verified: { ...(S.getState().verified || {}), remotes: r } }); return r && r.ok }
+  if (S.getState().repos && await done()) { S.stepDone('keys'); say('   Work folders use their own deploy keys (proven).'); return true }
+  let pub; try { pub = { site: remotes.ensureKey('site'), bridge: remotes.ensureKey('bridge') } } catch (e) { say('   Could not create the keys (ssh-keygen): ' + e.message); return false }
+  say(`\n   Deploy keys: each work folder gets a key that works for ONE repository and cannot change its settings, so protection cannot be switched off with what an AI session holds.
+   Add each key on GitHub (Settings > Deploy keys > Add deploy key; tick "Allow write access"):
+     site   https://github.com/${rp.site}/settings/keys/new   title: autonomous-site
+       ${pub.site}
+     Bridge https://github.com/${rp.bridge}/settings/keys/new   title: autonomous-bridge
+       ${pub.bridge}`)
+  if (!TTY) return false
+  await ask('\n   Press Enter when both keys are added: ')
+  const all = Object.values(rp), pr = repoDefs().map(([k, root]) => [k, remotes.reach(k, rp[k], all, remotes.lsRemote, root)]), bad = []
+  for (const [k, r] of pr) { if (r.own !== 'ok') bad.push(`${k} key cannot push to ${rp[k]} (${r.own}): is it pasted on that repository, with "Allow write access" ticked?`); for (const o of r.others.filter(o => o.result === 'REACHABLE')) bad.push(`${k} key REACHES ${o.slug}. Remove it from GitHub and stop.`) }
+  if (bad.length) { bad.forEach(b => say('   ' + b)); say('   Nothing was changed. Run  ll keys  again.'); return false }
+  for (const [k, root] of repoDefs()) remotes.wire(root, k, rp[k])
+  S.setState({ repos: rp }); const ok = await done(); if (ok) S.stepDone('keys'); say(ok ? '   Done: the work folders now push and pull with their own deploy keys.' : '   Wired, but not fully proven: ll keys shows which check fails.'); return ok
+}
 // ---------- nightly (off unless the founder switches it on) ----------
 async function nightly(arg) {
   const label = 'com.livelobbi.dev.nightly', plist = path.join(os.homedir(), 'Library', 'LaunchAgents', label + '.plist')
@@ -289,12 +369,15 @@ const HELP = `ll <word>   LiveLobbi developer workflow. Staging only; production
   update             pull both review branches and install
   check quick|local|hosted|full|suite <name>   run tests and write a report (default quick)
   nightly on|off|status   optional nightly run (off by default)
+  protect            guide GitHub protection of main in both repositories, then check it is enforced
+  keys               give each work folder a deploy key that cannot change repository settings, and prove it
   guard install      the founder accepts changed guard files
   report             path of the latest report`
 const [cmd, ...rest] = process.argv.slice(2)
 const run = { help: async () => (say(HELP), 0), setup, status, doctor: () => doctor(rest.includes('--fix')), recover: () => doctor(true), verify: async () => (await doVerify(false)) ? 0 : 1,
   up, down: async () => (down(), 0), update: async () => update(), check: () => check(rest), nightly: () => nightly(rest[0]),
   guard: async () => rest[0] === 'install' ? ((await guardInstall()) ? (say('Guards installed.'), 0) : 1) : (guardState().forEach(x => say(`${x.state.padEnd(8)} ${x.f}`)), 0),
+  protect: async () => ((await protect()) ? 0 : 1), keys: async () => ((await keysSetup()) ? 0 : 1),
   report: async () => (say((S.getState().lastReport || {}).file || 'no report yet'), 0) }[cmd || 'help']
 if (!run) { say(HELP); process.exit(1) }
 if (cmd !== 'doctor' && cmd !== 'recover' && cmd !== 'status' && cmd !== 'help' && S.getJournal() && !(S.lockInfo() || {}).alive) say('Note: an interrupted lockdown rehearsal left staging changed. Run  ll doctor --fix  to put it back.')

@@ -1,7 +1,7 @@
 // Proof, before anything autonomous is allowed to run, that what is stored on this Mac cannot reach production, and a
 // reading of what GitHub actually enforces on main. Every request here is a read (GET). The two requests that go to
 // production's address carry STAGING credentials on purpose and must be refused: that refusal is the proof.
-import crypto from 'crypto'; import { execFileSync } from 'child_process'
+import crypto from 'crypto'
 import { PROD_REF, PROD_KEY } from './guard.mjs'
 import * as secrets from './secrets.mjs'
 const T = process.env.LL_TEST === '1'
@@ -29,18 +29,27 @@ export async function isolation() {
   return { ok: checks.every(c => c.ok), at: new Date().toISOString(), ref, tokenFp: fingerprint(tok + '|' + ref + '|' + key), stagingOrg: org ? fingerprint(org) : '', checks }
 }
 
-// What GitHub enforces on main for a repository ("owner/name"). Reads only.
-export function github(slug) {
-  const api = p => { try { return { ok: true, body: JSON.parse(execFileSync('gh', ['api', p], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000 }).toString() || 'null') } } catch (e) { const out = String(e.stdout || '') + String(e.stderr || ''); return { ok: false, text: out, missing: e.code === 'ENOENT' } } }
+// What GitHub enforces on main for a repository ("owner/name"). Reads only (GET), with a read-only fine-grained token: it can
+// see the settings and cannot change them. Rulesets are not read: the setup asks for a classic branch protection rule.
+const GH = () => (T && process.env.LL_GITHUB_API) || 'https://api.github.com'
+export function interpret(slug, { repo, prot, token }) {
+  const priv = !!repo.private, base = { slug, private: priv }
+  if (prot.status === 200 && prot.body) {
+    const b = prot.body, admins = !!(b.enforce_admins && b.enforce_admins.enabled), pr = !!b.required_pull_request_reviews, force = !!(b.allow_force_pushes && b.allow_force_pushes.enabled), del = !!(b.allow_deletions && b.allow_deletions.enabled)
+    const enforced = admins && pr && !force && !del, n = pr ? b.required_pull_request_reviews.required_approving_review_count || 0 : 0
+    return { ...base, available: true, protected: true, enforced, approvals: n, note: enforced ? 'main requires a pull request, for administrators too; no force pushes or deletion' + (n ? `; it also requires ${n} approval(s), and every commit is under your own account, so you could not approve your own pull request (set approvals to 0)` : '') : 'main is protected but not fully: ' + [!pr && 'no pull request required', !admins && 'administrators can bypass it', force && 'force pushes allowed', del && 'deletion allowed'].filter(Boolean).join(', ') }
+  }
+  const msg = String((prot.body && prot.body.message) || '')
+  if (prot.status === 403 && /Upgrade to GitHub Pro|make this repository public/i.test(msg)) return { ...base, available: false, protected: false, note: 'branch protection is not available for this private repository on the current GitHub plan (it needs GitHub Pro)' }
+  if (prot.status === 404 && /Branch not protected/i.test(msg)) return { ...base, available: true, protected: false, note: 'branch protection is available but not switched on' }
+  if (prot.status === 401 || prot.status === 403 || prot.status === 404) return { ...base, available: null, protected: false, note: token ? 'GitHub refused to show the settings: the read-only token needs Administration = Read-only on this repository (ll setup)' : 'a read-only GitHub token is needed to read this repository\'s settings (ll setup)' }
+  return { ...base, available: null, protected: false, note: 'protection could not be read (GitHub answered ' + prot.status + ')' }
+}
+export async function github(slug, token) {
   if (T && process.env.LL_FAKE_GITHUB) return JSON.parse(process.env.LL_FAKE_GITHUB)[slug] || { slug, available: null, protected: false, note: 'not checked' }
-  const repo = api('repos/' + slug)
-  if (repo.missing) return { slug, available: null, protected: false, note: 'the GitHub CLI (gh) is not installed or not signed in, so this could not be read' }
-  if (!repo.ok) return { slug, available: null, protected: false, note: 'GitHub did not answer for this repository (sign in with gh auth login)' }
-  const priv = !!repo.body.private, p = api(`repos/${slug}/branches/${repo.body.default_branch || 'main'}/protection`)
-  if (!p.ok && /Upgrade to GitHub Pro|make this repository public/i.test(p.text)) return { slug, private: priv, available: false, protected: false, note: 'branch protection is not available for this private repository on the current GitHub plan (it needs GitHub Pro)' }
-  if (!p.ok && /Branch not protected/i.test(p.text)) return { slug, private: priv, available: true, protected: false, note: 'branch protection is available but not switched on' }
-  if (!p.ok) return { slug, private: priv, available: null, protected: false, note: 'protection could not be read (' + p.text.replace(/\s+/g, ' ').slice(0, 100) + ')' }
-  const b = p.body, admins = !!(b.enforce_admins && b.enforce_admins.enabled), pr = !!b.required_pull_request_reviews, force = !!(b.allow_force_pushes && b.allow_force_pushes.enabled), del = !!(b.allow_deletions && b.allow_deletions.enabled)
-  const enforced = admins && pr && !force && !del
-  return { slug, private: priv, available: true, protected: true, enforced, note: enforced ? 'main requires a pull request, for administrators too; no force pushes or deletion' : 'main is protected but not fully: ' + [!pr && 'no pull request required', !admins && 'administrators can bypass it', force && 'force pushes allowed', del && 'deletion allowed'].filter(Boolean).join(', ') }
+  const h = { Accept: 'application/vnd.github+json', 'User-Agent': 'livelobbi-ll', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: 'Bearer ' + token } : {}) }
+  const repo = await get(`${GH()}/repos/${slug}`, h)
+  if (repo.status !== 200 || !repo.body) return { slug, available: null, protected: false, note: repo.status === 404 && !token ? 'this repository is private: a read-only GitHub token is needed to read it (ll setup)' : repo.status === 0 ? 'GitHub could not be reached' : `GitHub did not show this repository (answer ${repo.status})` }
+  const prot = await get(`${GH()}/repos/${slug}/branches/${repo.body.default_branch || 'main'}/protection`, h)
+  return interpret(slug, { repo: repo.body, prot, token: !!token })
 }

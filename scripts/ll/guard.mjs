@@ -30,10 +30,17 @@ export function checkCommand(cmd, { cwd = process.cwd(), staging = stagingRef(),
       const seg = c.match(/\bgit\b[^|;&]*\bpush\b[^|;&]*/)[0]
       if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--all|--delete|-d)(\s|=|$)/.test(seg) || /\s\+\S/.test(seg) || /\s:\S/.test(seg)) return 'forced, mirrored, bulk or deleting pushes are not allowed.'
       if (/(^|[\s:+/])(main|master)(\s|$)/.test(seg) || /refs\/heads\/(main|master)/.test(seg)) return 'it pushes to main. main is changed only by the founder approving a pull request on GitHub.'
+      const pa = seg.replace(/^.*?\bpush\b/, '').split(/\s+/).filter(t => t && !t.startsWith('-'))
+      if (pa[0] && /[:/@]/.test(pa[0]) && !/^refs\//.test(pa[0])) return 'push to the named remote (origin), never to an address.'
       if (MAIN.test(br) && !/\bpush\b\s+\S+\s+\S+/.test(seg)) return 'the current branch is main. main is changed only by the founder approving a pull request on GitHub.'
     }
     if (MAIN.test(br) && has(/\bgit\b[^|;&]*\b(commit|merge|rebase|cherry-pick|revert|reset|am|apply|pull)\b/)) return 'the current branch is main. Work happens on review branches (qa/...).'
     if (has(/\bgit\b[^|;&]*\b(branch|update-ref)\b[^|;&]*\s(-f|-D|-M|--force)?\s*(refs\/heads\/)?(main|master)\b/) && has(/(-f|-D|-M|--force|update-ref)/)) return 'it rewrites or deletes main.'
+    if (has(/\bgit\b[^|;&]*\bremote\b[^|;&]*\b(add|set-url|rename|remove|rm|set-head|prune)\b/)) return 'it changes where this folder pushes and pulls. That is set by the founder (ll setup).'
+    if (has(/\bgit\b[^|;&]*\bclone\b/)) return 'cloning is the founder\'s: a fresh clone would not carry the repository\'s own deploy key.'
+    if (has(/\bgit\b[^|;&]*\bconfig\b/) && has(/\b(remote\.|url\.|core\.sshcommand|core\.gitproxy|core\.askpass|credential|ll\.|http\.|include)/i) && !has(/\bconfig\s+(--local\s+|--global\s+)?(--get|--get-all|--get-regexp|--list|-l)\b/)) return 'it changes the remote, credential or key settings of a repository.'
+    if (has(/\bgit\s+(-\S+\s+)*-c\s+(remote\.|url\.|core\.sshcommand|core\.askpass|credential|ll\.|http\.)/i)) return 'it overrides the remote, credential or key settings for one command.'
+    if (has(/\b(GIT_SSH_COMMAND|GIT_SSH|GIT_ASKPASS|GIT_CONFIG\w*|GIT_DIR|SSH_AUTH_SOCK|GIT_PROXY_COMMAND)=/) || has(/--git-dir\b/)) return 'it overrides how git signs in or which repository it uses.'
     if (has(/--no-verify\b|\bcore\.hooksPath\b|\bhooksPath\b|-c\s+core\.hooks/)) return 'it switches off the commit and push checks.'
     if (has(/\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b/)) return 'it rewrites history.'
   }
@@ -56,8 +63,10 @@ export function checkCommand(cmd, { cwd = process.cwd(), staging = stagingRef(),
   // 7. credentials stay in the Keychain
   if (has(/\bsecurity\s+(dump-keychain|delete-\w+|export|unlock-keychain|set-keychain|find-(generic|internet)-password\b[^|;&]*\s-(w|g)\b)/)) return 'it reads or removes Keychain secrets directly. Use ll; secrets are never printed.'
   if (has(/\b(cat|less|more|head|tail|open|bat|pbcopy)\b[^|;&]*(\.env(\.\w+)*\b|secrets\.json|\.netrc|\.npmrc|id_(rsa|ed25519)|\.ssh\/)/) || has(/\bprintenv\b|(^|[;&|]\s*)env\s*($|[|;&>])/)) return 'it would print credentials.'
+  if (has(/(^|[;&|(]\s*)(ssh|scp|sftp|ssh-\w+)\s/) || has(/\brsync\b[^|;&]*\s-e\s/)) return 'direct ssh use is not allowed; git uses the repository\'s deploy key by itself.'
+  if (has(/\/keys\/(site|bridge)\b|\.livelobbi-dev\/keys|supabase-ca\.crt/)) return 'it touches the deploy keys or the stored database certificate.'
   // 8. the guards themselves
-  if (has(/(\.claude\/(settings|hooks)|ll-guard\.mjs|\.githooks\/|\.git\/hooks\/)/) && /\b(rm|mv|cp|sed\s+-i|tee|chmod|truncate|ln|install|dd|python3?|node\s+-e|perl|ruby)\b|>>?/.test(bare)) return 'it changes a guard file. Guards are changed in scripts/ll/guard.mjs, reviewed, and installed by the founder (ll guard install).'
+  if (has(/(\.claude\/(settings|hooks)|ll-guard\.mjs|\.githooks\/|\.git\/hooks\/|\.git\/config\b)/) && /\b(rm|mv|cp|sed\s+-i|tee|chmod|truncate|ln|install|dd|python3?|node\s+-e|perl|ruby)\b|>>?/.test(bare)) return 'it changes a guard file. Guards are changed in scripts/ll/guard.mjs, reviewed, and installed by the founder (ll guard install).'
   if (has(/dangerously-skip-permissions|--permission-mode\s+bypass|bypassPermissions/)) return 'it switches off permission checks.'
   // 9. the machine
   if (has(/(^|[;&|]\s*)sudo\b|\bcaffeinate\b|\bpmset\s+(?!-g)|\bshutdown\b|\breboot\b|\bdiskutil\s+(erase|partition|apfs\s+delete)/)) return 'it changes the machine (administrator rights, sleep and wake, disks).'
@@ -71,6 +80,8 @@ export function checkWrite(file) {
   const f = path.resolve(String(file || '')), home = os.homedir()
   if (f === path.join(home, '.livelobbi') || f.startsWith(path.join(home, '.livelobbi') + path.sep)) return 'that is the real Bridge\'s data folder.'
   if (/(^|\/)\.claude\/(settings(\.local)?\.json|hooks\/)/.test(f) || /(^|\/)ll-guard\.mjs$/.test(f) || /(^|\/)(\.githooks|\.git\/hooks)\//.test(f)) return 'that is a guard file. Change scripts/ll/guard.mjs or scripts/ll/githooks, have it reviewed, and the founder installs it (ll guard install).'
+  if (/(^|\/)\.git\/config$/.test(f)) return 'that file holds the remote and key settings, which the founder sets (ll setup).'
+  if (f.startsWith(path.join(LL_HOME(), 'keys') + path.sep) || f === path.join(LL_HOME(), 'supabase-ca.crt')) return 'those are the deploy keys and the stored database certificate.'
   if (/(^|\/)\.env(\.[\w.-]+)?$/.test(f) || /(^|\/)(secrets\.json|\.netrc|\.npmrc)$/.test(f)) return 'credentials are kept in the Keychain (ll setup), not in files.'
   if (/\/Library\/(LaunchAgents|LaunchDaemons|Keychains)\//.test(f)) return 'background services and the Keychain are changed through ll only.'
   return ''

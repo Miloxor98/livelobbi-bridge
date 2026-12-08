@@ -1,6 +1,13 @@
 #!/bin/sh
 # LiveLobbi push check (both repos): nothing is pushed to main from a terminal. main changes only when the founder approves
 # a pull request on GitHub. (GitHub branch protection is the real lock where the plan allows it; this is the local one.)
+# Once ll setup has given this folder its own repository and deploy key (ll.allowedRemote), a push to any other address is
+# refused. ll.allowedRemote is set only by ll setup; the guard stops an AI session changing it.
+allowed=$(git config --get ll.allowedRemote 2>/dev/null)
+if [ -n "$allowed" ] && [ "$2" != "$allowed" ]; then
+  echo "Push refused: this folder may push only to its own repository, not to $2." >&2
+  exit 1
+fi
 while read local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main|refs/heads/master)
