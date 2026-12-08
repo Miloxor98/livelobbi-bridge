@@ -25,8 +25,8 @@ export async function startServer() {
   if (fs.existsSync(path.join(BIN, '..', 'lib', 'pg_cron.so'))) conf += `shared_preload_libraries = 'pg_cron'\ncron.database_name = 'postgres'\n`
   fs.appendFileSync(`${dir}/data/postgresql.conf`, conf)
   sh(`${BIN}/pg_ctl -D ${dir}/data -l ${dir}/log -w start`)
-  server = { dir, port, stop: () => { try { sh(`${BIN}/pg_ctl -D ${dir}/data -m immediate stop`) } catch {} } }
-  process.on('exit', server.stop)
+  server = { dir, port, stop: () => { try { sh(`${BIN}/pg_ctl -D ${dir}/data -m immediate stop`) } catch {} try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} } }
+  process.on('exit', server.stop); for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => { server.stop(); process.exit(130) })
   return server
 }
 export const conn = async (db, user) => { const c = new pg.Client({ host: server.dir, port: server.port, database: db, user }); await c.connect(); c.on('error', () => {}); return c }
@@ -48,16 +48,19 @@ create function auth.jwt() returns jsonb language sql stable as $$ select coales
 grant execute on function auth.jwt() to postgres, anon, authenticated, service_role;
 -- Realtime's table and helper, as far as authorization goes: policies on realtime.messages are evaluated with realtime.topic() set to the channel
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'supabase_realtime_admin') then create role supabase_realtime_admin nologin; end if; end $$;
-create schema realtime; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now());
+create schema realtime;
+-- as on hosted Supabase: a uuid id (no sequence), split into daily partitions by the time a message was inserted
+create table realtime.messages (topic text not null, extension text not null, payload jsonb, event text, private boolean default false, updated_at timestamp default now() not null, inserted_at timestamp default now() not null, id uuid default gen_random_uuid() not null, primary key (id, inserted_at)) partition by range (inserted_at);
+create table realtime.messages_today partition of realtime.messages for values from (current_date - 1) to (current_date + 3);
 create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
 -- Hosted Supabase: realtime.messages belongs to the internal role supabase_realtime_admin (postgres is not a member and not a superuser),
 -- row security is already on, and postgres holds plain privileges without grant option. The only thing postgres may do to the table
 -- without owning it is create, alter and drop POLICIES (the supautils extension allows that for a fixed list of tables). Every other
 -- statement is refused by Postgres's own owner check, and a GRANT by a non-owner without grant option does nothing but warn.
-alter table realtime.messages owner to supabase_realtime_admin; alter table realtime.messages enable row level security; alter sequence realtime.messages_id_seq owner to supabase_realtime_admin;
+alter table realtime.messages owner to supabase_realtime_admin; alter table realtime.messages_today owner to supabase_realtime_admin; alter table realtime.messages enable row level security;
 alter schema realtime owner to supabase_admin;
 grant usage on schema realtime to postgres, anon, authenticated, service_role; grant select, insert on realtime.messages to anon, authenticated, service_role; grant all on realtime.messages to postgres;
-grant usage on sequence realtime.messages_id_seq to anon, authenticated;
+
 -- stand-in for supautils: for the length of a policy statement on realtime.messages the table is handed to postgres, then handed back
 create schema zz_harness;
 create function zz_harness.zz_supautils_start() returns event_trigger language plpgsql security definer set search_path = pg_catalog as $$
@@ -93,7 +96,7 @@ export async function makeDb({ migration = true, pgcryptoIn = 'extensions', name
   let setup = SETUP.replace('create extension pgcrypto with schema extensions', `create extension pgcrypto with schema ${pgcryptoIn}`)
   if (!defaultGrants) setup = setup.split('\n').filter(l => !/^alter default privileges for role postgres in schema public grant (all on tables|all on sequences)/.test(l)).join('\n')
   await su.query(setup)
-  if (realtime === 'open') await su.query(`drop event trigger zz_supautils_start; drop event trigger zz_supautils_end; drop function zz_harness.zz_supautils_start(); drop function zz_harness.zz_supautils_end(); alter table realtime.messages owner to postgres; alter table realtime.messages disable row level security; alter sequence realtime.messages_id_seq owner to postgres; alter schema realtime owner to postgres`)
+  if (realtime === 'open') await su.query(`drop event trigger zz_supautils_start; drop event trigger zz_supautils_end; drop function zz_harness.zz_supautils_start(); drop function zz_harness.zz_supautils_end(); drop table realtime.messages; create table realtime.messages (id bigserial primary key, topic text not null, extension text not null, payload jsonb, event text, private boolean default true, inserted_at timestamptz default now()); alter table realtime.messages owner to postgres; alter sequence realtime.messages_id_seq owner to postgres; grant select, insert on realtime.messages to anon, authenticated, service_role; grant usage on sequence realtime.messages_id_seq to anon, authenticated; alter schema realtime owner to postgres`)
   await su.query(`alter database ${db} set search_path = "$user", public, extensions; grant all on database ${db} to postgres`)
   if (db === 'postgres') await su.query(`create extension if not exists pg_cron; grant usage on schema cron to postgres; grant execute on all functions in schema cron to postgres`)
   await su.end()
