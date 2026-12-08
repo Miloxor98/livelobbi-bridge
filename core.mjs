@@ -247,13 +247,14 @@ let lanSrv = [], v6Srv = null
 let doorGen = 0
 function listenAll() {
   const on = !!(cfg.lan && cfg.lan.on && cfg.lan.hash)
-  for (const x of [...lanSrv, v6Srv]) { try { x && x.close() } catch {} } lanSrv = []; v6Srv = null
+  // only the network doors depend on the setting; the IPv6 door for this computer is opened once and never rebuilt (QA-053)
+  for (const x of lanSrv) { try { x && x.close() } catch {} } lanSrv = []
   // extra doors into the same server: this computer over IPv6, and (only when turned on) the network
   // closing a door also cuts the connections that came through it (so turning the network off, or making a new key, takes effect at once)
   // the old door may still hold the port for a moment after closing: retry briefly, and drop retries from an older rebuild (QA-053)
   const gen = ++doorGen
   const door = (host) => { let tries = 0; const socks = new Set(), d = net.createServer(sock => { socks.add(sock); sock.on('close', () => socks.delete(sock)); server.emit('connection', sock) }); d.on('error', e => { try { console.error(`door ${host}:${PORT} ${e && e.code || e}`) } catch {} if (e && e.code === 'EADDRINUSE' && tries++ < 40 && gen === doorGen) setTimeout(() => { if (gen === doorGen && !d.listening) try { d.listen(PORT, host) } catch {} }, 100) }); d.listen(PORT, host); const end = d.close.bind(d); d.close = () => { for (const k of socks) { try { k.destroy() } catch {} } end() }; return d }
-  v6Srv = door('::1')
+  if (!v6Srv) v6Srv = door('::1')
   if (on) lanSrv = lanAddrs().map(a => door(a))
 }
 function lanApi(req, res, cors, local, trusted) {
