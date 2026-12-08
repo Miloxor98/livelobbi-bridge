@@ -25,9 +25,10 @@ const run = (file, env) => new Promise(res => { let out = ''; const p = spawn(pr
 // ---------- 1. the hosted check script ----------
 { const from = H.joins.length, r = await run(path.join(here, 'hosted-relay-check.mjs'), { LL_URL: H.url, LL_KEY: H.publishable, LL_VIEW: 'llk_view', LL_CONTROL: 'llk_ctl', LL_OTHER: 'llk_other', LL_HOST: 'llk_host', LL_DEVICE: DEV, LL_DEVICE_SECRET: 'devsecret' })
   const mine = H.joins.slice(from)
-  ok(r.code === 0 && /passed 15, failed 0/.test(r.out), 'the hosted check script passes against a server that speaks Realtime\'s own protocol' + (r.code === 0 ? '' : '\n' + r.out.split('\n').filter(l => /FAIL/.test(l)).join('\n')))
+  ok(r.code === 0 && /passed 17, failed 0/.test(r.out), 'the hosted check script passes against a server that speaks Realtime\'s own protocol' + (r.code === 0 ? '' : '\n' + r.out.split('\n').filter(l => /FAIL/.test(l)).join('\n')))
   ok(mine.filter(j => j.private && j.ok).length >= 12 && !mine.some(j => j.token === 'publishable'), 'in it, no private channel was ever asked for with the public key in place of the relay token')
   ok(!/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|sb_publishable_W|devsecret|llk_view|wire-test-secret/.test(r.out) && /token header: alg HS256/.test(r.out) && /direct join, changed signature: +refused/.test(r.out), 'its diagnostic lines name the header, the claims and the server\'s answers, and contain no token, key, link or secret') }
+H.madeUp = 0   // (the minute of refusals the script's last test causes is over)
 // each server-side cause is told apart by the script
 { const Hs = await makeHosted({ secret: 'vault-value-'.repeat(4), keys }); Hs.verifyWith = 'realtime-key-'.repeat(4)
   const r = await run(path.join(here, 'hosted-relay-check.mjs'), { LL_URL: Hs.url, LL_KEY: Hs.publishable, LL_VIEW: 'llk_view', LL_CONTROL: 'llk_ctl', LL_OTHER: 'llk_other' }); Hs.close()

@@ -35,6 +35,10 @@ const cause = why => /expired/i.test(why) ? 'TOKEN EXPIRED (clock difference?)' 
   : /private/i.test(why) ? 'PROJECT SETTING: private channels' : /HTTP|connection|no answer/i.test(why) ? 'CONNECTION: Realtime was not reached' : 'UNKNOWN (send this line back)'
 const say = (j, type) => j.st !== 'SUBSCRIBED' ? null : j.ch.send({ type: 'broadcast', event: 'm', payload: { type, _s: 'check', _n: Date.now(), _t: Date.now() } })
 const tv = await rpc('relay_token', { p_key: E.LL_VIEW }), tc = await rpc('relay_token', { p_key: E.LL_CONTROL }), to = await rpc('relay_token', { p_key: E.LL_OTHER })
+// Every token is asked for now, before the made-up-keys test: that test makes the server refuse ALL key calls from this
+// computer for a minute (valid ones too), which is what made the game host line fail when it asked afterwards.
+const th = E.LL_HOST ? await rpc('relay_token', { p_key: E.LL_HOST }) : null, td = E.LL_DEVICE ? await rpc('relay_token_device', { p_device: E.LL_DEVICE, p_secret: E.LL_DEVICE_SECRET }) : null
+const send = t => t && t.ok ? '[' + (t.send || []).join(', ') + ']' : 'refused (' + ((t && t.error) || 'no answer') + ')'
 ok(tv.ok && tc.ok && to.ok && tv.room === tc.room && tv.room !== to.room, 'tokens are issued, one room per account' + (tv.ok ? '' : ' (' + (tv.error || 'no answer') + ': is the relay secret set?)'))
 if (!tv.ok || !tc.ok) process.exit(1)
 const room = tv.room, part = t => JSON.parse(Buffer.from(t, 'base64url'))
@@ -70,12 +74,22 @@ ok(pub.st !== 'SUBSCRIBED' || (!vCmd.got.some(m => m.type === 'public-inject') &
 { const H = { apikey: E.LL_KEY, Authorization: 'Bearer ' + tc.token, 'Content-Type': 'application/json' }, tryIt = async (u, o) => { try { const r = await fetch(E.LL_URL + u, { headers: H, ...o }); return { s: r.status, t: (await r.text()).slice(0, 200) } } catch (e) { return { s: 0, t: String(e) } } }
   const prof = await tryIt('/rest/v1/profiles?select=id'), keysT = await tryIt('/rest/v1/access_keys?select=id'), pair = await tryIt('/rest/v1/rpc/create_pair_code', { method: 'POST', body: '{}' }), up = await tryIt('/storage/v1/object/sfx/' + JSON.parse(Buffer.from(tc.token.split('.')[1], 'base64url')).sub + '/x.mp3', { method: 'POST', body: 'x' })
   ok((prof.s >= 400 || prof.t === '[]') && (keysT.s >= 400 || keysT.t === '[]') && pair.s >= 400 && up.s >= 400, `a relay token used against the database API and file storage gets nothing (profiles ${prof.s}, links ${keysT.s}, pairing ${pair.s}, upload ${up.s})`) }
+if (E.LL_HOST) { console.log(`game host link: token ${th.ok ? 'issued' : 'REFUSED (' + (th.error || 'no answer') + (th.error === 'slow' ? ': too many key calls from this computer in the last minute, wait a minute and run again' : '') + ')'}, same room as the overlay link: ${th.ok ? th.room === room : 'n/a'}, may send on ${send(th)}; overlay link may send on ${send(tv)}`)
+  ok(th.ok && th.room === room && (th.send || []).includes('res') && !(tv.send || []).includes('res'), 'the game host link gets a token for this account that may publish results (and the overlay link\'s may not)')
+  if (th.ok) { const Hc = await client(th.token), hRes = await join(Hc, 'res:' + room), hd = await raw('res:' + room, th.token)
+    console.log(`game host link, results channel: direct join ${hd.ok ? 'accepted' : 'REFUSED: ' + hd.why}; through the library ${hRes.st}${hRes.st === 'SUBSCRIBED' ? '' : ' (' + hRes.why + ')'}; the control link is ${cRes.got.closed ? 'NO LONGER' : 'still'} listening there`)
+    const sent = hRes.st === 'SUBSCRIBED' ? await say(hRes, 'hoststate') : 'not sent'; await sleep(2500)
+    ok(cRes.got.some(m => m.type === 'hoststate'), 'a game host link can publish game results' + (cRes.got.some(m => m.type === 'hoststate') ? '' : ` (send answered: ${clean(sent)})`)) }
+  else ok(false, 'a game host link can publish game results (not tested: no token)') }
+if (E.LL_DEVICE) { console.log(`linked computer: token ${td.ok ? 'issued' : 'REFUSED (' + (td.error || 'no answer') + ')'}, may send on ${send(td)}`)
+  if (td.ok) { const D = await client(td.token), dEv = await join(D, 'ev:' + td.room); await say(dEv, 'device-event'); await sleep(2000); ok(td.room === room && vEv.got.some(m => m.type === 'device-event'), 'the linked computer can publish events and the pages receive them' + (dEv.st === 'SUBSCRIBED' ? '' : ` (${dEv.st}: ${dEv.why})`)) }
+  else ok(false, 'the linked computer can publish events and the pages receive them (not tested: no token)') }
+// (kept after everything that needs a new token; the expiry test below only uses the connection it already has)
 // abuse protection as the hosted gateway presents callers
 { const out = []; for (let i = 0; i < 25; i++) out.push((await rpc('key_access', { p_key: 'llk_' + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url') })).error)
-  ok(out[0] === 'key' && out[24] === 'slow', 'made-up keys are turned away after 20 a minute (wait a minute before running this script again)') }
-if (E.LL_HOST) { const th = await rpc('relay_token', { p_key: E.LL_HOST }), Hc = await client(th.token), hRes = await join(Hc, 'res:' + room); await say(hRes, 'hoststate'); await sleep(2000); ok(th.ok && cRes.got.some(m => m.type === 'hoststate'), 'a game host link can publish game results') }
-if (E.LL_DEVICE) { const td = await rpc('relay_token_device', { p_device: E.LL_DEVICE, p_secret: E.LL_DEVICE_SECRET }), D = await client(td.token), dEv = await join(D, 'ev:' + td.room)
-  await say(dEv, 'device-event'); await sleep(2000); ok(td.ok && td.room === room && vEv.got.some(m => m.type === 'device-event'), 'the linked computer can publish events and the pages receive them') }
+  ok(out[0] === 'key' && out[24] === 'slow', 'made-up keys are turned away after 20 a minute (wait a minute before running this script again)')
+  const after = await rpc('relay_token', { p_key: E.LL_VIEW })
+  ok(after.ok === false && after.error === 'slow', 'and for that minute the same caller gets no token even with a valid link (' + (after.ok ? 'a token was issued' : after.error) + ')') }
 if (E.LL_EXPIRY) { console.log('waiting 6 minutes without renewing the control token...'); await sleep(360000); await say(cCmd, 'after-expiry'); await sleep(2500)
   ok(cCmd.got.closed === true || !vCmd.got.some(m => m.type === 'after-expiry'), 'a connection whose token ran out can no longer send (this is what cuts off a removed link)') }
 console.log(`hosted relay check: passed ${pass}, failed ${fail}`); process.exit(fail ? 1 : 0)

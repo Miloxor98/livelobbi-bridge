@@ -35,6 +35,8 @@ export async function makeHosted({ secret, publishable = 'sb_publishable_WIRETES
     if (req.method === 'OPTIONS') return out(200, {})
     let j = {}; try { j = JSON.parse(body || '{}') } catch {}
     const u = req.url.split('?')[0]
+    // like the database: once a caller has sent 20 made-up keys in a minute, every key call from it is refused for that minute, valid keys too
+    if (H.madeUp >= 20 && /^\/rest\/v1\/rpc\/relay_token/.test(u)) return out(200, { ok: false, error: 'slow' })
     if (u === '/rest/v1/rpc/relay_token') { const k = keys[j.p_key]; return out(200, k ? mint(k.sub, k.room, ['ev', 'cmd', 'res', 'ask'], k.send) : { ok: false, error: 'key' }) }
     if (u === '/rest/v1/rpc/relay_token_device') { const d = devices[j.p_device]; return out(200, d && d.secret === j.p_secret ? mint(j.p_device, d.room, ['ev', 'cmd', 'res', 'ask'], ['ev', 'cmd', 'res', 'ask']) : { ok: false, error: 'device' }) }
     if (u === '/rest/v1/rpc/key_access') return out(200, { ok: false, error: ++H.madeUp > 20 ? 'slow' : 'key' })
