@@ -66,6 +66,10 @@ await page.fill('#tt2', 'takenname'); await page.click('#fProf button[type=submi
 ok(await until(async () => /already linked to another/.test(await page.textContent('#toast')), 4000) && (await q(`select tiktok from public.profiles where id = $1`, [A]))[0].tiktok === 'alpha' && (await page.textContent('#hi')) === '@alpha', 'local: an @ that belongs to another account is refused with a plain message and the screen keeps the saved @')
 st.console.length = 0; st.bad.length = 0   // (that refusal, a 409 from the server, was the point of the step above)
 
+// ---------- Chat Voices is Coming soon for everyone without early access ----------
+{ const cv = await page.evaluate(() => { const c = [...document.querySelectorAll('.gcard')].find(x => /Chat Voices/.test(x.textContent)); return c ? { soon: /Coming soon/.test(c.querySelector('.pic').textContent), links: c.querySelectorAll('[data-copy],a[href*="/play/tts"],[data-live]').length } : null })
+  ok(cv && cv.soon && cv.links === 0, 'local: Chat Voices shows as Coming soon with no copy link, controls or preview for a normal account' + (cv ? '' : ' (card missing)')) }
+
 // ---------- private links: create, then remove one ----------
 ok(await until(() => page.isVisible('#keys'), 3000), 'local: the Private links card is shown (the access_keys table answers)')
 await page.click('#keyNew')
