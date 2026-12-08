@@ -11,7 +11,13 @@ const UPD = { state: 'idle', version: '', progress: 0 }
 let updater = null
 try { updater = require('electron-updater').autoUpdater } catch {}
 
+// float mode: the small bar replaces the full window until you tap Full, so nothing else brings the full window back
+let floatOn = false
 function show() {
+  if (floatOn) { if (flt && !flt.isDestroyed()) { flt.show(); flt.focus() } else if (port) openFloat(); return }
+  showFull()
+}
+function showFull() {
   if (!win) return create()
   if (win.isMinimized()) win.restore()
   win.show(); win.focus()
@@ -31,7 +37,7 @@ function create() {
   // links to the website open in the normal browser
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url) } })
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => { if (!floatOn) win.show() })
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); if (process.platform === 'darwin') app.dock && app.dock.hide() } })
   win.on('show', () => { if (process.platform === 'darwin') app.dock && app.dock.show() })
   if (port) win.loadURL('http://localhost:' + port + '/')
@@ -86,19 +92,24 @@ function openLobbiView(user) {
 let flt = null
 const FLTF = () => path.join(app.getPath('userData'), 'float-window.json')
 function openFloat() {
-  if (flt && !flt.isDestroyed()) { flt.show(); return }
+  floatOn = true; saveFloat()
+  if (win && !win.isDestroyed()) win.hide()
+  if (flt && !flt.isDestroyed()) { flt.show(); flt.focus(); return }
+  if (!port) return
   let b = { width: 84, height: 450 }; try { b = Object.assign(b, JSON.parse(fs.readFileSync(FLTF(), 'utf8'))) } catch {}
   flt = new BrowserWindow({ ...b, width: 84, height: 450, frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
     title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
   flt.setAlwaysOnTop(true, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   flt.webContents.setUserAgent(flt.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   flt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  const keep = () => { try { if (!flt.isDestroyed()) { const [x, y] = flt.getPosition(); fs.writeFileSync(FLTF(), JSON.stringify({ x, y })) } } catch {} }
-  flt.on('moved', keep); flt.on('closed', () => { flt = null })
+  const keep = () => { try { if (!flt.isDestroyed()) { const [x, y] = flt.getPosition(); fs.writeFileSync(FLTF(), JSON.stringify({ x, y, on: floatOn })) } } catch {} }
+  flt.on('moved', keep); flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
   flt.loadURL('http://localhost:' + port + '/float')
   if (win && !win.isDestroyed()) win.hide()
 }
-function closeFloat() { if (flt && !flt.isDestroyed()) flt.close(); flt = null; show() }
+function closeFloat() { floatOn = false; saveFloat(); if (flt && !flt.isDestroyed()) flt.close(); flt = null; showFull() }
+// remember float mode, so the Bridge opens the way you left it
+function saveFloat() { try { let o = {}; try { o = JSON.parse(fs.readFileSync(FLTF(), 'utf8')) } catch {} o.on = floatOn; fs.writeFileSync(FLTF(), JSON.stringify(o)) } catch {} }
 
 const WINF = path.join(app.getPath('userData'), 'control-window.json')
 function winBounds() {
@@ -231,7 +242,7 @@ app.whenReady().then(async () => {
   process.env.LL_VERSION = app.getVersion()
   globalThis.LLD = {
     info: () => ({ update: UPD, login: login(), cleaned, platform: process.platform }),
-    ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/') },
+    ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/'); if (floatOn) openFloat() },
     quit: () => { quitting = true; app.quit() },
     install, check, setLogin,
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
@@ -268,6 +279,7 @@ app.whenReady().then(async () => {
     }
   }
   const hidden = process.argv.includes('--hidden') || (app.getLoginItemSettings().wasOpenedAsHidden)
+  try { floatOn = !!JSON.parse(fs.readFileSync(FLTF(), 'utf8')).on && !hidden } catch {}
   if (!hidden) create()
   makeTray()
   await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)
