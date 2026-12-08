@@ -54,4 +54,11 @@ else {
   ok(await refused(lan + '/api/state'), 'turned off: the network cannot reach the Bridge again')
 }
 ok((await post('/api/quit', SITE)).status === 200, 'the dashboard can still turn the Bridge off')
+// QA-052: turning network access on or off rebuilds the listeners, including the IPv6 one; a request that came in over IPv6
+// (what "localhost" means on many Macs) must still get its answer
+{ const v6 = 'http://[::1]:' + PORT, pj = async (on) => { try { const r = await fetch(v6 + '/api/lan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }); return (await r.json()).on === on } catch (e) { return 'error: ' + (e.cause && e.cause.message || e.message) } }
+  let has6 = false; try { has6 = (await fetch(v6 + '/api/state')).ok } catch {}
+  if (!has6) console.log('  (no IPv6 loopback here: the IPv6 toggle check is skipped)')
+  else { const a = await pj(true); await sleep(300); const b = await pj(false); await sleep(300); const still = (await fetch(v6 + '/api/state')).ok
+    ok(a === true && b === true && still, 'turning network access on and off from a page reached over IPv6 gets its answer, and the IPv6 address keeps working' + (a !== true ? ' (on: ' + a + ')' : '') + (b !== true ? ' (off: ' + b + ')' : '')) } }
 const { fail } = T.done(); p.kill('SIGKILL'); process.exit(fail ? 1 : 0)

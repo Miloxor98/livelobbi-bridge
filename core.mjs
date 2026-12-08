@@ -260,9 +260,11 @@ function lanApi(req, res, cors, local, trusted) {
   let body = ''; req.on('data', d => { body += d; if (body.length > 500) req.destroy() })
   req.on('end', () => {
     let j = {}; try { j = JSON.parse(body || '{}') } catch {}
-    if (!j.on) { cfg.lan = { on: false }; saveCfg(); listenAll(); return ok({ ok: true, on: false }) }
+    // answer first, then rebuild the listeners: rebuilding closes the IPv6 door this very request may have come through (QA-052)
+    const after = () => res.once('finish', () => setImmediate(listenAll))
+    if (!j.on) { cfg.lan = { on: false }; saveCfg(); after(); return ok({ ok: true, on: false }) }
     const key = crypto.randomBytes(24).toString('base64url')
-    cfg.lan = { on: true, hash: crypto.createHash('sha256').update(key).digest('hex') }; saveCfg(); listenAll()
+    cfg.lan = { on: true, hash: crypto.createHash('sha256').update(key).digest('hex') }; saveCfg(); after()
     ok({ ok: true, on: true, key, links: lanAddrs().map(a => `http://${a}:${PORT}/control?lan=${key}`) })
   })
 }
