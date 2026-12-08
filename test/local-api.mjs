@@ -6,7 +6,9 @@ import WebSocket from 'ws'
 import { tally } from './pg.mjs'
 const T = tally('local-api'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llb-')), PORT = 8787, base = 'http://localhost:' + PORT
+let bridgeErr = ''
 const p = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: 'http://127.0.0.1:9', LL_SITE: 'http://127.0.0.1:9' }, stdio: 'ignore' })
+p.stderr && p.stderr.on('data', d => { bridgeErr = (bridgeErr + d).slice(-4000) })
 process.on('exit', () => p.kill('SIGKILL'))
 let up = false; for (let i = 0; i < 40 && !up; i++) { await sleep(250); try { up = (await fetch(base + '/api/state')).ok } catch {} }
 ok(up, 'the Bridge starts')
@@ -59,6 +61,6 @@ ok((await post('/api/quit', SITE)).status === 200, 'the dashboard can still turn
 { const v6 = 'http://[::1]:' + PORT, pj = async (on) => { try { const r = await fetch(v6 + '/api/lan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }); return (await r.json()).on === on } catch (e) { return 'error: ' + (e.cause && e.cause.message || e.message) } }
   let has6 = false; try { has6 = (await fetch(v6 + '/api/state')).ok } catch {}
   if (!has6) console.log('  (no IPv6 loopback here: the IPv6 toggle check is skipped)')
-  else { const a = await pj(true); await sleep(300); const b = await pj(false); await sleep(300); const still = (await fetch(v6 + '/api/state')).ok
+  else { const a = await pj(true); await sleep(300); const b = await pj(false); await sleep(600); let still = false; try { still = (await fetch(v6 + '/api/state')).ok } catch (e) { still = false; console.log('  IPv6 after toggling: ' + (e.cause && e.cause.code || e.message) + '; Bridge errors: ' + (bridgeErr.split('\n').filter(l => /door|Error/.test(l)).slice(-6).join(' | ') || 'none')) }
     ok(a === true && b === true && still, 'turning network access on and off from a page reached over IPv6 gets its answer, and the IPv6 address keeps working' + (a !== true ? ' (on: ' + a + ')' : '') + (b !== true ? ' (off: ' + b + ')' : '')) } }
 const { fail } = T.done(); p.kill('SIGKILL'); process.exit(fail ? 1 : 0)
