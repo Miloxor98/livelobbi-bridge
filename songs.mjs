@@ -8,12 +8,18 @@ import crypto from 'crypto'
 const API = 'https://api.spotify.com/v1'
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
 export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
-const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15 }
+const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true }
 
 export function makeSongs({ HOME, send, gifts }) {
   const FILE = path.join(HOME, 'songs.json')
   let S = {}; try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
-  S.opts = Object.assign({}, DEF, S.opts || {}); S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
+  S.opts = Object.assign({}, DEF, S.opts || {}); S.coins = S.coins || {}; S.coinsAt = S.coinsAt || 0
+  // coins each viewer sent this LIVE (resets after 4 quiet hours, or with Start fresh)
+  if (Date.now() - S.coinsAt > 4 * 3600000) S.coins = {}
+  const coinsOf = id => S.coins[id] || 0
+  // the line: songs already handed to Spotify first, then the biggest gifters this LIVE, then first come first served
+  const order = () => S.list.sort((a, b) => (b.sent - a.sent) || ((b.pin || 0) - (a.pin || 0)) || (S.opts.prio ? coinsOf(b.by.id) - coinsOf(a.by.id) : 0) || (a.at - b.at))
+  S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
   const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(S), { mode: 0o600 }) } catch {} }
   let token = '', tokenUntil = 0, pkce = null, me = '', err = '', player = null, playerAt = 0, sentFor = '', now = null, votes = new Set(), votesFor = '', lastPush = ''
 
@@ -105,8 +111,9 @@ export function makeSongs({ HOME, send, gifts }) {
     if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
     if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
     const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
-    S.list.push(r); save()
-    toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + S.list.length + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
+    S.list.push(r); order(); save()
+    if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.ok = true; order(); save() } catch (e) { err = e.message } }
+    toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + (S.list.indexOf(r) + 1) + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
     emit(true); pump()
   }
   async function skip(why) {
@@ -116,6 +123,7 @@ export function makeSongs({ HOME, send, gifts }) {
   // ---------- chat and gifts ----------
   function onEvent(ev) {
     if (!ev || ev.type === 'songs' || !S.refresh) return
+    if (ev.type === 'gift' && ev.user && !ev.test) { const k = uid(ev.user); S.coins[k] = (S.coins[k] || 0) + (Number(ev.coins) || 0); S.coinsAt = Date.now(); order(); save(); emit(true) }
     if (ev.type === 'gift' && ev.user) {
       const g = String(ev.gift || '').toLowerCase(), o = S.opts
       if (o.who === 'gift' && (!o.gift || o.gift === 'any' || g === String(o.gift).toLowerCase())) { const k = uid(ev.user); S.credits[k] = (S.credits[k] || 0) + (Number(ev.count) || 1); save(); toast('credit', 'can request ' + S.credits[k] + ' song' + (S.credits[k] > 1 ? 's' : '') + '. Type ' + o.cmd + ' and a song', ev.user) }
@@ -154,7 +162,7 @@ export function makeSongs({ HOME, send, gifts }) {
         if (votesFor !== it.id) { votes = new Set(); votesFor = it.id }
       } else if (!it) now = null
       const left = it ? it.ms - (p.progress_ms || 0) : 0
-      const nxt = S.list.find(r => r.ok && !r.sent)
+      order(); const nxt = S.list.find(r => r.ok && !r.sent)
       if (p && p.is_playing && it && nxt && left < (+S.opts.lead || 15) * 1000 && sentFor !== it.id) {
         await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: nxt.uri }))
         nxt.sent = true; sentFor = it.id; save()
@@ -166,7 +174,7 @@ export function makeSongs({ HOME, send, gifts }) {
 
   // ---------- what the overlay and controls see ----------
   const pub = () => ({ connected: !!S.refresh, hasApp: !!S.clientId, clientId: S.clientId ? S.clientId.slice(0, 6) + '...' : '', account: me, error: err, opts: S.opts,
-    now: now && { ...now, progress: player?.progress_ms || 0, playing: !!player?.is_playing, at: playerAt }, list: S.list.slice(0, 50), votes: votes.size, redirect: REDIRECT })
+    now: now && { ...now, progress: player?.progress_ms || 0, playing: !!player?.is_playing, at: playerAt }, list: S.list.slice(0, 50).map(r => Object.assign({}, r, { coins: coinsOf(r.by.id) })), votes: votes.size, redirect: REDIRECT })
   function emit(force) {
     const s = pub(), k = JSON.stringify([s.connected, s.now && s.now.id, s.now && s.now.playing, s.list.map(r => r.key + r.ok + r.sent), s.votes, s.opts, s.error])
     if (!force && k === lastPush && Date.now() - (emit.t || 0) < 10000) return
@@ -177,8 +185,10 @@ export function makeSongs({ HOME, send, gifts }) {
     const i = S.list.findIndex(r => r.key === j.key)
     if (j.do === 'approve' && i >= 0) S.list[i].ok = true
     if (j.do === 'remove' && i >= 0 && !S.list[i].sent) S.list.splice(i, 1)
-    if (j.do === 'top' && i >= 0 && !S.list[i].sent) S.list.unshift(S.list.splice(i, 1)[0])
+    if (j.do === 'top' && i >= 0 && !S.list[i].sent) { S.list[i].pin = Date.now(); order() }
     if (j.do === 'clear') S.list = S.list.filter(r => r.sent)
+    if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
+    if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {} }
     if (j.do === 'skip') await skip('Skipped by the host')
     if (j.do === 'pause') await sp('PUT', '/me/player/pause').catch(e => { err = e.message })
     if (j.do === 'play') await sp('PUT', '/me/player/play').catch(e => { err = e.message })
@@ -216,7 +226,7 @@ export function makeSongs({ HOME, send, gifts }) {
         if (p === '/api/songs/config') {
           if (typeof j.clientId === 'string') { const c = j.clientId.trim(); if (c && !/^[a-f0-9]{32}$/i.test(c)) return ok({ ok: false, error: 'That does not look like a Client ID. It is 32 letters and numbers.' }); if (c !== S.clientId) { S.clientId = c; S.refresh = ''; token = '' } }
           if (j.opts && typeof j.opts === 'object') for (const k in DEF) if (k in j.opts) S.opts[k] = typeof DEF[k] === 'number' ? Math.max(0, +j.opts[k] || 0) : typeof DEF[k] === 'boolean' ? !!j.opts[k] : String(j.opts[k]).slice(0, 400)
-          save(); emit(true); return ok({ ok: true, state: pub() })
+          order(); save(); emit(true); return ok({ ok: true, state: pub() })
         }
         if (p === '/api/songs/logout') { S.refresh = ''; token = ''; me = ''; now = null; save(); emit(true); return ok({ ok: true }) }
         if (p === '/api/songs/act') { await act(j); return ok({ ok: true, state: pub() }) }
