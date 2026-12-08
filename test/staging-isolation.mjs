@@ -1,0 +1,56 @@
+// Staging must not be able to talk to production. This starts the staging site and the staging Bridge exactly as the runbook
+// does (pointed at a stand-in for the staging server), then checks every file the site serves, every request a real browser
+// makes on the main pages, and every connection the Bridge process opens.
+import { spawn, spawnSync } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'
+import { chromium } from 'playwright-core'
+import { tally, SITE as REPO } from './pg.mjs'
+const T = tally('staging-isolation'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
+const PROD = /towipxebbouslkhygfvb|sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG/, PRODNET = /towipxebbouslkhygfvb|(^|[./])livelobbi\.com|stripe\.com|supabase\.co/
+const here = path.dirname(new URL(import.meta.url).pathname), siteScript = REPO + 'scripts/staging-site.mjs', bridgeScript = path.join(here, '..', 'scripts', 'staging.mjs')
+const run = (file, env) => spawnSync(process.execPath, [file], { env: { PATH: process.env.PATH, HOME: os.tmpdir(), ...env }, timeout: 8000 })
+// refusals
+ok(run(siteScript, {}).status === 2 && run(siteScript, { LL_STAGING_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_STAGING_KEY: 'k' }).status === 3 && run(siteScript, { LL_STAGING_URL: 'https://stage.supabase.co', LL_STAGING_KEY: 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG' }).status === 3, 'the staging site refuses to start without settings, with production\'s address, or with production\'s key')
+const core = path.join(here, '..', 'core.mjs'), tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'llsd-'))
+const g = env => run(core, { LL_STAGING: '1', LL_NO_OPEN: '1', ...env })
+ok(g({ LL_SB_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_SB_KEY: 'x', LL_SITE: 'http://localhost:8091', LL_DATA: tmpData }).status === 3 && g({ LL_SB_URL: 'http://localhost:8092', LL_SB_KEY: 'x', LL_SITE: 'https://livelobbi.com', LL_DATA: tmpData }).status === 3
+  && g({ LL_SB_URL: 'http://localhost:8092', LL_SB_KEY: 'x', LL_SITE: 'http://localhost:8091' }).status === 3 && g({ LL_SB_URL: 'http://localhost:8092', LL_SITE: 'http://localhost:8091', LL_DATA: tmpData }).status === 3 && fs.readdirSync(tmpData).length === 0,
+  'a Bridge in staging mode refuses to start if its server, key, site or data folder is missing or is production\'s (and writes nothing first)')
+let busy = false; try { busy = (await fetch('http://localhost:8787/api/state', { signal: AbortSignal.timeout(1500) })).ok } catch {}
+if (busy) { console.log('  FAIL another Bridge is already running on this computer: close it and run again'); process.exit(1) }
+// a stand-in for the staging server
+const cloud = { hits: 0 }
+const csrv = http.createServer((req, res) => { cloud.hits++; res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Content-Type': 'application/json' }); res.end('{"ok":false}') }).listen(8092)
+const env = { ...process.env, LL_STAGING_URL: 'http://localhost:8092', LL_STAGING_KEY: 'sb_publishable_STAGINGKEY' }
+const site = spawn(process.execPath, [siteScript], { env, stdio: 'ignore' }); process.on('exit', () => site.kill('SIGKILL'))
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'llsh-')), data = path.join(fakeHome, 'staging-data'), netlog = path.join(fakeHome, 'net.log')
+fs.mkdirSync(data); fs.writeFileSync(path.join(data, 'bridge.json'), JSON.stringify({ username: 'stagingtest' }))
+const bridge = spawn(process.execPath, [bridgeScript], { env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, LL_STAGING_DATA: data, LL_NO_OPEN: '1', LL_NETLOG: netlog, NODE_OPTIONS: '--import ' + path.join(here, 'net-log.mjs') }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGTERM'))
+const S = 'http://localhost:8091', B = 'http://localhost:8787'
+let up = false; for (let i = 0; i < 50 && !up; i++) { await sleep(250); try { up = (await fetch(S + '/assets/config.js')).ok && (await fetch(B + '/api/state')).ok } catch {} }
+ok(up, 'the staging site and the staging Bridge start')
+// every text file the site serves
+const files = []; const walk = d => { for (const n of fs.readdirSync(d)) { if (/^(\.git|node_modules|QA|ops|scripts|supabase)$/.test(n) && d === REPO.replace(/\/$/, '')) continue; const f = path.join(d, n); if (fs.statSync(f).isDirectory()) walk(f); else if (/\.(html|js|json|css)$/.test(n)) files.push('/' + path.relative(REPO, f)) } }; walk(REPO.replace(/\/$/, ''))
+let leaks = [], refused = []
+for (const f of files) { const r = await fetch(S + f.split('/').map(encodeURIComponent).join('/')); const t = await r.text(); if (r.status === 500) refused.push(f); else if (PROD.test(t) || /buy\.stripe\.com|billing\.stripe\.com/.test(t)) leaks.push(f) }
+ok(files.length > 100 && leaks.length === 0 && refused.length === 0, `none of the ${files.length} pages, scripts and data files the staging site serves contains production's server, key or a payment link` + (leaks.concat(refused).length ? ': ' + leaks.concat(refused).slice(0, 5).join(', ') : ''))
+const cfg = await (await fetch(S + '/assets/config.js')).text()
+ok(cfg.includes("supabaseUrl: 'http://localhost:8092'") && cfg.includes('staging: true') && !/stripe[A-Za-z]*: 'h/.test(cfg) && (await fetch(S + '/supabase/migrations/2026-12-security.sql')).status === 404, 'the staging site points at the staging server, has payments switched off, and does not serve the private folders')
+// a real browser on the main pages
+const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] }), ctx = await browser.newContext(), hosts = new Map()
+ctx.on('request', q => { try { const h = new URL(q.url()).host; if (PRODNET.test(h) && process.env.LL_SHOW) console.log('   LEAK', q.url().slice(0, 110), 'from', q.frame().url().slice(0, 70)); hosts.set(h, (hosts.get(h) || 0) + 1) } catch {} })
+await ctx.route(u => !/^(http|ws)s?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), r => r.abort())   // recorded above, then stopped: nothing leaves this machine in the test
+for (const u of [S + '/', S + '/app/', S + '/play/hangon/?u=stagingtest', S + '/play/hangon/control.html?u=stagingtest', S + '/play/tts/?u=stagingtest#k=llk_' + 'S'.repeat(43), S + '/play/tts/control.html?u=stagingtest', S + '/play/live/?u=stagingtest', S + '/lobbiview/?u=stagingtest', B + '/', B + '/control']) { const p = await ctx.newPage(); await p.goto(u, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(900) }
+await sleep(1500)
+const prodHosts = [...hosts.keys()].filter(h => PRODNET.test(h))
+ok(prodHosts.length === 0 && (hosts.get('localhost:8092') || 0) > 0, `in a real browser, ten staging pages (site, dashboard, overlays, controls, Chat Voices with a key, Bridge pages) made ${[...hosts.values()].reduce((a, b) => a + b, 0)} requests: none to production, payments or any real Supabase project; ${hosts.get('localhost:8092') || 0} to the staging server` + (prodHosts.length ? ' LEAK: ' + prodHosts.join(', ') : ''))
+// the Bridge process itself
+await sleep(2500)
+const conns = fs.existsSync(netlog) ? [...new Set(fs.readFileSync(netlog, 'utf8').trim().split('\n'))] : []
+// TikTok itself is the one outside service a Bridge talks to (it is how it reads a LIVE); it is not part of LiveLobbi's production
+ok(conns.length > 0 && !conns.some(c => PRODNET.test(c)) && conns.some(c => /:8092$/.test(c)) && conns.every(c => /^(localhost|127\.0\.0\.1|::1|[a-z0-9.-]*tiktok[a-z0-9.-]*\.com):/.test(c)), `the staging Bridge opened connections only to: ${conns.map(c => c.replace(/:\d+$/, '')).filter((v, i, a) => a.indexOf(v) === i).slice(0, 8).join(', ')} (its staging server, this computer and TikTok; never production)`)
+ok(!fs.existsSync(path.join(fakeHome, '.livelobbi')) && fs.existsSync(path.join(data, 'install.json')), 'it keeps everything in its own data folder and never creates or touches the real Bridge\'s folder')
+const st = await (await fetch(B + '/api/state')).json(); ok(/staging/.test(st.version), 'and reports itself as a staging build')
+const { fail } = T.done(); await browser.close(); bridge.kill('SIGTERM'); site.kill('SIGKILL'); csrv.close()
+let gone = false; for (let i = 0; i < 20 && !gone; i++) { await sleep(200); try { await fetch(B + '/api/state') } catch { gone = true } }
+if (!gone) { console.log('  FAIL the staging Bridge was still running after the test'); process.exit(1) }
+process.exit(fail ? 1 : 0)

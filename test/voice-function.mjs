@@ -34,7 +34,18 @@ ok((await say({}, 8000, { Origin: 'https://evil.example' })).status === 403 && (
 google.fail = true; r = await say(); google.fail = false
 ok(r.status === 502 && await usage(V) === 100, 'when Google fails the characters are given back (still 100 used)')
 // the same request twice
-const id = uid(); await say({ id }); r = await say({ id }); ok(r.status === 200 && await usage(V) === 200, 'a request repeated with the same id is charged once (200 used)')
+// one reservation, one voice (QA-031)
+const id = uid(); google.calls = 0; const one = await say({ id }); r = await say({ id })
+ok(one.status === 200 && r.status === 409 && r.body.error === 'repeat' && await usage(V) === 200 && google.calls === 1, 'the same request id again: refused, not charged, and Google is not asked a second time')
+r = await say({ id, text: 'a different message', voice: 'en-GB-Chirp3-HD-Puck' }, 8001); ok(r.status === 409 && google.calls === 1 && await usage(V) === 200, 'the same id with a different message, on another copy of the function: refused, nothing made')
+google.calls = 0; google.slow = 200; const sid = uid()
+let racers = await Promise.all(Array.from({ length: 12 }, (_, i) => say({ id: sid, text: 'x'.repeat(50) }, 8000 + (i % 2))))
+ok(racers.filter(z => z.status === 200).length === 1 && racers.filter(z => z.status === 409).length === 11 && google.calls === 1 && await usage(V) === 250, `twelve requests with one id at the same moment across two copies: one voice, one charge (Google asked ${google.calls} time, usage ${await usage(V)})`)
+google.calls = 0; const fid = uid(); google.fail = true; const failed = await say({ id: fid, text: 'x'.repeat(50) }); google.fail = false
+const again = await Promise.all([say({ id: fid, text: 'x'.repeat(50) }, 8000), say({ id: fid, text: 'x'.repeat(50) }, 8001)])
+ok(failed.status === 502 && again.filter(z => z.status === 200).length === 1 && again.filter(z => z.status === 409).length === 1 && await usage(V) === 300 && google.calls === 2, 'a request whose voice failed (given back) can be retried with its id: one of two simultaneous retries is made and charged, the other refused')
+ok((await x.q(`select count(*)::int n from public.voice_requests where profile_id = $1 and state = 'charged'`, [V]))[0].n === 4 && await usage(V) === 300, 'every voice Google made is matched by exactly one charged request, and the usage equals their total')
+google.slow = 0; await x.q(`update public.voice_usage set chars = 200 where profile_id = $1`, [V])
 // thirty at once with 800 left
 google.calls = 0; google.slow = 150
 let many = await Promise.all(Array.from({ length: 30 }, (_, i) => say({}, 8000 + (i % 2))))

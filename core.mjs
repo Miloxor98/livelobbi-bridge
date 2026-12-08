@@ -23,7 +23,20 @@ const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
 let LIVE = null    // this LIVE's shared counts, recap, layout sets and hotkeys
 let TRACK = null   // linked account and usage counts (never chat text)
-const HOME = path.join(os.homedir(), '.livelobbi')
+// Staging mode (scripts/staging.mjs): every address must be given, none may be production's, and the data folder must be its own.
+// If anything is missing the Bridge stops instead of quietly talking to production.
+const STAGING = process.env.LL_STAGING === '1'
+if (STAGING) {
+  const bad = []
+  if (!process.env.LL_SB_URL || /towipxebbouslkhygfvb/.test(process.env.LL_SB_URL)) bad.push('LL_SB_URL (a staging project, not production)')
+  if (!process.env.LL_SB_KEY || process.env.LL_SB_KEY === 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG') bad.push('LL_SB_KEY (the staging project\'s publishable key)')
+  if (!process.env.LL_SITE || /livelobbi\.com/.test(process.env.LL_SITE)) bad.push('LL_SITE (the local staging site)')
+  if (!process.env.LL_DATA) bad.push('LL_DATA (a separate data folder)')
+  if (bad.length) { console.error('Staging Bridge not started. Missing or pointing at production: ' + bad.join('; ')); process.exit(3) }
+  console.log('   STAGING Bridge: server ' + process.env.LL_SB_URL + ', site ' + process.env.LL_SITE + ', data ' + process.env.LL_DATA)
+}
+// LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
+const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const CFG_FILE = path.join(HOME, 'bridge.json')
@@ -89,6 +102,9 @@ async function proxy(url, res) {
   }
 }
 
+// A Bridge pointed at another site (staging) serves its own pages with that site's address in place of the real one,
+// so no link, picture or request on them leads to production. With the normal site this changes nothing.
+const here = html => SITE === 'https://livelobbi.com' ? html : String(html).split('https://livelobbi.com').join(SITE)
 async function sitePage(p, fallback, res) {
   const hit = cache.get(p)
   let html = hit && Date.now() - hit.t < 60000 ? hit.buf.toString() : ''
@@ -96,7 +112,7 @@ async function sitePage(p, fallback, res) {
     try { const r = await fetch(SITE + p, { signal: AbortSignal.timeout(4000) }); if (!r.ok) throw new Error(r.status); html = await r.text(); if (!/<\/html>\s*$/i.test(html.trim()) && !html.includes('</script>')) throw new Error('partial'); cache.set(p, { buf: Buffer.from(html), type: 'text/html; charset=utf-8', t: Date.now() }) }
     catch { html = hit ? hit.buf.toString() : fallback }
   }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(html)
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(here(html))
 }
 
 // ---------- tiny local web page ----------
@@ -191,10 +207,10 @@ const server = http.createServer((req, res) => {
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
   if (url.pathname === '/studio' || url.pathname === '/studio/') return sitePage('/bridge-ui/fx.html', FX.STUDIO, res)
-  if (url.pathname === '/float') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(FLOAT_HTML) }
+  if (url.pathname === '/float') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(here(FLOAT_HTML)) }
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
-    return res.end(page())
+    return res.end(here(page()))
   }
   const file = staticFile(url.pathname)
   if (file) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); return fs.createReadStream(file).pipe(res) }
@@ -286,7 +302,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
-const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
+const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = process.env.LL_SB_KEY || 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
 const SB_URL_ = process.env.LL_SB_URL || SB_URL
 const sbc = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
 // the private relay (linked computers only) has its own connection, so its token never touches the old public room
@@ -400,6 +416,7 @@ process.on('uncaughtException', e => {
 let latest = ''
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false } return false }
 async function checkUpdate() {
+  if (STAGING) return   // a staging Bridge asks production nothing, not even for the newest version
   try {
     const r = await fetch('https://livelobbi.com/downloads/latest.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json()
     if (j && j.version && newer(j.version, VERSION)) {
