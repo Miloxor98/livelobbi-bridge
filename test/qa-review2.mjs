@@ -116,6 +116,7 @@ const coins = async who => +(await x.q(`select coalesce(sum(coins), 0) c from pu
   const N = await api.acct('newowner'), now = Date.now(), rh = room()
   const code = await api.code(N); await x.as(x.user, 'anon')
   const P = await x.rpc(x.user, 'bridge_pair', { p_code: code, p_install: uid(), p_name: 'pc', p_platform: 'win32', p_version: '3.3.0' })   // linked just now
+  await sleep(20)   // the link and the first reading are not in the same millisecond
   // an older Bridge keeps one running total across accounts: this LIVE started 30 minutes before the link and already has 1200 coins
   await sync(P, [ev('sess_beat', { room: rh, s: now - 30 * MIN, n: { coins: 1200, gifts: 40, peak: 300 } })], null)
   await sync(P, [ev('sess_beat', { room: rh, s: now - 30 * MIN, n: { coins: 1207, gifts: 41, peak: 300 } })], null)
