@@ -18,8 +18,10 @@ import { isOpponentGift } from './giftTarget.mjs'
 import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
+import { makeSync } from './sync.mjs'
 
-const VERSION = process.env.LL_VERSION || '2.4.1'
+// the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
+const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
 const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
@@ -29,6 +31,7 @@ const HOME = path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev) })
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -197,6 +200,7 @@ const server = http.createServer((req, res) => {
   if (MEDIA.route(url, req, res, cors)) return
   if (SCHOOL.route(url, req, res, cors)) return
   if (MOMENTS.route(url, req, res, cors)) return
+  if (SYNC.route(url, req, res, cors)) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
@@ -240,7 +244,8 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
-const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
+// tests and previews point this elsewhere (LL_SB_URL) so they never touch the live service
+const SB_URL = process.env.LL_SB_URL || 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
 const sbc = createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {
