@@ -16,6 +16,7 @@ import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import net from 'net'
 import { makeRelay, privateClient } from './relay.mjs'
+import { isOpponentGift } from './giftTarget.mjs'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
@@ -528,8 +529,11 @@ function startLive() {
   const tagMe = (id, a) => mine(id) ? { name: a.name || username, handle: username, me: true } : a
   on(WebcastEvent.GIFT, d => {
     const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
-    try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
+    const opp = isOpponentGift(d, meId, anchorsSeen)
+    if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
     const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: g.giftName ?? g.name ?? 'gift', coinsEach: each, image: g.icon?.url?.[0] ?? '' }
+    // a gift given to the opponent in a battle is not ours: no animation, no coins, no goal progress
+    if (opp) { if (streaking && !d.repeatEnd) return; return send({ type: 'oppGift', ...base, count, coins: each * count }) }
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
     send({ type: 'gift', ...base, count, coins: each * count })
   })
@@ -921,7 +925,7 @@ const SITE='https://livelobbi.com'
 // the game list comes from livelobbi.com (through the Bridge), so new games show up without updating the Bridge
 let CATS=[['chat','Chat games'],['team','Team games and giveaways'],['battle','Battle tools'],['ov','Stream overlays']]
 let GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','chat','Quiz game'],['wordrace','Word Race','chat','Word game'],['scramble','Word Scramble','chat','Word game'],['higher','Higher or Lower','chat','Number game'],['draw','Draw It!','chat','Drawing game'],['nameit','Name It','chat','Speed list game'],['puzzle','Picture Puzzle','chat','Guessing game'],['zoom','Zoomed In','chat','Guessing game'],['wordchain','Word Chain','chat','Group word game'],['hottakes','Hot Takes','chat','Vote game'],['describe','Describe It','chat','Guessing game'],
- ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['feud','Chat Feud','team','Team survey game'],
+ ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['dice','Coin and Dice','team','Pick a winner'],['feud','Chat Feud','team','Team survey game'],
  ['battle','Battle Tools','battle','Battle overlay'],['scoreboard','Battle Scoreboard','battle','Scoreboard'],
  ['overlays','Stream Overlays','ov','Overlay pack'],['sounds','Gift Sounds','ov','Sound alerts']].map(([id,name,cat,type])=>({id,name,cat,type}))
 let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true}]
