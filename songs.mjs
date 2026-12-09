@@ -8,7 +8,7 @@ import crypto from 'crypto'
 const API = 'https://api.spotify.com/v1'
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
 export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
-const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
+const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: true, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
 
 export function makeSongs({ HOME, send, live }) {
   const FILE = path.join(HOME, 'songs.json')
@@ -94,13 +94,25 @@ export function makeSongs({ HOME, send, live }) {
     const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
     if (id) return [T(await sp('GET', '/tracks/' + id))]
     const j = await sp('GET', '/search?' + new URLSearchParams({ q: q.slice(0, 120), type: 'track', limit: '5' }))
-    let items = j?.tracks?.items || []
-    // clean versions only, when explicit songs are off and a clean one exists
-    if (!S.opts.explicit && items.some(t => !t.explicit)) items = items.filter(t => !t.explicit)
-    // the song that matches the most words of what was typed goes first; ties keep Spotify's own order
+    const items = j?.tracks?.items || []
+    // 1. find the song that was asked for: the one matching the most words of what was typed (song and artist);
+    //    ties keep Spotify's own order. The explicit setting is applied AFTER this, so it can never swap in another song.
     const w = x => String(x || '').toLowerCase().replace(/\b(by|feat|ft)\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean), qw = w(q)
     const cov = t => { const have = new Set(w(t.name + ' ' + (t.artists || []).map(a => a.name).join(' '))); return qw.length ? qw.filter(x => have.has(x)).length / qw.length : 0 }
-    return items.map((t, n) => ({ t, n, c: cov(t) })).sort((a, b) => (b.c - a.c) || (a.n - b.n)).map(x => T(x.t))
+    let ranked = items.map((t, n) => ({ t, n, c: cov(t) })).sort((a, b) => (b.c - a.c) || (a.n - b.n)).map(x => x.t)
+    // 2. explicit songs off: use a clean version of the SAME song by the SAME artist if Spotify has one.
+    //    If not, the explicit song stays first and request() declines it with a clear message.
+    if (!S.opts.explicit && ranked[0]?.explicit) {
+      const best = ranked[0], clean = ranked.find(t => !t.explicit && sameSong(t, best))
+      ranked = clean ? [clean, ...ranked.filter(t => t !== clean && !t.explicit)] : [best]
+    } else if (!S.opts.explicit) ranked = ranked.filter(t => !t.explicit)
+    return ranked.map(T)
+  }
+  // same song: same title once "(feat. ...)", "[Clean]", "- Radio Edit" and the like are removed, and the same lead artist
+  function sameSong(a, b) {
+    const title = t => String(t.name || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\s-\s.*$/, ' ').replace(/[^a-z0-9]+/g, ' ').trim()
+    const lead = t => String(t.artists?.[0]?.name || '').toLowerCase().trim()
+    return title(a) === title(b) && lead(a) !== '' && lead(a) === lead(b)
   }
   async function request(u, q, test) {
     const o = S.opts
@@ -115,7 +127,7 @@ export function makeSongs({ HOME, send, live }) {
     if (S.list.length >= (+o.queueMax || 25)) return toast('nope', 'The song line is full', u)
     let cands, t; try { cands = await find(q); t = cands && cands[0] } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
     if (!t) return toast('nope', 'No song found for "' + q.slice(0, 40) + '"', u)
-    if (t.explicit && !o.explicit) return toast('nope', 'Only clean songs. No clean version of ' + t.name, u, t)
+    if (t.explicit && !o.explicit) return toast('nope', t.name + ' by ' + t.artist + ' is explicit, and explicit songs are off', u, t)
     if (t.ms > (+o.maxMin || 7) * 60000) return toast('nope', t.name + ' is too long', u, t)
     const bw = blockedWords(), hay = (t.name + ' ' + t.artist).toLowerCase()
     if (bw.some(w => hay.includes(w))) return toast('nope', 'That song is blocked', u, t)
