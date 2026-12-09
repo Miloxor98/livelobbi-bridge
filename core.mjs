@@ -15,6 +15,8 @@ import { makeLive } from './live.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import { isOpponentGift } from './giftTarget.mjs'
+import { makeMedia } from './media.mjs'
+import { makeSchool } from './school.mjs'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
@@ -25,6 +27,7 @@ let TRACK = null   // linked account and usage counts (never chat text)
 const HOME = path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME })
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -190,6 +193,8 @@ const server = http.createServer((req, res) => {
   if (LIVE && LIVE.route(url, req, res, cors)) return
   if (url.pathname.startsWith('/api/account')) return account(url, req, res, cors)
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
+  if (MEDIA.route(url, req, res, cors)) return
+  if (SCHOOL.route(url, req, res, cors)) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
