@@ -92,11 +92,15 @@ export function makeSongs({ HOME, send, live }) {
 
   async function find(q) {
     const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
-    if (id) return T(await sp('GET', '/tracks/' + id))
+    if (id) return [T(await sp('GET', '/tracks/' + id))]
     const j = await sp('GET', '/search?' + new URLSearchParams({ q: q.slice(0, 120), type: 'track', limit: '5' }))
-    const items = j?.tracks?.items || []
-    // clean version first when explicit songs are off
-    return T((!S.opts.explicit && items.find(t => !t.explicit)) || items[0])
+    let items = j?.tracks?.items || []
+    // clean versions only, when explicit songs are off and a clean one exists
+    if (!S.opts.explicit && items.some(t => !t.explicit)) items = items.filter(t => !t.explicit)
+    // the song that matches the most words of what was typed goes first; ties keep Spotify's own order
+    const w = x => String(x || '').toLowerCase().replace(/\b(by|feat|ft)\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean), qw = w(q)
+    const cov = t => { const have = new Set(w(t.name + ' ' + (t.artists || []).map(a => a.name).join(' '))); return qw.length ? qw.filter(x => have.has(x)).length / qw.length : 0 }
+    return items.map((t, n) => ({ t, n, c: cov(t) })).sort((a, b) => (b.c - a.c) || (a.n - b.n)).map(x => T(x.t))
   }
   async function request(u, q, test) {
     const o = S.opts
@@ -109,7 +113,7 @@ export function makeSongs({ HOME, send, live }) {
     const wait = (+o.cool || 0) * 60000 - (Date.now() - (S.last[uid(u)] || 0))
     if (!test && !u?.me && !u?.mod && wait > 0) return toast('nope', 'You can request again in ' + (wait > 60000 ? Math.ceil(wait / 60000) + ' min' : Math.ceil(wait / 1000) + ' sec'), u)
     if (S.list.length >= (+o.queueMax || 25)) return toast('nope', 'The song line is full', u)
-    let t; try { t = await find(q) } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
+    let cands, t; try { cands = await find(q); t = cands && cands[0] } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
     if (!t) return toast('nope', 'No song found for "' + q.slice(0, 40) + '"', u)
     if (t.explicit && !o.explicit) return toast('nope', 'Only clean songs. No clean version of ' + t.name, u, t)
     if (t.ms > (+o.maxMin || 7) * 60000) return toast('nope', t.name + ' is too long', u, t)
@@ -117,7 +121,7 @@ export function makeSongs({ HOME, send, live }) {
     if (bw.some(w => hay.includes(w))) return toast('nope', 'That song is blocked', u, t)
     if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
     if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
-    const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
+    const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false, alts: cands.slice(1, 5).filter(x => x.id !== t.id) }
     S.list.push(r); if (!test) S.last[uid(u)] = Date.now(); order(); save()
     if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.sentAt = Date.now(); r.ok = true; order(); save() } catch (e) { err = e.message } }
     toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + (S.list.indexOf(r) + 1) + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
@@ -216,6 +220,8 @@ export function makeSongs({ HOME, send, live }) {
     if (j.do === 'top' && i >= 0 && !S.list[i].sent) { S.list[i].pin = Date.now(); order() }
     if (j.do === 'clear') S.list = []
     if (j.do === 'forget' && i >= 0) S.list.splice(i, 1)
+    // wrong song: swap in the next best match from the same search (the old one stays in the rotation so Swap can go back)
+    if (j.do === 'swap' && i >= 0 && !S.list[i].sent && (S.list[i].alts || []).length) { const r = S.list[i], nx = r.alts.shift(), old = { id: r.id, uri: r.uri, name: r.name, artist: r.artist, art: r.art, ms: r.ms, explicit: r.explicit, linked: r.linked }; Object.assign(r, nx, { alts: r.alts.concat([old]) }); order() }
     if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].sentAt = Date.now(); S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
     if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; if (live && live() && !j.fromLive) live().reset() }
     if (j.do === 'skip') await skip('Skipped by the host')
