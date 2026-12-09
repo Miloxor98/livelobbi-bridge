@@ -7,13 +7,14 @@ const trk = (id, name, artist, extra = {}) => ({ type: 'track', id, uri: 'spotif
 const who = { id: 'x', name: 'viewer' }
 const entry = (id, name, artist, sentAgoMs, key) => ({ id, uri: 'spotify:track:' + id, name, artist, art: '', ms: 200000, key, by: who, at: Date.now() - 99999, ok: true, sent: true, sentAt: Date.now() - sentAgoMs })
 
-async function run(list, { playing, queue }) {
+async function run(list, { playing, queue, search, opts }) {
   const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'songsq-'))
-  fs.writeFileSync(path.join(HOME, 'songs.json'), JSON.stringify({ clientId: 'abcdef123456', refresh: 'r', list }))
+  fs.writeFileSync(path.join(HOME, 'songs.json'), JSON.stringify({ clientId: 'abcdef123456', refresh: 'r', list, opts }))
   const real = globalThis.fetch
   globalThis.fetch = async (url, o = {}) => {
     const u = String(url), json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })
     if (u.includes('accounts.spotify.com')) return json({ access_token: 't', expires_in: 3600 })
+    if (u.includes('/search?')) return json({ tracks: { items: search || [] } })
     if (u.endsWith('/me/player/queue') && (o.method || 'GET') === 'GET') return json({ currently_playing: playing, queue })
     if (u.endsWith('/me/player')) return json({ is_playing: true, item: playing, progress_ms: 1000 })
     if (u.endsWith('/me')) return json({ display_name: 'streamer' })
@@ -49,4 +50,15 @@ await r.S.act({ do: 'forget', key: 'k1' }); await sleep(50)
 ok(r.list().join() === 'Blinding Lights', 'Forget takes one handed-over song off the list and leaves the others')
 await r.S.act({ do: 'clear' }); await sleep(50)
 ok(r.list().length === 0, 'Clear the line empties everything, including songs already handed to Spotify'); r.restore()
+// the song that matches the words typed goes first, and Swap moves to the next best match and back
+const A = trk('a1', 'Golden Hour Remix', 'Other Artist'), B = trk('b1', 'golden hour', 'JVKE'), C = trk('c1', 'Gold', 'JVKE')
+r = await run([], { playing: cur, queue: [], search: [A, C, B], opts: { testNow: false, explicit: true } })
+await r.S.act({ do: 'test', q: 'golden hour jvke' }); await sleep(100)
+ok(r.list().join() === 'golden hour', 'a request picks the song that matches the most typed words, not just the first search hit')
+const key = r.S.state().list[0].key
+ok(r.S.state().list[0].alts.length === 2, 'the other matches are kept for Wrong song')
+await r.S.act({ do: 'swap', key }); await sleep(50)
+ok(r.list().join() !== 'golden hour' && r.S.state().list[0].alts.length === 2, 'Swap moves to the next best match and keeps the old one in the rotation')
+await r.S.act({ do: 'swap', key }); await r.S.act({ do: 'swap', key }); await sleep(50)
+ok(r.list().join() === 'golden hour', 'swapping through the matches comes back to the first'); r.restore()
 T.done(); process.exit(T.fail ? 1 : 0)
