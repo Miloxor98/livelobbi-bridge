@@ -247,10 +247,10 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 // actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
 {
   const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))
-  const sid = v => String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)
-  ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('show', { id: sid(a.id) }))
-  ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('hide', { id: sid(a.id) }))
-  ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('toggle', { id: sid(a.id) }))
+  const sid = v => String(v || '').replace(/[<>"'\\]/g, '').trim().slice(0, 40)   // an element or preset id, or its name
+  ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elShow', { id: sid(a.id) }))
+  ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elHide', { id: sid(a.id) }))
+  ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elToggle', { id: sid(a.id) }))
   ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true }, () => es('hideAllToggle'))
   ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
   // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
