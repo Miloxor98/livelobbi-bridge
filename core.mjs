@@ -19,6 +19,7 @@ import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeSync } from './sync.mjs'
+import { makeActions } from './actions.mjs'
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
@@ -32,6 +33,7 @@ const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(imp
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev) })
 const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
+const ACT = makeActions({ send: ev => send(ev) })
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -201,6 +203,7 @@ const server = http.createServer((req, res) => {
   if (SCHOOL.route(url, req, res, cors)) return
   if (MOMENTS.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
+  if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
@@ -240,7 +243,21 @@ let testOn = false
 const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} try { MOMENTS.onEvent(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
-LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
+LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT })
+// actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
+{
+  const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))
+  const sid = v => String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)
+  ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('show', { id: sid(a.id) }))
+  ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('hide', { id: sid(a.id) }))
+  ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('toggle', { id: sid(a.id) }))
+  ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true }, () => es('hideAllToggle'))
+  ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
+  // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
+  ACT.register('es.flash', { name: 'Flash a themed message', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'string', anim: 'string' } },
+    a => es('flash', { text: String(a.text || '').slice(0, 60), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: String(a.style || 'theme'), anim: String(a.anim || 'pop') }))
+  ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
+}
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------

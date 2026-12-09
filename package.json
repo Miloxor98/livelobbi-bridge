@@ -37,6 +37,7 @@
       "school.mjs",
       "moments.mjs",
       "sync.mjs",
+      "actions.mjs",
       "fx.mjs",
       "songs.mjs",
       "icons/**",
