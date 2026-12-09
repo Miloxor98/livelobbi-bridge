@@ -466,7 +466,7 @@ function startLive() {
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
-  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came }) })
+  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}

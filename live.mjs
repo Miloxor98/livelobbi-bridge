@@ -11,7 +11,12 @@ const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
 
 export function makeLive({ HOME, send, isTest, songs }) {
-  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json')
+  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json'), FH = path.join(HOME, 'live_history.json')
+  // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
+  let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
+  function archive() {
+    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); fs.writeFileSync(FH, JSON.stringify(H)) } catch {}
+  }
   const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, likeN: 0, viewN: 0, viewSum: 0, songs: [], wins: [], battles: [] })
   let S = fresh(); try { const raw = JSON.parse(fs.readFileSync(F, 'utf8')); S = Object.assign(fresh(), raw); if (!('likeN' in raw)) { delete S.likeN; delete S.viewN } } catch {}
   let SETS = { list: [], cur: '', token: '', keys: KEYS_DEF }; try { SETS = Object.assign(SETS, JSON.parse(fs.readFileSync(FS, 'utf8'))) } catch {}
@@ -22,7 +27,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
   function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
-  function reset(quiet) { S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  function reset(quiet) { archive(); S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   let topT = 0, topKey = ''
@@ -115,6 +120,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
     const origin = String(req.headers.origin || '')
     if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }
     if (req.method === 'GET') {
+      if (p === '/api/live/history') { ok({ items: H }); return true }
       if (p === '/api/live') { ok({ recap: recap(), sets: SETS.list.map(({ id, name, onAir, extra, always }) => ({ id, name, onAir, extra, always })), cur: SETS.cur, keys: SETS.keys, hotkeys: HOTKEYS, token: SETS.token, desk: !!globalThis.LLD }); return true }
       res.writeHead(404, cors); res.end(); return true
     }

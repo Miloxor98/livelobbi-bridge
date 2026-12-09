@@ -7,6 +7,12 @@ export function likeOf(d, prevTotal = 0) {
   return { count: n, total: t > 0 ? t : prevTotal + n }
 }
 // 'total' is how many are watching right now; 'totalUser' is everyone who has come in so far this LIVE
-export function viewersOf(d) {
-  return { now: Number(d?.total ?? d?.viewerCount ?? 0) || 0, came: Number(d?.totalUser ?? 0) || 0 }
+// 'ranks' is TikTok's own list of top viewers in the room right now (the ones it shows at the top of the LIVE)
+export function viewersOf(d, who) {
+  const top = (Array.isArray(d?.ranks) ? d.ranks : []).slice(0, 10).map(r => {
+    const u = r?.user; if (!u) return null
+    const p = who ? who(u) : { id: String(u.userId ?? ''), name: u.nickname || '' }
+    return { ...p, coins: Number(r.score ?? r.coinCount ?? 0) || 0, rank: Number(r.rank ?? 0) || 0 }
+  }).filter(Boolean)
+  return { now: Number(d?.total ?? d?.viewerCount ?? 0) || 0, came: Number(d?.totalUser ?? 0) || 0, top }
 }
