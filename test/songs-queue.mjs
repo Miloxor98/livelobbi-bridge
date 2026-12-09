@@ -85,4 +85,11 @@ ok(r.S.state().list[0]?.id === 'm1', 'new setup with no saved settings: explicit
 r = await run([], { playing: cur, queue: [], search: x => /^track:/.test(x) ? (/artist:miloxo/i.test(x) ? [MX] : []) : [ELI, OTH], opts: { testNow: false, explicit: true } })
 await r.S.act({ do: 'test', q: 'worthless by miloxo' }); await sleep(100)
 ok(r.S.state().list[0]?.id === 'm1', '"worthless by miloxo": the song-and-artist search finds MiloXO even when the plain search does not'); r.restore()
+// capitals never change the answer: Spotify is asked the same thing either way
+{ const asked = []
+  r = await run([], { playing: cur, queue: [], search: x => { asked.push(x); return /^track:/.test(x) ? [MX] : [ELI, OTH] }, opts: { testNow: false, explicit: true } })
+  await r.S.act({ do: 'test', q: 'Worthless by Miloxo' }); await sleep(100); const a1 = r.S.state().list[0]?.id
+  await r.S.act({ do: 'clear' }); await sleep(50)
+  await r.S.act({ do: 'test', q: 'worthless by miloxo' }); await sleep(100); const a2 = r.S.state().list[0]?.id
+  ok(a1 === 'm1' && a2 === 'm1' && asked.every(x => x === x.toLowerCase()), '"Worthless by Miloxo" and "worthless by miloxo" ask Spotify the same thing and give the same song'); r.restore() }
 T.done(); process.exit(T.fail ? 1 : 0)

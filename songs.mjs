@@ -98,7 +98,8 @@ export function makeSongs({ HOME, send, live }) {
     // "song by artist" (or "song - artist"): ask Spotify for that song by that artist first, then the plain words, and
     // look at the top 10 of each. Spotify's plain search can leave the right song out of its top few.
     const m = q.match(/^(.+?)\s+(?:by|-)\s+(.+)$/i)
-    const asks = (m ? ['track:' + m[1].trim() + ' artist:' + m[2].trim(), q] : [q]).map(x => x.slice(0, 120))
+    // lowercased, so capital letters in a request can never change which song Spotify sends back
+    const asks = (m ? ['track:' + m[1].trim() + ' artist:' + m[2].trim(), q] : [q]).map(x => x.toLowerCase().slice(0, 120))
     const got = await Promise.all(asks.map(x => sp('GET', '/search?' + new URLSearchParams({ q: x, type: 'track', limit: '10' })).catch(() => null)))
     const seenIds = new Set(), items = []
     for (const j of got) for (const t of (j?.tracks?.items || [])) if (t && !seenIds.has(t.id)) { seenIds.add(t.id); items.push(t) }
