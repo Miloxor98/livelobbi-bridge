@@ -11,9 +11,14 @@ const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
 
 export function makeLive({ HOME, send, isTest, songs }) {
-  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json')
-  const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, songs: [], wins: [], battles: [] })
-  let S = fresh(); try { S = Object.assign(fresh(), JSON.parse(fs.readFileSync(F, 'utf8'))) } catch {}
+  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json'), FH = path.join(HOME, 'live_history.json')
+  // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
+  let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
+  function archive() {
+    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); fs.writeFileSync(FH, JSON.stringify(H)) } catch {}
+  }
+  const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, likeN: 0, viewN: 0, viewSum: 0, songs: [], wins: [], battles: [] })
+  let S = fresh(); try { const raw = JSON.parse(fs.readFileSync(F, 'utf8')); S = Object.assign(fresh(), raw); if (!('likeN' in raw)) { delete S.likeN; delete S.viewN } } catch {}
   let SETS = { list: [], cur: '', token: '', keys: KEYS_DEF }; try { SETS = Object.assign(SETS, JSON.parse(fs.readFileSync(FS, 'utf8'))) } catch {}
   if (!SETS.token) { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets() }
   SETS.keys = Object.assign({}, KEYS_DEF, SETS.keys || {})
@@ -22,7 +27,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
   function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
-  function reset(quiet) { S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  function reset(quiet) { archive(); S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   let topT = 0, topKey = ''
@@ -44,10 +49,10 @@ export function makeLive({ HOME, send, isTest, songs }) {
       p.c += Number(ev.coins) || 0; if (ev.user.avatar) p.avatar = ev.user.avatar; p.name = ev.user.name || p.name
       S.total += Number(ev.coins) || 0; S.gifts += Number(ev.count) || 1; save(); top()
     }
-    else if (ev.type === 'like') { touch(); S.likes = Math.max(S.likes + (Number(ev.count) || 0), 0); save() }
+    else if (ev.type === 'like') { touch(); S.likeN = (S.likeN || 0) + 1; S.likes = Math.max(S.likes + (Number(ev.count) || 0), 0); save() }
     else if (ev.type === 'follow') { touch(); S.follows++; save() }
     else if (ev.type === 'share') { touch(); S.shares++; save() }
-    else if (ev.type === 'viewers') { S.peak = Math.max(S.peak, Number(ev.count) || 0); save() }
+    else if (ev.type === 'viewers') { const n = Number(ev.count) || 0, c = Number(ev.came) || 0; S.peak = Math.max(S.peak, n); if (c) S.came = Math.max(S.came || 0, c); if (n) { S.viewN = (S.viewN || 0) + 1; S.viewSum = (S.viewSum || 0) + n } save() }
     else if (ev.type === 'battleEnd') {
       touch(); const r = (ev.results || []).find(x => x.me) || null, them = (ev.results || []).filter(x => x !== r).sort((a, b) => b.score - a.score)[0]
       if (r && !S.battles.some(b => b.id === ev.battleId)) { S.battles.push({ id: ev.battleId, res: r.result, us: r.score, them: them ? them.score : 0, vs: them ? (them.name || them.handle) : '', at: Date.now() }); save() }
@@ -62,11 +67,17 @@ export function makeLive({ HOME, send, isTest, songs }) {
   }
   function song(s) { if (!s || !s.by) return; touch(); if (S.songs.some(x => x.id === s.id && Date.now() - x.at < 600000)) return; S.songs.push({ id: s.id, name: s.name, artist: s.artist, art: s.art, by: s.by.name, at: Date.now() }); S.songs = S.songs.slice(-80); save() }
 
+  // a stat TikTok never sent during a LIVE of 10 minutes or more is 'not available', not a real 0 (older saves: unknown)
+  const seen = mins => { const long = mins >= 10; return { // a LIVE of 10+ minutes with 0 taps means TikTok's taps never reached us (Bridge before 3.3.4 read the wrong field), not
+    // that nobody tapped, so it is shown as not available instead of 0
+    likes: long && !(S.likes > 0) ? false : S.likeN === undefined ? undefined : true, viewers: S.viewN === undefined ? undefined : !long || S.viewN > 0 || S.peak > 0 } }
+  const streaks = () => { let best = 0, run = 0; S.battles.forEach(b => { run = b.res === 'win' ? run + 1 : 0; best = Math.max(best, run) }); return { best, now: run } }
   const recap = () => {
     const w = {}; S.wins.forEach(x => { const k = x.name.toLowerCase(); (w[k] = w[k] || { name: x.name, avatar: x.avatar, n: 0, games: [] }).n++; if (!w[k].games.includes(x.game)) w[k].games.push(x.game) })
-    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak,
+    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak, came: S.came || undefined,
       top: topList(10), songs: S.songs.slice(-40), wins: S.wins.slice(-40), champs: Object.values(w).sort((a, b) => b.n - a.n).slice(0, 5),
-      battles: { w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, list: S.battles.slice(-20) } }
+      seen: seen(Math.round(((S.ended || S.last) - S.since) / 60000)), avgViewers: S.viewN ? Math.round(S.viewSum / S.viewN) : null,
+      battles: { bestStreak: streaks().best, streak: streaks().now, w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, list: S.battles.slice(-20) } }
   }
 
   // ---------- layout sets: which tools are on stream, and where every piece sits, in one tap ----------
@@ -109,6 +120,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
     const origin = String(req.headers.origin || '')
     if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }
     if (req.method === 'GET') {
+      if (p === '/api/live/history') { ok({ items: H }); return true }
       if (p === '/api/live') { ok({ recap: recap(), sets: SETS.list.map(({ id, name, onAir, extra, always }) => ({ id, name, onAir, extra, always })), cur: SETS.cur, keys: SETS.keys, hotkeys: HOTKEYS, token: SETS.token, desk: !!globalThis.LLD }); return true }
       res.writeHead(404, cors); res.end(); return true
     }

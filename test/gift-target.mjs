@@ -1,5 +1,5 @@
 // A gift given to the opponent in a battle must not count as ours. Pure checks on the decision; no network.
-import { tally } from './pg.mjs'
+import { tally } from './tally.mjs'
 import { isOpponentGift, receiverId } from '../giftTarget.mjs'
 const T = tally('gift-target'), ok = T.ok
 const anchors = { 222: { name: 'Rival' }, 111: { name: 'Me' } }

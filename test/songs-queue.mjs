@@ -1,6 +1,6 @@
 // Song Requests: a song handed to Spotify must not sit in the line forever. Uses a stubbed fetch; nothing here contacts Spotify.
 import fs from 'fs'; import os from 'os'; import path from 'path'
-import { tally } from './pg.mjs'
+import { tally } from './tally.mjs'
 import { makeSongs } from '../songs.mjs'
 const T = tally('songs-queue'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const trk = (id, name, artist, extra = {}) => ({ type: 'track', id, uri: 'spotify:track:' + id, name, artists: [{ name: artist }], duration_ms: 200000, ...extra })
@@ -14,7 +14,7 @@ async function run(list, { playing, queue, search, opts }) {
   globalThis.fetch = async (url, o = {}) => {
     const u = String(url), json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })
     if (u.includes('accounts.spotify.com')) return json({ access_token: 't', expires_in: 3600 })
-    if (u.includes('/search?')) return json({ tracks: { items: search || [] } })
+    if (u.includes('/search?')) return json({ tracks: { items: typeof search === 'function' ? search(decodeURIComponent(u.split('q=')[1].split('&')[0].replace(/\+/g, ' '))) : search || [] } })
     if (u.endsWith('/me/player/queue') && (o.method || 'GET') === 'GET') return json({ currently_playing: playing, queue })
     if (u.endsWith('/me/player')) return json({ is_playing: true, item: playing, progress_ms: 1000 })
     if (u.endsWith('/me')) return json({ display_name: 'streamer' })
@@ -37,7 +37,12 @@ r = await run([entry('gh1', 'golden hour', 'JVKE', 5000, 'k1')], { playing: cur,
 ok(r.list().length === 1, 'handed over a few seconds ago: kept (Spotify may not show it yet)'); r.restore()
 
 r = await run([entry('gh1', 'golden hour', 'JVKE', 120000, 'k1')], { playing: cur, queue: Array.from({ length: 20 }, (_, n) => trk('q' + n, 'Q' + n, 'A')) })
-ok(r.list().length === 1, 'a full 20 song queue cannot be read completely: nothing is dropped'); r.restore()
+ok(r.list().length === 1, 'a full 20 song queue (a playlist playing): a song handed over 2 minutes ago is kept'); r.restore()
+r = await run([entry('gh1', 'golden hour', 'JVKE', 11 * 60000, 'k1')], { playing: cur, queue: Array.from({ length: 20 }, (_, n) => trk('q' + n, 'Q' + n, 'A')) })
+ok(r.list().length === 0, 'a full 20 song queue (a playlist playing): a song unseen for over 10 minutes is dropped (the stuck golden hour case)'); r.restore()
+{ const old = entry('gh1', 'golden hour', 'JVKE', 0, 'k1'); delete old.sentAt
+  r = await run([old], { playing: cur, queue: [trk('gh1', 'golden hour', 'JVKE')] })
+  ok(typeof r.S.state().list[0]?.sentAt === 'number', 'a song handed over by an older Bridge (no hand-over time) gets one, so Forget shows for it'); r.restore() }
 
 r = await run([entry('gh1', 'golden hour', 'JVKE', 120000, 'k1')], { playing: trk('gh9', 'Golden Hour', 'JVKE', { linked_from: { id: 'gh1' } }), queue: [] })
 ok(r.list().length === 0, 'Spotify plays it under another id (relinked): matched, moved out of the line when it starts'); r.restore()
@@ -76,4 +81,15 @@ ok(!(r.S.state().list[0]?.alts || []).some(x => x.explicit), 'explicit off: Wron
 r = await run([], { playing: cur, queue: [], search: [ELI, MX, OTH] })
 await r.S.act({ do: 'test', q: 'worthless miloxo' }); await sleep(100)
 ok(r.S.state().list[0]?.id === 'm1', 'new setup with no saved settings: explicit songs are allowed by default'); r.restore()
+// "worthless by miloxo": Spotify's plain search leaves MiloXO's song out; the song-and-artist search finds it
+r = await run([], { playing: cur, queue: [], search: x => /^track:/.test(x) ? (/artist:miloxo/i.test(x) ? [MX] : []) : [ELI, OTH], opts: { testNow: false, explicit: true } })
+await r.S.act({ do: 'test', q: 'worthless by miloxo' }); await sleep(100)
+ok(r.S.state().list[0]?.id === 'm1', '"worthless by miloxo": the song-and-artist search finds MiloXO even when the plain search does not'); r.restore()
+// capitals never change the answer: Spotify is asked the same thing either way
+{ const asked = []
+  r = await run([], { playing: cur, queue: [], search: x => { asked.push(x); return /^track:/.test(x) ? [MX] : [ELI, OTH] }, opts: { testNow: false, explicit: true } })
+  await r.S.act({ do: 'test', q: 'Worthless by Miloxo' }); await sleep(100); const a1 = r.S.state().list[0]?.id
+  await r.S.act({ do: 'clear' }); await sleep(50)
+  await r.S.act({ do: 'test', q: 'worthless by miloxo' }); await sleep(100); const a2 = r.S.state().list[0]?.id
+  ok(a1 === 'm1' && a2 === 'm1' && asked.every(x => x === x.toLowerCase()), '"Worthless by Miloxo" and "worthless by miloxo" ask Spotify the same thing and give the same song'); r.restore() }
 T.done(); process.exit(T.fail ? 1 : 0)

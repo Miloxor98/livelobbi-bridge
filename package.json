@@ -51,13 +51,18 @@
       "main.cjs",
       "core.mjs",
       "relay.mjs",
+      "tkmap.mjs",
+      "media.mjs",
+      "school.mjs",
+      "moments.mjs",
       "fx.mjs",
       "songs.mjs",
       "icons/**",
       "ui/**",
       "package.json",
       "live.mjs",
-      "track.mjs"
+      "track.mjs",
+      "giftTarget.mjs"
     ],
     "directories": {
       "buildResources": "build"
