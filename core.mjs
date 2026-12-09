@@ -17,6 +17,7 @@ import { createClient } from '@supabase/supabase-js'
 import { isOpponentGift } from './giftTarget.mjs'
 import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
+import { makeMoments } from './moments.mjs'
 
 const VERSION = process.env.LL_VERSION || '2.4.1'
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
@@ -27,7 +28,7 @@ let TRACK = null   // linked account and usage counts (never chat text)
 const HOME = path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
-const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev) })
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -195,6 +196,7 @@ const server = http.createServer((req, res) => {
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
   if (MEDIA.route(url, req, res, cors)) return
   if (SCHOOL.route(url, req, res, cors)) return
+  if (MOMENTS.route(url, req, res, cors)) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
@@ -231,7 +233,7 @@ const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
-const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
+const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} try { MOMENTS.onEvent(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
 LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
@@ -489,10 +491,10 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(st => { if (my === gen) loadGifts(c); return st })
+    .then(st => { if (my === gen) { loadGifts(c); try { MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return

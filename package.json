@@ -35,6 +35,7 @@
       "tkmap.mjs",
       "media.mjs",
       "school.mjs",
+      "moments.mjs",
       "fx.mjs",
       "songs.mjs",
       "icons/**",
