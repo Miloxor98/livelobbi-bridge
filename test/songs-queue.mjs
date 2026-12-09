@@ -1,6 +1,6 @@
 // Song Requests: a song handed to Spotify must not sit in the line forever. Uses a stubbed fetch; nothing here contacts Spotify.
 import fs from 'fs'; import os from 'os'; import path from 'path'
-import { tally } from './pg.mjs'
+import { tally } from './tally.mjs'
 import { makeSongs } from '../songs.mjs'
 const T = tally('songs-queue'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const trk = (id, name, artist, extra = {}) => ({ type: 'track', id, uri: 'spotify:track:' + id, name, artists: [{ name: artist }], duration_ms: 200000, ...extra })
