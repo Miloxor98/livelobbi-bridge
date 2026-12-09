@@ -18,7 +18,7 @@ const files = []; (function walk(d) { for (const f of fs.readdirSync(d, { withFi
 const src = Object.fromEntries(files.map(f => [path.relative(REPO, f), fs.readFileSync(f, 'utf8')]))
 const all = Object.values(src).join('\n')
 const endpoints = [...new Set([...all.matchAll(/\/api\/[a-zA-Z_/-]+/g)].map(m => m[0].replace(/\/$/, '')))].sort()
-const bridgeSrc = ['core.mjs', 'live.mjs', 'songs.mjs', 'fx.mjs', 'track.mjs'].filter(f => fs.existsSync(path.join(ROOT, f))).map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
+const bridgeSrc = ['core.mjs', 'live.mjs', 'songs.mjs', 'fx.mjs', 'track.mjs', 'media.mjs', 'school.mjs', 'moments.mjs'].filter(f => fs.existsSync(path.join(ROOT, f))).map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
 // top-level message types pages send: literal sends, plus the objects that generic senders (send(p) / rsend(p)) are given
 const sentTypes = new Set([...all.matchAll(/send\(JSON\.stringify\(\{ ?type: ?['"]([A-Za-z?]+)['"]/g)].map(m => m[1]))
 for (const [f, s] of Object.entries(src)) if (/(?:function (?:r?send)\(p\)|const (?:r?send) = p =>)[^\n]*ws\.send\(JSON\.stringify\(p\)\)/.test(s)) {
