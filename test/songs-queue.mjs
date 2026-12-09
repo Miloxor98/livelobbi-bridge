@@ -14,7 +14,7 @@ async function run(list, { playing, queue, search, opts }) {
   globalThis.fetch = async (url, o = {}) => {
     const u = String(url), json = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })
     if (u.includes('accounts.spotify.com')) return json({ access_token: 't', expires_in: 3600 })
-    if (u.includes('/search?')) return json({ tracks: { items: search || [] } })
+    if (u.includes('/search?')) return json({ tracks: { items: typeof search === 'function' ? search(decodeURIComponent(u.split('q=')[1].split('&')[0].replace(/\+/g, ' '))) : search || [] } })
     if (u.endsWith('/me/player/queue') && (o.method || 'GET') === 'GET') return json({ currently_playing: playing, queue })
     if (u.endsWith('/me/player')) return json({ is_playing: true, item: playing, progress_ms: 1000 })
     if (u.endsWith('/me')) return json({ display_name: 'streamer' })
@@ -81,4 +81,8 @@ ok(!(r.S.state().list[0]?.alts || []).some(x => x.explicit), 'explicit off: Wron
 r = await run([], { playing: cur, queue: [], search: [ELI, MX, OTH] })
 await r.S.act({ do: 'test', q: 'worthless miloxo' }); await sleep(100)
 ok(r.S.state().list[0]?.id === 'm1', 'new setup with no saved settings: explicit songs are allowed by default'); r.restore()
+// "worthless by miloxo": Spotify's plain search leaves MiloXO's song out; the song-and-artist search finds it
+r = await run([], { playing: cur, queue: [], search: x => /^track:/.test(x) ? (/artist:miloxo/i.test(x) ? [MX] : []) : [ELI, OTH], opts: { testNow: false, explicit: true } })
+await r.S.act({ do: 'test', q: 'worthless by miloxo' }); await sleep(100)
+ok(r.S.state().list[0]?.id === 'm1', '"worthless by miloxo": the song-and-artist search finds MiloXO even when the plain search does not'); r.restore()
 T.done(); process.exit(T.fail ? 1 : 0)

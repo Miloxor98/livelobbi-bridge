@@ -95,8 +95,13 @@ export function makeSongs({ HOME, send, live }) {
   async function find(q) {
     const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
     if (id) return [T(await sp('GET', '/tracks/' + id))]
-    const j = await sp('GET', '/search?' + new URLSearchParams({ q: q.slice(0, 120), type: 'track', limit: '5' }))
-    const items = j?.tracks?.items || []
+    // "song by artist" (or "song - artist"): ask Spotify for that song by that artist first, then the plain words, and
+    // look at the top 10 of each. Spotify's plain search can leave the right song out of its top few.
+    const m = q.match(/^(.+?)\s+(?:by|-)\s+(.+)$/i)
+    const asks = (m ? ['track:' + m[1].trim() + ' artist:' + m[2].trim(), q] : [q]).map(x => x.slice(0, 120))
+    const got = await Promise.all(asks.map(x => sp('GET', '/search?' + new URLSearchParams({ q: x, type: 'track', limit: '10' })).catch(() => null)))
+    const seenIds = new Set(), items = []
+    for (const j of got) for (const t of (j?.tracks?.items || [])) if (t && !seenIds.has(t.id)) { seenIds.add(t.id); items.push(t) }
     // 1. find the song that was asked for: the one matching the most words of what was typed (song and artist);
     //    ties keep Spotify's own order. The explicit setting is applied AFTER this, so it can never swap in another song.
     const w = x => String(x || '').toLowerCase().replace(/\b(by|feat|ft)\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean), qw = w(q)
