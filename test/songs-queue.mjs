@@ -37,7 +37,12 @@ r = await run([entry('gh1', 'golden hour', 'JVKE', 5000, 'k1')], { playing: cur,
 ok(r.list().length === 1, 'handed over a few seconds ago: kept (Spotify may not show it yet)'); r.restore()
 
 r = await run([entry('gh1', 'golden hour', 'JVKE', 120000, 'k1')], { playing: cur, queue: Array.from({ length: 20 }, (_, n) => trk('q' + n, 'Q' + n, 'A')) })
-ok(r.list().length === 1, 'a full 20 song queue cannot be read completely: nothing is dropped'); r.restore()
+ok(r.list().length === 1, 'a full 20 song queue (a playlist playing): a song handed over 2 minutes ago is kept'); r.restore()
+r = await run([entry('gh1', 'golden hour', 'JVKE', 11 * 60000, 'k1')], { playing: cur, queue: Array.from({ length: 20 }, (_, n) => trk('q' + n, 'Q' + n, 'A')) })
+ok(r.list().length === 0, 'a full 20 song queue (a playlist playing): a song unseen for over 10 minutes is dropped (the stuck golden hour case)'); r.restore()
+{ const old = entry('gh1', 'golden hour', 'JVKE', 0, 'k1'); delete old.sentAt
+  r = await run([old], { playing: cur, queue: [trk('gh1', 'golden hour', 'JVKE')] })
+  ok(typeof r.S.state().list[0]?.sentAt === 'number', 'a song handed over by an older Bridge (no hand-over time) gets one, so Forget shows for it'); r.restore() }
 
 r = await run([entry('gh1', 'golden hour', 'JVKE', 120000, 'k1')], { playing: trk('gh9', 'Golden Hour', 'JVKE', { linked_from: { id: 'gh1' } }), queue: [] })
 ok(r.list().length === 0, 'Spotify plays it under another id (relinked): matched, moved out of the line when it starts'); r.restore()

@@ -22,6 +22,8 @@ export function makeSongs({ HOME, send, live }) {
   // the line: songs already handed to Spotify first, then the biggest gifters this LIVE, then first come first served
   const order = () => S.list.sort((a, b) => (b.sent - a.sent) || ((b.pin || 0) - (a.pin || 0)) || (S.opts.prio ? coinsOf(b.by.id) - coinsOf(a.by.id) : 0) || (a.at - b.at))
   S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
+  // songs handed over by an older Bridge have no hand-over time: stamp them now, so they can be forgotten and cleaned up
+  S.list.forEach(r => { if (r.sent && !r.sentAt) r.sentAt = Date.now() })
   const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(S), { mode: 0o600 }) } catch {} }
   let token = '', tokenUntil = 0, pkce = null, me = '', err = '', player = null, playerAt = 0, sentFor = '', now = null, votes = new Set(), votesFor = '', lastPush = ''
 
@@ -181,9 +183,13 @@ export function makeSongs({ HOME, send, live }) {
     try {
       const q = await sp('GET', '/me/player/queue')
       const list = (q && q.queue) || []
-      if (!q || list.length >= 20) return
+      if (!q) return
+      // Spotify shows at most the next 20 songs, and with a playlist or album playing that list is always full.
+      // Songs you queue play before the playlist, so a handed-over song still waiting shows near the top. When the list is
+      // full a song might sit further down (20 or more queued by hand), so it is only dropped after 10 minutes unseen.
+      const full = list.length >= 20, wait = full ? 10 * 60000 : 30000
       const live_ = [q.currently_playing].concat(list).filter(Boolean).map(T)
-      const gone = sentL.filter(r => Date.now() - (r.sentAt || 0) > 30000 && !live_.some(t => same(r, t)))
+      const gone = sentL.filter(r => Date.now() - (r.sentAt || 0) > wait && !live_.some(t => same(r, t)))
       if (gone.length) { S.list = S.list.filter(r => !gone.includes(r)); save() }
     } catch {}
   }
