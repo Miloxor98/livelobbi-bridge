@@ -24,5 +24,9 @@ const L2 = makeLive({ HOME: H2, send: () => {}, isTest: () => false, songs: () =
 const R2 = L2.recap(); ok(R2.seen.likes === false && R2.seen.viewers === false, 'an hour with no like or viewer updates: marked not available')
 // an older save without the new counters: unknown, so the number is shown as before
 const H3 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); fs.writeFileSync(path.join(H3, 'live.json'), JSON.stringify({ since: Date.now() - 3600000, last: Date.now(), likes: 0 }))
-const L3 = makeLive({ HOME: H3, send: () => {}, isTest: () => false, songs: () => null }); const R3 = L3.recap(); ok(R3.seen.likes === undefined, 'a save from an older Bridge: availability unknown, so taps show as before')
+const L3 = makeLive({ HOME: H3, send: () => {}, isTest: () => false, songs: () => null }); const R3 = L3.recap(); ok(R3.seen.likes === false, 'a save from an older Bridge with 0 taps over an hour: not available, never a fake 0')
+const H4 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); fs.writeFileSync(path.join(H4, 'live.json'), JSON.stringify({ since: Date.now() - 3600000, last: Date.now(), likes: 5000 }))
+const R4 = makeLive({ HOME: H4, send: () => {}, isTest: () => false, songs: () => null }).recap(); ok(R4.seen.likes === undefined && R4.likes === 5000, 'an older save with real taps keeps them')
+const H5 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); fs.writeFileSync(path.join(H5, 'live.json'), JSON.stringify({ since: Date.now() - 3600000, last: Date.now(), likes: 0, likeN: 900 }))
+const R5 = makeLive({ HOME: H5, send: () => {}, isTest: () => false, songs: () => null }).recap(); ok(R5.seen.likes === false, 'tap messages that all said 0 (the old field bug): not available')
 T.done(); process.exit(T.fail ? 1 : 0)

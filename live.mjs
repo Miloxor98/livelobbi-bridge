@@ -63,7 +63,9 @@ export function makeLive({ HOME, send, isTest, songs }) {
   function song(s) { if (!s || !s.by) return; touch(); if (S.songs.some(x => x.id === s.id && Date.now() - x.at < 600000)) return; S.songs.push({ id: s.id, name: s.name, artist: s.artist, art: s.art, by: s.by.name, at: Date.now() }); S.songs = S.songs.slice(-80); save() }
 
   // a stat TikTok never sent during a LIVE of 10 minutes or more is 'not available', not a real 0 (older saves: unknown)
-  const seen = mins => { const long = mins >= 10; return { likes: S.likeN === undefined ? undefined : !long || S.likeN > 0 || S.likes > 0, viewers: S.viewN === undefined ? undefined : !long || S.viewN > 0 || S.peak > 0 } }
+  const seen = mins => { const long = mins >= 10; return { // a LIVE of 10+ minutes with 0 taps means TikTok's taps never reached us (Bridge before 3.3.4 read the wrong field), not
+    // that nobody tapped, so it is shown as not available instead of 0
+    likes: long && !(S.likes > 0) ? false : S.likeN === undefined ? undefined : true, viewers: S.viewN === undefined ? undefined : !long || S.viewN > 0 || S.peak > 0 } }
   const streaks = () => { let best = 0, run = 0; S.battles.forEach(b => { run = b.res === 'win' ? run + 1 : 0; best = Math.max(best, run) }); return { best, now: run } }
   const recap = () => {
     const w = {}; S.wins.forEach(x => { const k = x.name.toLowerCase(); (w[k] = w[k] || { name: x.name, avatar: x.avatar, n: 0, games: [] }).n++; if (!w[k].games.includes(x.game)) w[k].games.push(x.game) })
