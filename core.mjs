@@ -1,5 +1,6 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
+import { likeOf, viewersOf } from './tkmap.mjs'
 import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -413,7 +414,7 @@ function startLive() {
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
     send({ type: 'gift', ...base, count, coins: each * count })
   })
-  on(WebcastEvent.LIKE, d => { const n = Number(d.likeCount ?? 0); likeTotal = Number(d.totalLikeCount ?? likeTotal + n); send({ type: 'like', user: who(d.user ?? d), count: n, total: likeTotal }) })
+  on(WebcastEvent.LIKE, d => { const L = likeOf(d, likeTotal), n = L.count; likeTotal = L.total; send({ type: 'like', user: who(d.user ?? d), count: n, total: likeTotal }) })
   // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
   const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
   on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
@@ -460,7 +461,7 @@ function startLive() {
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
-  on(WebcastEvent.ROOM_USER, d => { const n = Number(d.viewerCount ?? d.totalUser ?? 0); if (n) send({ type: 'viewers', count: n }) })
+  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}

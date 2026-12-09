@@ -47,7 +47,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
     else if (ev.type === 'like') { touch(); S.likeN = (S.likeN || 0) + 1; S.likes = Math.max(S.likes + (Number(ev.count) || 0), 0); save() }
     else if (ev.type === 'follow') { touch(); S.follows++; save() }
     else if (ev.type === 'share') { touch(); S.shares++; save() }
-    else if (ev.type === 'viewers') { const n = Number(ev.count) || 0; S.peak = Math.max(S.peak, n); if (n) { S.viewN = (S.viewN || 0) + 1; S.viewSum = (S.viewSum || 0) + n } save() }
+    else if (ev.type === 'viewers') { const n = Number(ev.count) || 0, c = Number(ev.came) || 0; S.peak = Math.max(S.peak, n); if (c) S.came = Math.max(S.came || 0, c); if (n) { S.viewN = (S.viewN || 0) + 1; S.viewSum = (S.viewSum || 0) + n } save() }
     else if (ev.type === 'battleEnd') {
       touch(); const r = (ev.results || []).find(x => x.me) || null, them = (ev.results || []).filter(x => x !== r).sort((a, b) => b.score - a.score)[0]
       if (r && !S.battles.some(b => b.id === ev.battleId)) { S.battles.push({ id: ev.battleId, res: r.result, us: r.score, them: them ? them.score : 0, vs: them ? (them.name || them.handle) : '', at: Date.now() }); save() }
@@ -67,7 +67,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
   const streaks = () => { let best = 0, run = 0; S.battles.forEach(b => { run = b.res === 'win' ? run + 1 : 0; best = Math.max(best, run) }); return { best, now: run } }
   const recap = () => {
     const w = {}; S.wins.forEach(x => { const k = x.name.toLowerCase(); (w[k] = w[k] || { name: x.name, avatar: x.avatar, n: 0, games: [] }).n++; if (!w[k].games.includes(x.game)) w[k].games.push(x.game) })
-    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak,
+    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak, came: S.came || undefined,
       top: topList(10), songs: S.songs.slice(-40), wins: S.wins.slice(-40), champs: Object.values(w).sort((a, b) => b.n - a.n).slice(0, 5),
       seen: seen(Math.round(((S.ended || S.last) - S.since) / 60000)), avgViewers: S.viewN ? Math.round(S.viewSum / S.viewN) : null,
       battles: { bestStreak: streaks().best, streak: streaks().now, w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, list: S.battles.slice(-20) } }
