@@ -29,4 +29,9 @@ const H4 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); fs.writeFileSync(path.
 const R4 = makeLive({ HOME: H4, send: () => {}, isTest: () => false, songs: () => null }).recap(); ok(R4.seen.likes === undefined && R4.likes === 5000, 'an older save with real taps keeps them')
 const H5 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); fs.writeFileSync(path.join(H5, 'live.json'), JSON.stringify({ since: Date.now() - 3600000, last: Date.now(), likes: 0, likeN: 900 }))
 const R5 = makeLive({ HOME: H5, send: () => {}, isTest: () => false, songs: () => null }).recap(); ok(R5.seen.likes === false, 'tap messages that all said 0 (the old field bug): not available')
+// session history: a LIVE that ended is kept when the next one starts
+const H6 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); const L6 = makeLive({ HOME: H6, send: () => {}, isTest: () => false, songs: () => null })
+L6.onEvent({ type: 'gift', user: { id: 'g', name: 'G' }, coins: 50, count: 1 }); const sid6 = L6.recap().sid; L6.reset()
+L6.reset(); const hist = JSON.parse(fs.readFileSync(path.join(H6, 'live_history.json'), 'utf8'))
+ok(hist.length === 1 && hist[0].sid === sid6 && hist[0].total === 50, 'a finished LIVE goes into history once; an empty one does not')
 T.done(); process.exit(T.fail ? 1 : 0)

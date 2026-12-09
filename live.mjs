@@ -10,8 +10,13 @@ const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 // global shortcuts: Ctrl+Alt (Windows) or Cmd+Option (Mac) plus a key, so they never clash with typing
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
 
-export function makeLive({ HOME, send, isTest, songs }) {
-  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json')
+export function makeLive({ HOME, send, isTest, songs, act = null }) {
+  const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json'), FH = path.join(HOME, 'live_history.json')
+  // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
+  let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
+  function archive() {
+    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); fs.writeFileSync(FH, JSON.stringify(H)) } catch {}
+  }
   const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, likeN: 0, viewN: 0, viewSum: 0, songs: [], wins: [], battles: [] })
   let S = fresh(); try { const raw = JSON.parse(fs.readFileSync(F, 'utf8')); S = Object.assign(fresh(), raw); if (!('likeN' in raw)) { delete S.likeN; delete S.viewN } } catch {}
   let SETS = { list: [], cur: '', token: '', keys: KEYS_DEF }; try { SETS = Object.assign(SETS, JSON.parse(fs.readFileSync(FS, 'utf8'))) } catch {}
@@ -22,7 +27,7 @@ export function makeLive({ HOME, send, isTest, songs }) {
   function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
-  function reset(quiet) { S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  function reset(quiet) { archive(); S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   let topT = 0, topKey = ''
@@ -90,7 +95,20 @@ export function makeLive({ HOME, send, isTest, songs }) {
     send({ type: 'liveSet', id: s.id, name: s.name })
     return true
   }
-  function hotkey(what) {
+  // the shared action system runs every hotkey (keyboard, Stream Deck, voice): same cooldowns, one history
+  const HK2ACT = { clear: 'screen.clear', skip: 'song.skip', hook: 'hook.next', setnext: 'set.next' }
+  if (act) {
+    act.register('screen.clear', { name: 'Clear screen (again brings it back)', group: 'Stream', visual: true }, () => send({ type: 'livesrc', cmd: 'clear' }))
+    act.register('song.skip', { name: 'Skip song', group: 'Song Requests' }, () => songs() ? (songs().act({ do: 'skip' }), true) : false)
+    act.register('hook.next', { name: 'Next hook', group: 'TextHooks', visual: true }, () => send({ type: 'texthooks', cmd: 'next' }))
+    act.register('set.next', { name: 'Next layout set', group: 'Layout sets' }, () => hotkeyRaw('setnext'))
+    for (let n = 1; n <= 9; n++) act.register('set.' + n, { name: 'Layout set ' + n, group: 'Layout sets' }, () => hotkeyRaw('set' + n))
+  }
+  function hotkey(what, src = 'hotkey') {
+    if (act) { const id = HK2ACT[what] || (/^set[1-9]$/.test(what) ? 'set.' + what.slice(3) : what); if (act.has(id)) return act.run(id, {}, { src }).ok }
+    return hotkeyRaw(what)
+  }
+  function hotkeyRaw(what) {
     if (what === 'clear') return send({ type: 'livesrc', cmd: 'clear' }), true
     if (what === 'skip') return songs() ? (songs().act({ do: 'skip' }), true) : false
     if (what === 'hook') return send({ type: 'texthooks', cmd: 'next' }), true
@@ -110,11 +128,12 @@ export function makeLive({ HOME, send, isTest, songs }) {
     const ok = o => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
     // Stream Deck (Website action, "GET request in background") and other apps: /api/hotkey/clear?k=your-key
     const hk = /^\/api\/hotkey\/([a-z0-9]{3,8})$/.exec(p)
-    if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true } ok({ ok: hotkey(hk[1]) }); return true }
+    if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true } ok({ ok: hotkey(hk[1], 'deck') }); return true }
     if (!p.startsWith('/api/live')) return false
     const origin = String(req.headers.origin || '')
     if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }
     if (req.method === 'GET') {
+      if (p === '/api/live/history') { ok({ items: H }); return true }
       if (p === '/api/live') { ok({ recap: recap(), sets: SETS.list.map(({ id, name, onAir, extra, always }) => ({ id, name, onAir, extra, always })), cur: SETS.cur, keys: SETS.keys, hotkeys: HOTKEYS, token: SETS.token, desk: !!globalThis.LLD }); return true }
       res.writeHead(404, cors); res.end(); return true
     }
@@ -142,5 +161,5 @@ export function makeLive({ HOME, send, isTest, songs }) {
     })
     return true
   }
-  return { onEvent, route, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG }
+  return { onEvent, route, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }

@@ -15,8 +15,14 @@ import { makeLive } from './live.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import { isOpponentGift } from './giftTarget.mjs'
+import { makeMedia } from './media.mjs'
+import { makeSchool } from './school.mjs'
+import { makeMoments } from './moments.mjs'
+import { makeSync } from './sync.mjs'
+import { makeActions } from './actions.mjs'
 
-const VERSION = process.env.LL_VERSION || '2.4.1'
+// the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
+const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
 const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
@@ -25,6 +31,9 @@ let TRACK = null   // linked account and usage counts (never chat text)
 const HOME = path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev) })
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
+const ACT = makeActions({ send: ev => send(ev) })
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -190,6 +199,11 @@ const server = http.createServer((req, res) => {
   if (LIVE && LIVE.route(url, req, res, cors)) return
   if (url.pathname.startsWith('/api/account')) return account(url, req, res, cors)
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
+  if (MEDIA.route(url, req, res, cors)) return
+  if (SCHOOL.route(url, req, res, cors)) return
+  if (MOMENTS.route(url, req, res, cors)) return
+  if (SYNC.route(url, req, res, cors)) return
+  if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
@@ -226,14 +240,29 @@ const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
-const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
+const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} try { MOMENTS.onEvent(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
-LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
+LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT })
+// actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
+{
+  const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))
+  const sid = v => String(v || '').replace(/[<>"'\\]/g, '').trim().slice(0, 40)   // an element or preset id, or its name
+  ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elShow', { id: sid(a.id) }))
+  ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elHide', { id: sid(a.id) }))
+  ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elToggle', { id: sid(a.id) }))
+  ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true }, () => es('hideAllToggle'))
+  ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
+  // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
+  ACT.register('es.flash', { name: 'Flash a themed message', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'string', anim: 'string' } },
+    a => es('flash', { text: String(a.text || '').slice(0, 60), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: String(a.style || 'theme'), anim: String(a.anim || 'pop') }))
+  ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
+}
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
-const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
+// tests and previews point this elsewhere (LL_SB_URL) so they never touch the live service
+const SB_URL = process.env.LL_SB_URL || 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
 const sbc = createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {
@@ -461,7 +490,7 @@ function startLive() {
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
-  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came }) })
+  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}
@@ -484,10 +513,10 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(st => { if (my === gen) loadGifts(c); return st })
+    .then(st => { if (my === gen) { loadGifts(c); try { MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
