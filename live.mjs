@@ -5,7 +5,7 @@ import path from 'path'
 import crypto from 'crypto'
 
 const QUIET = 4 * 3600000            // a new LIVE starts after 4 quiet hours
-const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks', tts: 'tts' }
+const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', dice: 'dc', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks', tts: 'tts' }
 const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 // global shortcuts: Ctrl+Alt (Windows) or Cmd+Option (Mac) plus a key, so they never clash with typing
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))

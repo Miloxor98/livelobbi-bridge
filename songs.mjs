@@ -8,7 +8,7 @@ import crypto from 'crypto'
 const API = 'https://api.spotify.com/v1'
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
 export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
-const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: false, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
+const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: true, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
 
 export function makeSongs({ HOME, send, live }) {
   const FILE = path.join(HOME, 'songs.json')
@@ -72,7 +72,10 @@ export function makeSongs({ HOME, send, live }) {
   async function who() { try { const j = await sp('GET', '/me'); me = j?.display_name || j?.id || '' } catch {} }
 
   // ---------- requests ----------
-  const T = t => t && { id: t.id, uri: t.uri, name: t.name, artist: (t.artists || []).map(a => a.name).join(', '), art: (t.album?.images || []).slice(-2)[0]?.url || t.album?.images?.[0]?.url || '', ms: t.duration_ms || 0, explicit: !!t.explicit }
+  const T = t => t && { id: t.id, uri: t.uri, name: t.name, artist: (t.artists || []).map(a => a.name).join(', '), art: (t.album?.images || []).slice(-2)[0]?.url || t.album?.images?.[0]?.url || '', ms: t.duration_ms || 0, explicit: !!t.explicit, linked: t.linked_from?.id || '' }
+  // the same song can come back from Spotify under another id (regional relinking), so match by id, linked id, or name and artist
+  const nk = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const same = (r, t) => !!t && (r.id === t.id || (t.linked && r.id === t.linked) || (r.linked && r.linked === t.id) || (nk(r.name) === nk(t.name) && nk(r.artist) === nk(t.artist)))
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   const person = u => ({ id: uid(u), name: u?.name || u?.handle || 'someone', handle: u?.handle || '', avatar: u?.avatar || '' })
   const toast = (kind, text, u, song) => send({ type: 'songs', toast: { kind, text, user: u ? person(u) : null, song: song || null, at: Date.now() } })
@@ -89,11 +92,27 @@ export function makeSongs({ HOME, send, live }) {
 
   async function find(q) {
     const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
-    if (id) return T(await sp('GET', '/tracks/' + id))
+    if (id) return [T(await sp('GET', '/tracks/' + id))]
     const j = await sp('GET', '/search?' + new URLSearchParams({ q: q.slice(0, 120), type: 'track', limit: '5' }))
     const items = j?.tracks?.items || []
-    // clean version first when explicit songs are off
-    return T((!S.opts.explicit && items.find(t => !t.explicit)) || items[0])
+    // 1. find the song that was asked for: the one matching the most words of what was typed (song and artist);
+    //    ties keep Spotify's own order. The explicit setting is applied AFTER this, so it can never swap in another song.
+    const w = x => String(x || '').toLowerCase().replace(/\b(by|feat|ft)\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean), qw = w(q)
+    const cov = t => { const have = new Set(w(t.name + ' ' + (t.artists || []).map(a => a.name).join(' '))); return qw.length ? qw.filter(x => have.has(x)).length / qw.length : 0 }
+    let ranked = items.map((t, n) => ({ t, n, c: cov(t) })).sort((a, b) => (b.c - a.c) || (a.n - b.n)).map(x => x.t)
+    // 2. explicit songs off: use a clean version of the SAME song by the SAME artist if Spotify has one.
+    //    If not, the explicit song stays first and request() declines it with a clear message.
+    if (!S.opts.explicit && ranked[0]?.explicit) {
+      const best = ranked[0], clean = ranked.find(t => !t.explicit && sameSong(t, best))
+      ranked = clean ? [clean, ...ranked.filter(t => t !== clean && !t.explicit)] : [best]
+    } else if (!S.opts.explicit) ranked = ranked.filter(t => !t.explicit)
+    return ranked.map(T)
+  }
+  // same song: same title once "(feat. ...)", "[Clean]", "- Radio Edit" and the like are removed, and the same lead artist
+  function sameSong(a, b) {
+    const title = t => String(t.name || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\s-\s.*$/, ' ').replace(/[^a-z0-9]+/g, ' ').trim()
+    const lead = t => String(t.artists?.[0]?.name || '').toLowerCase().trim()
+    return title(a) === title(b) && lead(a) !== '' && lead(a) === lead(b)
   }
   async function request(u, q, test) {
     const o = S.opts
@@ -106,17 +125,17 @@ export function makeSongs({ HOME, send, live }) {
     const wait = (+o.cool || 0) * 60000 - (Date.now() - (S.last[uid(u)] || 0))
     if (!test && !u?.me && !u?.mod && wait > 0) return toast('nope', 'You can request again in ' + (wait > 60000 ? Math.ceil(wait / 60000) + ' min' : Math.ceil(wait / 1000) + ' sec'), u)
     if (S.list.length >= (+o.queueMax || 25)) return toast('nope', 'The song line is full', u)
-    let t; try { t = await find(q) } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
+    let cands, t; try { cands = await find(q); t = cands && cands[0] } catch (e) { err = e.message; emit(); return toast('nope', 'Could not search right now', u) }
     if (!t) return toast('nope', 'No song found for "' + q.slice(0, 40) + '"', u)
-    if (t.explicit && !o.explicit) return toast('nope', 'Only clean songs. No clean version of ' + t.name, u, t)
+    if (t.explicit && !o.explicit) return toast('nope', t.name + ' by ' + t.artist + ' is explicit, and explicit songs are off', u, t)
     if (t.ms > (+o.maxMin || 7) * 60000) return toast('nope', t.name + ' is too long', u, t)
     const bw = blockedWords(), hay = (t.name + ' ' + t.artist).toLowerCase()
     if (bw.some(w => hay.includes(w))) return toast('nope', 'That song is blocked', u, t)
     if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
     if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
-    const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false }
+    const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false, alts: cands.slice(1, 5).filter(x => x.id !== t.id) }
     S.list.push(r); if (!test) S.last[uid(u)] = Date.now(); order(); save()
-    if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.ok = true; order(); save() } catch (e) { err = e.message } }
+    if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.sentAt = Date.now(); r.ok = true; order(); save() } catch (e) { err = e.message } }
     toast(r.ok ? 'added' : 'wait', r.ok ? 'added ' + t.name + ' (#' + (S.list.indexOf(r) + 1) + ')' : 'asked for ' + t.name + '. Waiting for the host to OK it', u, r)
     emit(true); pump()
   }
@@ -152,6 +171,22 @@ export function makeSongs({ HOME, send, live }) {
   }
 
   // ---------- keep Spotify's queue fed: the next request goes in when the current song is almost over ----------
+  // a song handed to Spotify can vanish from Spotify's own queue (skipped, queue cleared, Spotify restarted). Then it would sit in the line forever,
+  // so a handed-over song that is no longer playing or queued is dropped. Only when Spotify's queue was read in full.
+  let lastRecon = 0
+  async function reconcile() {
+    const sentL = S.list.filter(r => r.sent)
+    if (!sentL.length || Date.now() - lastRecon < 8000) return
+    lastRecon = Date.now()
+    try {
+      const q = await sp('GET', '/me/player/queue')
+      const list = (q && q.queue) || []
+      if (!q || list.length >= 20) return
+      const live_ = [q.currently_playing].concat(list).filter(Boolean).map(T)
+      const gone = sentL.filter(r => Date.now() - (r.sentAt || 0) > 30000 && !live_.some(t => same(r, t)))
+      if (gone.length) { S.list = S.list.filter(r => !gone.includes(r)); save() }
+    } catch {}
+  }
   let busy = false
   async function pump() {
     if (busy || !S.refresh) return; busy = true
@@ -160,7 +195,7 @@ export function makeSongs({ HOME, send, live }) {
       player = p; playerAt = Date.now(); err = ''
       const it = p && p.item && p.item.type === 'track' ? T(p.item) : null
       if (it && it.id !== now?.id) {
-        const req = S.list.find(r => r.sent && r.id === it.id) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
+        const req = S.list.find(r => r.sent && same(r, it)) || S.played?.find(r => r.id === it.id && Date.now() - r.at < 3 * 3600000)
         now = { ...it, by: req ? req.by : null }
         // shout out the viewer whose song just started
         if (req && S.opts.shout) toast('playing', 'your song is on: ' + now.name, req.by, now)
@@ -168,11 +203,12 @@ export function makeSongs({ HOME, send, live }) {
         if (req && S.list.includes(req)) { S.list.splice(S.list.indexOf(req), 1); S.played = [{ id: req.id, by: req.by, at: Date.now() }].concat(S.played || []).slice(0, 30); save() }
         if (votesFor !== it.id) { votes = new Set(); votesFor = it.id }
       } else if (!it) now = null
+      await reconcile()
       const left = it ? it.ms - (p.progress_ms || 0) : 0
       order(); const nxt = S.list.find(r => r.ok && !r.sent)
       if (p && p.is_playing && it && nxt && left < (+S.opts.lead || 15) * 1000 && sentFor !== it.id) {
         await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: nxt.uri }))
-        nxt.sent = true; sentFor = it.id; save()
+        nxt.sent = true; nxt.sentAt = Date.now(); sentFor = it.id; save()
       }
     } catch (e) { if (e.message !== 'not connected') err = e.message }
     busy = false; emit()
@@ -194,8 +230,11 @@ export function makeSongs({ HOME, send, live }) {
     if (j.do === 'approve' && i >= 0) S.list[i].ok = true
     if (j.do === 'remove' && i >= 0 && !S.list[i].sent) S.list.splice(i, 1)
     if (j.do === 'top' && i >= 0 && !S.list[i].sent) { S.list[i].pin = Date.now(); order() }
-    if (j.do === 'clear') S.list = S.list.filter(r => r.sent)
-    if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
+    if (j.do === 'clear') S.list = []
+    if (j.do === 'forget' && i >= 0) S.list.splice(i, 1)
+    // wrong song: swap in the next best match from the same search (the old one stays in the rotation so Swap can go back)
+    if (j.do === 'swap' && i >= 0 && !S.list[i].sent && (S.list[i].alts || []).length) { const r = S.list[i], nx = r.alts.shift(), old = { id: r.id, uri: r.uri, name: r.name, artist: r.artist, art: r.art, ms: r.ms, explicit: r.explicit, linked: r.linked }; Object.assign(r, nx, { alts: r.alts.concat([old]) }); order() }
+    if (j.do === 'now' && i >= 0 && !S.list[i].sent) { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: S.list[i].uri })); S.list[i].sent = true; S.list[i].sentAt = Date.now(); S.list[i].ok = true; await sp('POST', '/me/player/next').catch(() => {}) }
     if (j.do === 'fresh') { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; if (live && live() && !j.fromLive) live().reset() }
     if (j.do === 'skip') await skip('Skipped by the host')
     // Chat Voices lowers the music while someone is being read, then brings it back
