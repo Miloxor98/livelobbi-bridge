@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -38,7 +38,8 @@
       "ui/**",
       "package.json",
       "live.mjs",
-      "track.mjs"
+      "track.mjs",
+      "giftTarget.mjs"
     ],
     "directories": {
       "buildResources": "build"
