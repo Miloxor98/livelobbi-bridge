@@ -7,6 +7,7 @@ import { tally } from './pg.mjs'
 import { makeApi, sleep, until } from './api.mjs'
 import { makeFeatures, FEATURES } from '../features.mjs'
 import { makeActions } from '../actions.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('features'), ok = T.ok
 ok(Object.values(FEATURES).every(v => v === 'dev' || v === 'public'), 'every feature is dev or public')
 for (const f of ['voice', 'moments', 'capture', 'essentials', 'lobbiview', 'moderation', 'playground', 'school', 'sync', 'fx', 'arcade']) ok(FEATURES[f] === 'dev', f + ' is team-only')

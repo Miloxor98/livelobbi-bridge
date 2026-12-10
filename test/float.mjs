@@ -13,6 +13,7 @@ import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 import { tally } from './tally.mjs'
 import { cleanPrefs, FLOAT_HTML } from '../float.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const require = createRequire(import.meta.url), FW = require('../float-win.cjs')
 const T = tally('float'), ok = T.ok, eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' (got ' + JSON.stringify(a) + ')')
 

@@ -1,5 +1,6 @@
-// Lobbi Moments v1: clips of your own LIVE, cut from the stream exactly as your viewers receive it (TikTok's own
-// playback stream for your room, no app buttons or chat on top), kept on this computer.
+// Lobbi Moments v1: clips of your own LIVE, kept on this computer. Sources: OBS's replay buffer, a recording folder
+// (LIVE Studio or any recorder), an imported recording, or (experimental, separately restricted) TikTok's playback stream
+// for your room. The playback stream is the video and sound only: it is not known to include TikTok's gift animations.
 // While Moments is on and you are LIVE, the last few minutes are held in short Matroska pieces on disk (MPEG-TS pieces
 // crashed the bundled ffmpeg when read back) (a ring that overwrites
 // itself). A moment saves the last N seconds as an MP4: from a button, a hotkey, a big gift, an MVP gift, or a battle win.

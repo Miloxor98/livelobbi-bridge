@@ -8,6 +8,7 @@ import { spawn } from 'child_process'; import http from 'http'; import fs from '
 import WebSocket from 'ws'
 import { chromium } from 'playwright-core'
 import { tally, SITE as REPO } from './pg.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('compat-pages'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', png: 'image/png', mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain', woff2: 'font/woff2' }
 const site = http.createServer((req, res) => {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'
 import { SITE } from './pg.mjs'
 
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
 export const until = async (fn, ms = 5000, step = 100) => { const t = Date.now(); for (;;) { let v; try { v = await fn() } catch { v = null } if (v) return v; if (Date.now() - t > ms) return v; await sleep(step) } }
 export const PROD = 'towipxebbouslkhygfvb'
