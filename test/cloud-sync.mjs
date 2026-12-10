@@ -138,7 +138,7 @@ ok((await rows()).every(d => !/bravo/.test(d.k)) && B.sync.get('lldc_bravo:opts'
 // ---------- 6. a real Bridge as another computer of the account ----------
 const HOME = tmp(), BR = 'http://localhost:8787'
 fs.mkdirSync(path.join(HOME, '.livelobbi'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.livelobbi', 'bridge.json'), JSON.stringify({ username: 'miloxor' }))
-const bridge = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: api.url, LL_SITE: 'http://127.0.0.1:9', LL_ACCESS_TTL: '2500', LL_FEATURE_TICK: '300', LL_CLOUD_EVERY: '2500', LL_CLOUD_QUIET: '400', LL_CLOUD_GAP: '500' }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGKILL'))
+const bridge = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: api.url, LL_SITE: 'http://127.0.0.1:9', LL_ACCESS_TTL: '2500', LL_FEATURE_TICK: '300', LL_CLOUD_EVERY: '2500', LL_CLOUD_QUIET: '400', LL_CLOUD_GAP: '500', LL_SYNCFILES_EVERY: '1500' }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGKILL'))
 const getJ = p => fetch(BR + p).then(z => z.json()), postJ = (p, b) => fetch(BR + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) }).then(z => z.json())
 await until(async () => { try { return (await fetch(BR + '/api/state')).ok } catch { return false } }, 12000, 250)
 ok((await getJ('/api/sync/cloud')) === null, 'real Bridge, not linked: settings sync between computers is closed')
@@ -151,6 +151,13 @@ r = await A.cloud.cycle(); ok(r.took.includes('lldc_miloxor:opts') && A.sync.get
 A.sync.put('llwh_miloxor:opts', { custom: 'From the studio' }, Date.now()); await A.cloud.cycle()
 ok(await until(async () => { const z = await getJ('/api/sync?k=llwh_miloxor:opts'); return z && z.v && z.v.custom === 'From the studio' }, 9000, 300), 'a change on the other computer arrives at the Bridge on its next look (every few seconds here, five minutes normally)')
 ok((await getJ('/api/sync/points')).points.some(p => /before settings from your other computer/.test(p.why)), 'the Bridge made a restore point before taking it')
+// settings the Bridge keeps in its own files travel too: Float's pins set on the Bridge reach the other computer, Song
+// Requests options changed on the other computer reach the Bridge's Song Requests
+await postJ('/api/float/prefs', { pins: ['cc', 'test', 'moment'], mode: 'expanded' })
+ok(await until(async () => { const d = (await rows()).find(z => z.k === 'llfloat_local:opts'); return d && d.v.pins.join() === 'cc,test,moment' && !('mode' in d.v) }, 12000, 300), 'real Bridge: Float\'s pins reach the server (without the window size)')
+r = await A.cloud.cycle(); ok(A.sync.get('llfloat_local:opts') && A.sync.get('llfloat_local:opts').v.pins.join() === 'cc,test,moment', 'and the other computer\'s store')
+A.sync.put('llsongs_local:opts', { cmd: '!tune', perUser: 4 }, Date.now()); await A.cloud.cycle()
+ok(await until(async () => { const z = await getJ('/api/songs'); return z && z.opts && z.opts.cmd === '!tune' && z.opts.perUser === 4 }, 12000, 300), 'real Bridge: Song Requests options changed on the other computer are in use by the Bridge\'s Song Requests a few seconds later')
 const extra = [...new Set(api.calls.map(c => c.fn))].filter(f => f && !['bridge_hello', 'bridge_pair', 'bridge_sync', 'bridge_access', 'bridge_unlink', 'relay_token_device', 'bridge_settings_pull', 'bridge_settings_push', 'create_pair_code'].includes(f))
 ok(!extra.length, 'only the existing link calls and the two new ones were used' + (extra.length ? ': also ' + extra.join(' ') : ''))
 const { fail } = T.done(); bridge.kill('SIGKILL'); for (const tr of tracks) try { tr.stop() } catch {} await api.close().catch(() => {}); process.exit(fail ? 1 : 0)

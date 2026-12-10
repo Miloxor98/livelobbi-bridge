@@ -28,10 +28,11 @@ const FILE_APP = 'livelobbi-settings', FILE_FORMAT = 1
 // (item), or fields of one saved object (field). These never leave this computer in an account file and are never
 // replaced by another computer's copy. "outside" marks things the Bridge keeps in its own files, outside this store.
 export const DEVICE_ONLY = [
-  { id: 'windows', what: 'Window and monitor positions', where: 'Where the Control Center, LobbiView and Float windows sit on your screens.', key: /^ll(win|window|float|monitor)[_:]/, outside: true },
+  { id: 'windows', what: 'Window and monitor positions', where: 'Where the Control Center, LobbiView and Float windows sit on your screens.', key: /^ll(win|window|monitor)[_:]/, outside: true },
   { id: 'workspaces', what: 'Workspace layouts for this screen size', where: 'LobbiView workspaces and panel positions, wide and tall.', key: /^llbui_[A-Za-z0-9_.@-]*:data$/, item: /^llbui:[^:]*:(layout|layout-h|layout-v|ws|tab)$/ },
   { id: 'obs', what: 'OBS address', where: 'The address and password this computer uses to reach OBS.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['obs', 'obsUrl', 'obsHost', 'obsPort', 'obsPass'], outside: true },
-  { id: 'folder', what: 'Recording folder', where: 'The folder on this computer where your LIVE recordings are saved.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['folder', 'recFolder'], outside: true },
+  { id: 'folder', what: 'Recording folder and source', where: 'The folder on this computer where your LIVE recordings are saved, and which recording source Lobbi Moments uses here.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['folder', 'recFolder', 'src', 'exp'] },
+  { id: 'floatwin', what: 'Float size and stay on top', where: 'How the Float window is shown on this computer. Its pinned tools go with your account.', key: /^llfloat_[A-Za-z0-9_.@-]*:opts$/, field: ['mode', 'top'] },
   { id: 'interface', what: 'How each page was left open', where: 'Which tab and sections were open, the zoom and what was selected in control pages and the Control Center.', key: /:(ui|data)$/, item: /^(llv2:[^:]*:(tab|sx|keysOpen|u)$|llfold:|llTogether_|llSnap$|es\.|lv\.|llgs\.fold$|llfx\.|llcc\.(cur|folded|zoom|ui|recent)$)/ },
   { id: 'voiceprint', what: 'Voice enrolment', where: 'The voice samples LobbiVoice learned on this computer.', key: /^$/, outside: true },
   { id: 'media', what: 'Pictures and videos', where: 'Media files you added to the Bridge on this computer. Settings that use one say so when the file is not there.', key: /^$/, outside: true },

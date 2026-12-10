@@ -24,6 +24,7 @@ import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
+import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
@@ -54,7 +55,12 @@ const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(imp
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
-const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync' && CLOUD) try { CLOUD.poke() } catch {} } })
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
+// Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps
+// a copy of each in the settings store (restore points, the settings file, your other computers) and hands changes back
+// to their owners through this Bridge's own requests, so each owner's checks apply. Only while settings sync is open.
+const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'), every: Number(process.env.LL_SYNCFILES_EVERY) || 8000,
+  call: (method, p, body) => fetch('http://127.0.0.1:' + PORT + p, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null, () => null) })
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
