@@ -11,7 +11,17 @@ L.onEvent({ type: 'viewers', count: 120, came: 400 }); L.onEvent({ type: 'viewer
 for (const [id, res] of [['b1','win'],['b2','win'],['b3','lose'],['b4','win'],['b5','win'],['b6','win'],['b1','win']]) L.onEvent({ type: 'battleEnd', battleId: id, results: [{ me: true, result: res, score: 10 }, { name: 'x', result: res === 'win' ? 'lose' : 'win', score: 5 }] })
 L.onEvent({ type: 'gift', user: { id: 'g', name: 'G' }, coins: 100, count: 1 })
 const r = L.state ? L.state() : null
+// moderation activity
+L.onEvent({ type: 'chat', user: { id: 'v1', name: 'Vee' }, text: 'spam', mid: 'm1' })
+L.onEvent({ type: 'mod', kind: 'delete', msgIds: ['m1'], userIds: [], by: null })
+L.onEvent({ type: 'mod', kind: 'delete', msgIds: [], userIds: ['v1'], by: null })
+L.onEvent({ type: 'mod', kind: 'delete', msgIds: ['zz'], userIds: [], by: null })
+L.onEvent({ type: 'mod', kind: 'pin', by: { id: 'mo', name: 'Zay', mod: true }, target: { id: 'v2', name: 'Bo' }, text: 'hello' })
 const R = L.recap()
+ok(R.mod.length === 4 && R.mod[0].kind === 'delete' && R.mod[0].target.name === 'Vee' && R.mod[0].by === null, 'a deleted message is tied to its author by the message id, and who deleted it stays unknown')
+ok(R.mod[1].all === true && R.mod[1].target.id === 'v1' && R.mod[1].target.name === 'Vee', "all of a viewer's messages removed: the viewer is known from TikTok's id")
+ok(R.mod[2].target === null && R.mod[2].by === null, 'a deleted message nobody saw arrive: no viewer and no moderator are invented')
+ok(R.mod[3].kind === 'pin' && R.mod[3].by.name === 'Zay' && R.mod[3].by.mod === true && R.mod[3].target.name === 'Bo', 'a pin names the moderator TikTok named')
 ok(R.likes === 20 && R.seen.likes === true, 'taps add up from like events (20) and are marked available')
 ok(R.peak === 300 && R.avgViewers === 200, 'peak viewers is the highest count at one moment (300), average 200')
 ok(R.came === 950, 'everyone who came in over the LIVE (950) is kept apart from peak viewers')
