@@ -16,7 +16,7 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llvoice-'))
 let clock = 1_000_000
 const ran = []
 const mk = (extra = {}) => { const act = makeActions({ now: () => clock }); act.register('es.flash', { name: 'Flash', cooldown: 0 }, a => { ran.push('flash:' + a.text) }); act.register('es.hideall', { name: 'Hide', cooldown: 0 }, a => { ran.push('hide:' + a.on) }); act.register('account.reset', { name: 'Reset everything', sensitive: true }, () => { ran.push('RESET') })
-  return { act, V: makeVoice(Object.assign({ HOME, act, now: () => clock, modelsDir: process.env.LL_VOICE_MODELS || path.join(HOME, 'none') }, extra)) } }
+  return { act, V: makeVoice(Object.assign({ HOME, act, pickMs: 0, now: () => clock, modelsDir: process.env.LL_VOICE_MODELS || path.join(HOME, 'none') }, extra)) } }
 
 // ---------- A: rules ----------
 eq(say('We have doubles!'), 'WE HAVE DOUBLES', 'a phrase becomes what it sounds like')
@@ -84,7 +84,7 @@ const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(f => f.isDi
   // which microphone: remembered on this computer only, never a stand-in, never the computer's own sound, never a silent swap
   const H = fs.mkdtempSync(path.join(os.tmpdir(), 'llvoice-mic-')), puts = []
   const sync = { get: () => null, put: (k, v) => { puts.push(JSON.stringify([k, v])) } }
-  const act = makeActions({ now: () => clock }), V = makeVoice({ HOME: H, act, now: () => clock, sync, modelsDir: path.join(H, 'none') })
+  const act = makeActions({ now: () => clock }), V = makeVoice({ HOME: H, act, pickMs: 0, now: () => clock, sync, modelsDir: path.join(H, 'none') })
   eq([micKind({ id: 'default', name: 'Default - USB Mic' }), micKind({ id: 'communications', name: 'Communications - Headset' }), micKind({ id: 'a1', name: 'Stereo Mix (Realtek Audio)' }), micKind({ id: 'a2', name: 'BlackHole 2ch' }), micKind({ id: 'a3', name: 'Monitor of Built-in Audio' }), micKind({ id: 'a4', name: 'CABLE Output (VB-Audio Virtual Cable)' }), micKind({ id: 'a5', name: 'Shure MV7' }), micKind({ id: 'a6', name: 'MacBook Pro Microphone' })],
     ['alias', 'alias', 'system', 'system', 'system', 'system', 'mic', 'mic'], 'inputs are sorted into real microphones, computer-sound inputs and system stand-ins')
   const ear = fakeEar(); V.onEar(ear); V.setConfig({ on: true })
@@ -131,7 +131,7 @@ const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(f => f.isDi
   // emergency mute, pending commands, double triggers, uncertain voices
   const H = fs.mkdtempSync(path.join(os.tmpdir(), 'llvoice-hard-')), sent = []; ran.length = 0
   const act = makeActions({ now: () => clock, send: e => sent.push(e) }); act.register('es.flash', { name: 'Flash', cooldown: 0 }, a => { ran.push('flash:' + a.text) }); act.register('es.hideall', { name: 'Hide', cooldown: 0 }, a => { ran.push('hide:' + a.on) })
-  const mkV = () => makeVoice({ HOME: H, act, now: () => clock, modelsDir: path.join(H, 'none') })
+  const mkV = () => makeVoice({ HOME: H, act, pickMs: 0, now: () => clock, modelsDir: path.join(H, 'none') })
   let V = mkV(); const v8 = (a, b = 0, c = 0) => [a, b, c, 0, 0, 0, 0, 0], me = v8(1), hazel = v8(0, 1)
   fs.writeFileSync(path.join(H, 'voice', 'speakers.json'), JSON.stringify({ speakers: [{ id: 's1', name: 'Milo', me: true, emb: me, n: 1, at: 1 }, { id: 's2', name: 'Hazel', me: false, emb: hazel, n: 1, at: 1 }] })); V = mkV()
   const dbl = V.state().commands.find(c => c.name === 'Doubles'), tri = V.state().commands.find(c => c.name === 'Triples'), hit = { cmd: dbl.id, phrase: 'WE HAVE DOUBLES' }, hit3 = { cmd: tri.id, phrase: 'WE HAVE TRIPLES' }
@@ -361,4 +361,19 @@ if (!native || !fs.existsSync(model)) { console.log('  (skipped: engine tests ne
   }
   V.setConfig({ on: false }); await wait(1200)
 }
+// priority: one sentence that matches two commands runs only the higher priority one; a shared phrase belongs to it too
+{ const H9 = fs.mkdtempSync(path.join(os.tmpdir(), 'llvoice-prio-')), { V } = mk({ HOME: H9, pickMs: 40 }); V.setConfig({ verify: false })
+  const lo = V.command({ op: 'add', cmd: { name: 'Low', phrases: ['next round please'], action: { id: 'es.flash', args: { text: 'LOW' } }, priority: 2, cooldown: 0 } }), loC = V.state().commands.find(c => c.id === lo.id)
+  const hi = V.command({ op: 'add', cmd: { name: 'High', phrases: ['next round now'], action: { id: 'es.flash', args: { text: 'HIGH' } }, priority: 8, cooldown: 0 } })
+  V._labels().set('lo_0', { cmd: lo.id, phrase: 'NEXT ROUND PLEASE' }); V._labels().set('hi_0', { cmd: hi.id, phrase: 'NEXT ROUND NOW' })
+  clock += 10000; const n = ran.length, g = V._gen()
+  V._engineMsg({ t: 'hit', label: 'lo_0', gen: g, utt: 9001 }); V._engineMsg({ t: 'hit', label: 'hi_0', gen: g, utt: 9001 })
+  await wait(150)
+  ok(ran.length === n + 1 && ran.at(-1) === 'flash:HIGH', 'one sentence matching two commands runs only the higher priority one (' + ran.slice(n).join(', ') + ')')
+  ok(V.state().diag.some(e => e.cmd === lo.id && /higher priority/.test(e.why)), 'and the diagnostics say why the other did not run')
+  clock += 10000; const n2 = ran.length; V._engineMsg({ t: 'hit', label: 'lo_0', gen: V._gen(), utt: 9002 }); await wait(150)
+  ok(ran.length === n2 + 1 && ran.at(-1) === 'flash:LOW', 'on its own, the lower priority command still runs')
+  V.command({ op: 'add', cmd: { name: 'Clash', phrases: ['next round now'], action: { id: 'es.flash', args: { text: 'CLASH' } }, priority: 1, cooldown: 0 } })
+  const kw = V._keywords ? V._keywords() : null
+  if (kw) ok(kw.filter(k => k.phrase === 'NEXT ROUND NOW').length === 1 && V._labels().get(kw.find(k => k.phrase === 'NEXT ROUND NOW').label).cmd === hi.id, 'two commands with the same phrase: the higher priority one owns it') }
 T.done(); process.exit(T.fail ? 1 : 0)
