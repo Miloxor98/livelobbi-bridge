@@ -26,7 +26,9 @@ ok(await P.page.evaluate(() => window.ws.readyState === 1), 'local: a test page 
 // game overlays built on the shared game kit: their id comes from the page itself
 const kitId = f => { const m = /LLGame\(\{\s*id:\s*'([a-z]+)'/.exec(fs.readFileSync(SITE + f, 'utf8')); return m ? m[1] : null }
 const dirs = fs.readdirSync(SITE + 'play').filter(d => fs.existsSync(SITE + 'play/' + d + '/index.html'))
-const KIT = dirs.map(d => [d, kitId('play/' + d + '/index.html')]).filter(([, id]) => id)
+// team-only pages (features.mjs) are closed for the unlinked account this run uses: they are checked as closed further down
+const TEAM = ['essentials', 'moments', 'voice']
+const KIT = dirs.filter(d => !TEAM.includes(d)).map(d => [d, kitId('play/' + d + '/index.html')]).filter(([, id]) => id)
 const rnd = () => 'qa' + Math.random().toString(36).slice(2, 8)
 // what "drawn" means here: visible boxes of real size inside the screen, a canvas with a size, and a screenshot that is not empty
 const drawn = page => page.evaluate(() => {
@@ -107,10 +109,14 @@ try {
   // LobbiView opens in the Bridge's own window from http://localhost:8787/lobbiview/ (main.cjs). Its new-Bridge check asks for
   // /downloads/latest.json on the same address, which the Bridge does not pass through, so that one request gets a 404 there
   // (reported; the page carries on without it). It is the only request not counted here.
-  await check('LobbiView', `${B}/lobbiview/?u=miloxor`, async page => {
-    const text = 'hello from qa ' + rnd(); await P.send({ type: 'chat', user: { id: 'u2', handle: 'viewer2', name: 'Viewer Two' }, text })
-    return !!(await until(async () => (await page.evaluate(() => document.body.innerText)).includes(text), 4000)) || 'the chat line did not appear'
-  }, { ignore: [/\/downloads\/latest\.json/] }).then(r => r.page.close())
+  // LobbiView and Essentials are team-only: with the team's @ in the link and no founder-linked computer they stay closed,
+  // open no connection and raise no error (the working pages are covered by the founder-linked checks in test/features.mjs)
+  for (const [name, url] of [['LobbiView', `${B}/lobbiview/?u=miloxor`], ['Essentials overlay', `${B}/play/essentials/?u=miloxor`], ['Essentials controls', `${B}/play/essentials/control.html?u=miloxor`]]) {
+    const pg = await ctx.newPage(), errs = [], socks = []; pg.on('pageerror', e => errs.push(String(e))); pg.on('websocket', w => socks.push(w.url()))
+    await pg.goto(url).catch(() => {}); await sleep(1500)
+    ok(/\/dev-only\.html/.test(pg.url()) && !socks.length && !errs.length, `local: ${name}: team-only, stays closed without the founder entitlement` + (errs.length ? ': ' + errs[0] : socks.length ? ': opened ' + socks[0] : /dev-only/.test(pg.url()) ? '' : ': stayed on ' + pg.url()))
+    await pg.close()
+  }
   await check('one-source LIVE page', `${B}/play/live/?u=miloxor`, async page => {
     const m = await P.mark(); await P.send({ type: 'livesrc', cmd: 'game', game: 'trivia' })
     const fr = await until(async () => page.evaluate(() => [...document.querySelectorAll('iframe')].some(f => /\/play\/trivia\//.test(f.src))), 5000)

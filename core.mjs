@@ -21,8 +21,10 @@ import { isOpponentGift } from './giftTarget.mjs'
 import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
+import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
 import { makeActions } from './actions.mjs'
+import { makeVoice, EAR_HTML } from './voice.mjs'
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
@@ -47,9 +49,23 @@ if (STAGING) {
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
-const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev) })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture') })
 const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
-const ACT = makeActions({ send: ev => send(ev) })
+// Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
+// entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
+// cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
+const teamFor = f => {
+  try {
+    const a = ACCESS.v
+    if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
+    if (!a || !a.ok || a.cached) return false   // an answer kept on disk from earlier is never enough for team-only features
+    const early = Array.isArray(a.early) ? a.early : []
+    return a.founder === true || early.includes('dev') || (!!f && early.includes(f))
+  } catch { return false }
+}
+const FEAT = makeFeatures({ isDev: teamFor })
+const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
+let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -173,7 +189,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -227,6 +243,17 @@ const server = http.createServer((req, res) => {
   if (file) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); return fs.createReadStream(file).pipe(res) }
   if (file === false) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end() }
   if (SONGS && SONGS.route(url, req, res, cors)) return
+  // features that are not available to this account answer as if they did not exist
+  const off = () => { res.writeHead(404, cors); res.end() }
+  { const p = url.pathname
+    if ((p.startsWith('/api/moments') || p.startsWith('/mo/')) && !FEAT.can('moments')) return off()
+    if ((p.startsWith('/api/voice') || p === '/voice-ear') && !FEAT.can('voice')) return off()
+    // settings sync and lesson progress are asked for by every page: while locked they answer "nothing here" quietly
+    // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
+    if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
+    if (p.startsWith('/api/act') && !FEAT.can('essentials') && !FEAT.can('voice') && !FEAT.can('moments')) return off()
+    if (p === '/api/live/census' && !FEAT.can('census')) return off() }
+  if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
   if (url.pathname === '/api/access' && req.method === 'GET') {
@@ -241,13 +268,16 @@ const server = http.createServer((req, res) => {
   if (MOMENTS.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
+  // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
+  if (VOICE && VOICE.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')) })) return
+  if (url.pathname === '/voice-ear') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' }); return res.end(EAR_HTML) }
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
     try { const buf = fs.readFileSync(f); res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'max-age=86400' }); return res.end(buf) } catch {}
   }
   // LiveLobbi games load through the Bridge (http://localhost:8787/play/...) so the browser never blocks the chat connection
-  if (/^\/(play|assets|lobbiview)\//.test(url.pathname)) return proxy(url, res)
+  if (/^\/(play|assets|lobbiview)\//.test(url.pathname) || url.pathname === '/dev-only.html') return proxy(url, res)   // the "not open yet" notice a team-only page sends to
   res.writeHead(404, cors); res.end('Not found')
 })
 
@@ -311,9 +341,10 @@ function account(url, req, res, cors) {
 const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
-let testOn = false
+let testOn = false, testMid = 0
+const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
-const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} try { MOMENTS.onEvent(ev) } catch {} }
+const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
 const send = ev => { fan(ev); cloudSend(ev) }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
@@ -325,7 +356,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elShow', { id: sid(a.id) }))
   ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elHide', { id: sid(a.id) }))
   ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elToggle', { id: sid(a.id) }))
-  ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true }, () => es('hideAllToggle'))
+  ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true, args: { on: 'boolean' } }, a => a && typeof a.on === 'boolean' ? es('hideAll', { on: a.on }) : es('hideAllToggle'))
   ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
   // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
   ACT.register('es.flash', { name: 'Flash themed words', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'letters|celebrate|power|panel', size: 'number', sound: 'string' } },
@@ -334,6 +365,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
   ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
 }
+try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
@@ -398,6 +430,7 @@ const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadca
 function cloudSend(ev) {
   if (!(room && roomOk) && !RELAY.ready()) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
+  if (ev.type === 'mod') return                          // moderation activity is private: it never leaves this computer
   if (ev.type === 'like') {                              // likes are bundled every 2 seconds
     // keep who tapped: games that split likes by viewer (Tug of War) read the 'by' list
     if (!likeBuf) likeBuf = { ...ev, count: 0, by: {} }
@@ -412,6 +445,13 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
 wss.on('connection', (ws, req) => {
+  // the LobbiVoice microphone page: audio in, nothing else. Only the Bridge's own page on this computer may connect.
+  if (req && String(req.url || '').split('?')[0] === '/voice-ear') {
+    const o = String(req.headers.origin || ''), ok = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o) && o.endsWith(':' + PORT)
+    ws.isEar = true
+    if (!ok || !VOICE) return ws.close()
+    return VOICE.onEar(ws)
+  }
   // another device on the network: only with the network key (a cookie set by the link, or ?lan= on the connection)
   if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
   // a page from any other website may not send test events or commands into the stream (QA-023)
@@ -553,7 +593,23 @@ function startLive() {
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
-  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '' }))
+  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
+  // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
+  // Only the new level is in the notice; nothing is guessed here.
+  on(WebcastEvent.BARRAGE, d => {
+    const t = Number(d.msgType ?? -1), g = t === 8 ? d.userGradeParam : t === 10 ? d.fansLevelParam : null
+    if (!g || !(Number(g.currentGrade) > 0) || !g.user) return
+    if (FEAT.can('lobbiview')) send({ type: 'levelup', kind: t === 8 ? 'gifter' : 'fan', user: who(g.user), level: Number(g.currentGrade), badge: d.badge?.combine?.icon?.url?.[0] || d.icon?.url?.[0] || '' })
+  })
+  // Moderation, only what the viewer connection really carries. Deleted messages arrive without saying who deleted them
+  // (by: null means unknown, never a guess). A pin says who pinned. Blocks, mutes and moderator changes have no message
+  // of their own in this connection's schema, so none is reported until a real payload is seen (see the census below).
+  on(WebcastEvent.IM_DELETE, d => { const m = (d.deleteMsgIdsList || []).map(String).slice(0, 50), u = (d.deleteUserIdsList || []).map(String).slice(0, 50); if ((m.length || u.length) && FEAT.can('moderation')) send({ type: 'mod', kind: 'delete', msgIds: m, userIds: u, by: null }) })
+  on(WebcastEvent.ROOM_PIN, d => { if (!FEAT.can('moderation')) return; const cm = d.chatMessage; send({ type: 'mod', kind: cm ? 'pin' : 'pinchange', by: d.operator ? who(d.operator) : null, target: cm?.user ? who(cm.user) : null, text: String(cm?.comment || cm?.content || '').slice(0, 200), action: Number(d.action ?? 0) }) })
+  on(WebcastEvent.CONTROL_MESSAGE, d => { const pi = d.punishInfo; if (pi && (pi.punishType || pi.punishReason) && FEAT.can('moderation')) send({ type: 'mod', kind: 'tiktok', by: { tiktok: true }, target: null, reason: String(pi.showReason || pi.punishReason || pi.punishType || '').slice(0, 160), duration: Number(pi.duration || 0) || 0 }) })
+  // Census: how many of each kind of message TikTok sent this session, with the action number and whether an operator
+  // was attached. Counts only, never names or text. It is how a real LIVE shows what moderation data exists.
+  try { c.on(WebcastEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
   let meId = ''; const giftIds = new Set()
   const mine = id => !!meId && id === meId
@@ -641,7 +697,7 @@ function startLive() {
   on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(st => { if (my === gen) { loadGifts(c); try { MOMENTS.live(st?.roomInfo) } catch {} } return st })
+    .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
@@ -665,7 +721,7 @@ function setTest(on) {
   testT = setInterval(() => {
     const n = FAKE[Math.random() * FAKE.length | 0], t = WORDS[Math.random() * WORDS.length | 0]
     const u = { id: n, handle: n, name: n, avatar: '', lvl: FAKE.indexOf(n) * 6 + 1, fan: FAKE.indexOf(n) % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }, r = Math.random()
-    send({ type: 'chat', user: u, text: t, test: true })
+    send({ type: 'chat', user: u, text: t, mid: 'test' + (++testMid), test: true })
     if (Math.random() < .08) send({ type: 'join', user: u, test: true })
     if (r < .06) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: 5, coins: 5, image: '', test: true })
     else if (r < .08) send({ type: 'gift', user: u, gift: 'Galaxy', giftId: 0, coinsEach: 1000, count: 1, coins: 1000, image: '', test: true })
