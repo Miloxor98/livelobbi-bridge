@@ -4,6 +4,7 @@ const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortc
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
+const { safeBounds } = require('./winsafe.cjs')
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
 let win = null, tray = null, port = 0, quitting = false
@@ -77,7 +78,7 @@ const LVF = () => path.join(app.getPath('userData'), 'lobbiview-window.json')
 function openLobbiView(user) {
   if (!user) return
   if (lv && !lv.isDestroyed()) { lv.show(); lv.focus(); return }
-  let b = { width: 1280, height: 760 }; try { const w = JSON.parse(fs.readFileSync(LVF(), 'utf8')); if (w.width >= 600) b = w } catch {}
+  let b = { width: 1280, height: 760 }; try { b = safeBounds(JSON.parse(fs.readFileSync(LVF(), 'utf8')), require('electron').screen.getAllDisplays(), b, { width: 600, height: 400 }) } catch {}   // not on a screen any more: the usual place
   lv = new BrowserWindow({ ...b, minWidth: 600, minHeight: 400, title: 'LobbiView', backgroundColor: '#0d0820', autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
   lv.webContents.setUserAgent(lv.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
@@ -96,7 +97,7 @@ function openFloat() {
   if (win && !win.isDestroyed()) win.hide()
   if (flt && !flt.isDestroyed()) { flt.show(); flt.focus(); return }
   if (!port) return
-  let b = { width: 84, height: 450 }; try { b = Object.assign(b, JSON.parse(fs.readFileSync(FLTF(), 'utf8'))) } catch {}
+  let b = { width: 84, height: 450 }; try { b = safeBounds({ ...JSON.parse(fs.readFileSync(FLTF(), 'utf8')), width: 84, height: 450 }, require('electron').screen.getAllDisplays(), b, { width: 84, height: 450 }) } catch {}   // not on a screen any more: the usual place
   flt = new BrowserWindow({ ...b, width: 84, height: 450, frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
     title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
   flt.setAlwaysOnTop(true, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })

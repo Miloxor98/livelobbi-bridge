@@ -176,7 +176,9 @@ const server = http.createServer((req, res) => {
     const u = clean(url.searchParams.get('u') || ''), f = u && path.join(HOME, 'backup', u + '.json')
     if (!u) { res.writeHead(400, cors); return res.end('{}') }
     let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
-    if (req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    // With settings sync open, the old backup hands out the sync store's copy of anything the store holds (never its own
+    // older one), and whatever the old backup alone knows is taken into the store first, so nothing is left behind in it.
+    if (req.method === 'GET') { if (FEAT.can('sync')) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all) } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
     if (req.method === 'POST') {
       let body = ''
       req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })
