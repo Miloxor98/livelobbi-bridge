@@ -4,7 +4,9 @@
 // settings travel in one checked file, device-only things stay on their computer, two computers that both changed things
 // keep the newest change of each key and lose nothing, and missing pictures and themes are listed.
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { createRequire } from 'module'
-import { makeSync, DEVICE_ONLY, stripDevice, keepDevice, safeBounds, looksReset } from '../sync.mjs'
+import vm from 'vm'
+import { makeSync, DEVICE_ONLY, stripDevice, keepDevice, safeBounds, looksReset, groupOf, CTL_ID } from '../sync.mjs'
+import { SITE } from './pg.mjs'
 import { tally } from './tally.mjs'
 const T = tally('sync'), ok = T.ok
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sy-')), wait = ms => new Promise(r => setTimeout(r, ms))
@@ -173,4 +175,44 @@ ok(Y.keys().length >= 2, 'a damaged store comes back from the newest restore poi
   ok(M.get('lles_milo:opts').v.els.length === 3 && M.get('lles_milo:opts').v.els[1].src === '/m/bbbb2222.mp4', 'listing what is missing changes no setting')
   fs.writeFileSync(path.join(H, 'media', 'bbbb2222.mp4'), 'x'); M.put('lles_milo:opts', { ...M.get('lles_milo:opts').v, theme: 'gold' }, 2000); m = M.missing()
   ok(m.missing.length === 0, 'once the file is back and the theme is changed, nothing is listed any more') }
+
+// ---------- pages that keep several browser values: each value has its own time ----------
+{ const P = makeSync({ HOME: tmp(), version: '3.4.0' }), K = 'llarcade_milo:data'
+  // the hub saves its settings; the stream page saves its own value a moment later, knowing nothing newer about the hub
+  P.patch(K, { 'llarcadectl:milo': '{"strip":"bottom","vol":1}', 'llarcade:milo': '{"game":""}' }, 1000)
+  ok(P.patch(K, { 'llarcadectl:milo': '{"strip":"top","vol":0.6}' }, 5000).took.join() === 'llarcadectl:milo' && P.get(K).items['llarcadectl:milo'] === 5000, 'one value of a page\'s bundle changes on its own, with its own time')
+  const r = P.patch(K, { 'llarcade:milo': '{"game":"chase"}', 'llarcadectl:milo': '{"strip":"bottom","vol":1}' }, 6000, { stamps: { 'llarcade:milo': 6000, 'llarcadectl:milo': 1000 } })
+  ok(r.took.join() === 'llarcade:milo' && JSON.parse(P.get(K).v['llarcadectl:milo']).strip === 'top' && JSON.parse(P.get(K).v['llarcade:milo']).game === 'chase' && P.get(K).at === 6000, 'another page sending its own change together with an OLDER copy of the hub\'s settings cannot put the older settings back')
+  ok(P.history(K).length === 2 && JSON.parse(P.history(K)[0].v['llarcadectl:milo']).strip === 'top', 'each real change keeps the bundle from before it as a version')
+  // interface state
+  const C = 'lldc_milo:ui'; P.patch(C, { 'llpresets:dc:milo': '{"Battle night":{"at":1}}', 'llv2:dice:tab': '"live"' }, 1000)
+  P.patch(C, { 'llv2:dice:tab': '"look"' }, 2000); P.patch(C, { 'llv2:dice:tab': '"help"', 'llfold:dice': '["Look"]' }, 3000)
+  ok(P.get(C).v['llv2:dice:tab'] === '"help"' && P.history(C).length === 0, 'which tab was open is kept, but changing it does not use up a version')
+  ok(Object.keys(stripDevice(C, P.get(C).v)).join() === 'llpresets:dc:milo' && DEVICE_ONLY.some(d => d.id === 'interface'), 'interface state is on the device-only list: saved arrangements travel, the open tab does not')
+  // a browser that held things from before it joined
+  const c1 = P.patch(C, { 'llpresets:dc:milo': '{"Big camera":{"at":2}}', 'llv2:dice:keys': '{"roll":"KeyR"}', 'llv2:dice:tab': '"live"' }, 9000, { carry: true, stamps: { 'llv2:dice:keys': 500 } })
+  ok(c1.took.join() === 'llv2:dice:keys' && c1.kept.join() === 'llpresets:dc:milo' && /Battle night/.test(P.get(C).v['llpresets:dc:milo']) && P.get(C).items['llv2:dice:keys'] === 500, 'carry-over fills what the Bridge does not have and never replaces what it has')
+  ok(P.history(C).some(h => /Big camera/.test(h.v['llpresets:dc:milo']) && /before it joined/.test(h.why)), 'and the value that was not taken is kept as a version, so nothing a browser held is lost')
+  ok(P.patch(C, { '__proto__': 'x', ok: 5, 'llv2:dice:keys': null }, 9500).took.join() === 'llv2:dice:keys' && !('llv2:dice:keys' in P.get(C).v) && P.patch('bad key', { a: 'b' }, 1).error && P.patch(C, { big: 'x'.repeat(300000) }, 9600).error, 'only text values are taken, a value can be removed, odd keys and oversized bundles are refused')
+  P.put('lldc_milo:opts', { theme: 'gold' }, 1000); ok(P.patch('lldc_milo:opts', { a: 'b' }, 2000).ok && P.get('lldc_milo:opts').v.theme === 'gold' && P.get('lldc_milo:opts').v.a === 'b', 'a patch only ever adds text entries to an object')
+  // the page table: the Bridge and the site agree on which browser value belongs to which key
+  const src = fs.readFileSync(path.join(SITE, 'assets/lsync.js'), 'utf8'), win = {}, ctx = vm.createContext({ window: win, location: { pathname: '/', search: '' }, URLSearchParams, Storage: { prototype: {} }, localStorage: {}, sessionStorage: {}, fetch: () => Promise.reject(), addEventListener() {}, setTimeout, clearTimeout })
+  vm.runInContext(src, ctx)
+  const names = ['llpresets:dc:milo', 'llpresets:dc:other', 'llpresets:DC:milo', 'llTogether_wh', 'llv2:wheel:keys', 'llv2:dice:tab', 'llfold:battle', 'llfold:songs', 'es.sel', 'es.zoom', 'llgs.fold', 'lv.tab', 'llarcadectl:milo', 'llarcadectl:other', 'llarcade:milo', 'llarcadevol', 'lllivetheme:milo', 'llcc.pins', 'llcc.zoom', 'llrecap.opts', 'llalltheme:milo', 'llgifts.recent', 'llSnap', 'llfx.fold', 'llsb', 'lldc_miloopts', 'llKeys', 'llbk_at', 'random']
+  ok(win.LLSync && win.LLSync.v === 3 && names.every(n => win.LLSync.groupOf('milo', n) === groupOf('milo', n)) && JSON.stringify(win.LLSync.CTL_ID) === JSON.stringify(CTL_ID), 'the site (assets/lsync.js) and the Bridge place every browser value under the same key')
+  ok(groupOf('milo', 'llpresets:dc:milo') === 'lldc_milo:ui' && groupOf('milo', 'llv2:wheel:keys') === 'llwh_milo:ui' && groupOf('milo', 'llarcadectl:milo') === 'llarcade_milo:data' && groupOf('milo', 'llpresets:dc:other') === '' && groupOf('milo', 'llKeys') === '' && groupOf('milo', 'lldc_miloopts') === '', 'saved arrangements, shortcuts and the arcade hub each have their key; another creator\'s values and private links have none')
+  const iface = DEVICE_ONLY.find(d => d.id === 'interface').item
+  ok(names.every(n => iface.test(n) === win.LLSync.SOFT.test(n)), 'and they agree on what is interface state')
+  // the old backup: page values come in entry by entry, and are served back from the store
+  const H = tmp(); fs.mkdirSync(path.join(H, 'backup'), { recursive: true })
+  const bk = { 'llpresets:dc:milo': { v: '{"Battle night":{"layout":{"w":{"x":1,"y":2,"s":1}},"hide":{},"at":7}}', at: 4000 }, 'llTogether_dc': { v: '1', at: 4100 }, 'llarcadectl:milo': { v: '{"strip":"top"}', at: 4200 }, 'llarcadevol': { v: '0.5', at: 4300 }, 'lllive:milo': { v: 'dice', at: 4400 }, 'lllive2:milo': { v: '{"extra":["wheel"],"always":{"essentials":true,"overlays":false}}', at: 4500 }, 'lllivetheme:milo': { v: '{"t":"blush","at":9,"done":{}}', at: 4600 }, 'llpresets:dc:other': { v: '{}', at: 1 }, llKeys: { v: 'secret', at: 1 } }
+  fs.writeFileSync(path.join(H, 'backup', 'milo.json'), JSON.stringify(bk))
+  const Q = makeSync({ HOME: H, version: '3.4.0' })
+  ok(/Battle night/.test(Q.get('lldc_milo:ui').v['llpresets:dc:milo']) && Q.get('lldc_milo:ui').items['llpresets:dc:milo'] === 4000 && Q.get('lldc_milo:ui').v.llTogether_dc === '1' && JSON.parse(Q.get('llarcade_milo:data').v['llarcadectl:milo']).strip === 'top' && Q.get('llarcade_milo:data').v.llarcadevol === '0.5', 'the old backup\'s saved arrangements and arcade hub settings are taken into the store, each with its own time')
+  ok(Q.get('lllive_milo:ui').v.game === 'dice' && Q.get('lllive_milo:ui').v.extra.join() === 'wheel' && Q.get('lllive_milo:ui').v.always.overlays === false && Q.get('lllive_milo:ui').at === 4500 && /blush/.test(Q.get('lllive_milo:data').v['lllivetheme:milo']), 'and which game and layers the one-source page shows, and its theme')
+  ok(!JSON.stringify(Q.exportFile()).includes('secret') && !Q.keys().some(k => /other/.test(k)), 'private links and another creator\'s values are never taken in')
+  Q.patch('lldc_milo:ui', { 'llpresets:dc:milo': '{"Chill":{"at":8}}' }, 9000)
+  ok(Q.adoptBackup('milo', bk) === 0 && /Chill/.test(Q.get('lldc_milo:ui').v['llpresets:dc:milo']), 'asking again brings nothing new, and never replaces what a page saved since')
+  const ov = Q.overlayBackup('milo', bk)
+  ok(/Chill/.test(ov['llpresets:dc:milo'].v) && ov['llpresets:dc:milo'].at === 9000 && ov['lllive:milo'].v === 'dice' && JSON.parse(ov['lllive2:milo'].v).at === 4500 && ov['llarcadectl:milo'].at === 4200 && !Object.keys(ov).some(n => n.startsWith('llsync')), 'what the old backup hands out for these is the store\'s copy, value by value') }
 T.done(); process.exit(T.fail ? 1 : 0)

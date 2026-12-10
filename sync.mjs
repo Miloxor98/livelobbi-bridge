@@ -471,9 +471,10 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
       else if (k === 'lllive_' + u + ':ui' && plain(o.v)) { out['lllive:' + u] = { v: String(o.v.game || ''), at: o.at }; out['lllive2:' + u] = { v: JSON.stringify({ extra: o.v.extra || [], always: o.v.always || {}, at: o.at }), at: o.at } }
       else if ((what === 'data' || what === 'ui') && plain(o.v)) {
         // a bundle of browser values: each entry with the time it was last changed
-        const names = Object.keys(o.v).filter(ik => typeof o.v[ik] === 'string' && ik.startsWith('ll')); if (!names.length) continue
+        // (LobbiSync's own bookkeeping is not handed out: a browser works out its own times when it next reads the store)
+        const names = Object.keys(o.v).filter(ik => typeof o.v[ik] === 'string' && (ik.startsWith('ll') || /^(es|lv)\.[A-Za-z]{1,20}$/.test(ik)) && !ik.startsWith('llsync') && !ik.startsWith('llbk')); if (!names.length) continue
         for (const ik of names) out[ik] = { v: o.v[ik], at: (o.it && o.it[ik]) || o.at }
-        if (what === 'data' && names.every(ik => ik.startsWith(base))) out[base + 'dataAt'] = { v: String(o.at), at: o.at }; else out['llsyncAt:' + k] = { v: String(o.at), at: o.at }
+        if (what === 'data' && names.every(ik => ik.startsWith(base))) out[base + 'dataAt'] = { v: String(o.at), at: o.at }
       }
     }
     return out
