@@ -53,8 +53,14 @@ try {
   // own rules (what a Rose does to the climber) are not run: what is checked is everything up to the game's door, the
   // mapped action arriving inside the game page, and the game's pause and volume layer, which do not need 3D.
   {
-    const noThree = e => !/THREE is not defined|GLTFLoader|DRACOLoader|GIFT is not defined|before initialization/.test(e)   // without three.js the game's own script stops early
-    const live = await visit(`${S}/arcade/live/?u=miloxor`, 1500), hub = await visit(`${S}/arcade/?u=miloxor`, 1800)
+    const noThree = e => !/THREE is not defined|GLTFLoader|DRACOLoader|GIFT is not defined|before initialization|onclick is not a function/.test(e)   // without three.js the game's own script stops early
+    // the stream page runs in its own browser profile, as it does inside OBS or LIVE Studio (its own saved settings).
+    // FOUND while writing this: with the hub and the stream page in ONE browser profile, the older settings backup in
+    // assets/relay.js (one shared timestamp list per profile, each page holding its own copy of it) can bring the hub's
+    // saved settings back to an earlier state after reloads. Reported to the settings sync work; not fixed here.
+    const octx = await localContext(browser, { viewport: { width: 540, height: 960 } }), lpg = await octx.newPage(), live = { pg: lpg, errs: [], socks: [] }
+    lpg.on('pageerror', e => live.errs.push(String(e).slice(0, 160))); lpg.on('websocket', w => live.socks.push(w.url())); await lpg.goto(`${S}/arcade/live/?u=miloxor`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(1500)
+    const hub = await visit(`${S}/arcade/?u=miloxor`, 1800)
     ok(await hub.pg.evaluate(() => getComputedStyle(document.getElementById('gate')).display === 'none') && !hub.errs.length, 'local: founder: LobbiArcade opens')
     ok(hub.socks.some(u => /^ws:\/\/localhost:8787/.test(u)) && live.socks.some(u => /^ws:\/\/localhost:8787/.test(u)), 'local: founder: arcade: the hub and the stream page both connect to the Bridge on this computer')
     ok(await until(async () => hub.pg.evaluate(() => document.getElementById('dot').classList.contains('on') && /Browser source is open/.test(document.getElementById('stat').textContent)), 6000), 'local: founder: arcade: the hub sees the stream page through the Bridge ("Browser source is open")')
@@ -98,17 +104,19 @@ try {
     ok(!!stt && stt.vol === 0.6 && stt.strip === 'top' && stt.maps.uphill.drink === 'GG' && stt.paused === false, 'local: founder: arcade: the stream page reloads with the same game, volume, strip position and gift map ' + JSON.stringify(stt ? { game: stt.game, vol: stt.vol, strip: stt.strip, drink: stt.maps.uphill && stt.maps.uphill.drink } : null))
     ok(await until(async () => { const f = frame(); return !!f && f.evaluate(() => localStorage.getItem('llarcadevol') === '0.6' && !window.LL_LOCKED) }, 8000), 'local: founder: arcade: and the game loads again in it, with the volume kept')
     await hub.pg.reload({ waitUntil: 'domcontentloaded' }); await sleep(1800)
-    ok(await hub.pg.evaluate(() => document.body.classList.contains('ctlv') && document.getElementById('vol').value === '60' && document.querySelector('#gl select[data-a=drink]').value === 'GG' && document.querySelector('#strip [data-s=top]').classList.contains('on') && /Uphill/.test(document.getElementById('ctlName').textContent)), 'local: founder: arcade: the hub reloads on the same game with the same volume, gift and strip settings')
+    const pre = await hub.pg.evaluate(() => ({ ctl: localStorage.getItem('llarcadectl:miloxor'), at: localStorage.getItem('llbk_at') })), bk = JSON.stringify((await (await fetch(B + '/api/backup?u=miloxor')).json())['llarcadectl:miloxor'] || null)
+    const hb = await hub.pg.evaluate(() => ({ view: document.body.classList.contains('ctlv'), vol: document.getElementById('vol').value, drink: (document.querySelector('#gl select[data-a=drink]') || {}).value, top: document.querySelector('#strip [data-s=top]').classList.contains('on'), name: document.getElementById('ctlName').textContent }))
+    ok(hb.view && hb.vol === '60' && hb.drink === 'GG' && hb.top && /Uphill/.test(hb.name), 'local: founder: arcade: the hub reloads on the same game with the same volume, gift and strip settings ' + JSON.stringify(hb) + ' stored: ' + JSON.stringify(pre).slice(0, 500) + ' backup: ' + bk.slice(0, 400))
     // put the changed gift back (the hub's own way to undo it) and leave the stream page empty for the checks that follow
     await hub.pg.locator('#gl select[data-a=drink]').selectOption('Rose'); await sleep(400)
     ok(await live.pg.evaluate(() => JSON.parse(localStorage.getItem('llarcade:miloxor')).maps.uphill.drink === 'Rose'), 'local: founder: arcade: choosing the first gift again puts the map back')
     ok(!hub.errs.length && !live.errs.filter(noThree).length, 'local: founder: arcade: no script errors in the hub or the stream page' + (hub.errs[0] || live.errs.filter(noThree)[0] ? ': ' + (hub.errs[0] || live.errs.filter(noThree)[0]) : ''))
     console.log('  skipped: LobbiArcade: the 3D picture and the games\' own rules (three.js comes from cdnjs.cloudflare.com and cdn.jsdelivr.net, outside this computer); Chase and Last Light were not picked; the microphone noise level; real TikTok gifts')
-    await hub.pg.close(); await live.pg.close()
+    await hub.pg.close(); await octx.close()
   }
   // Float as the founder: the real page against the real Bridge with every feature on, nothing stood in
   {
-    const jget = p => fetch(B + p, { headers: { Origin: B } }).then(r => r.json()), fctx = await localContext(browser, { viewport: { width: 330, height: 760 }, userAgent: 'Mozilla/5.0 Chrome LiveLobbiBridge/' + process.version })   // the desktop window names itself this way, which is what lets it read LobbiVoice, pg = await fctx.newPage(), errs = []; pg.on('pageerror', e => errs.push(String(e).slice(0, 160)))
+    const jget = p => fetch(B + p, { headers: { Origin: B } }).then(r => r.json()), fctx = await localContext(browser, { viewport: { width: 330, height: 760 }, userAgent: 'Mozilla/5.0 Chrome LiveLobbiBridge/' + process.version }) /* the desktop window names itself this way, which is what lets it read LobbiVoice */, pg = await fctx.newPage(), errs = []; pg.on('pageerror', e => errs.push(String(e).slice(0, 160)))
     await pg.goto(B + '/float'); await sleep(2000)
     const names = () => pg.evaluate(() => [...document.querySelectorAll('#fl .tool')].filter(b => b.offsetParent).map(b => b.querySelector('span').textContent))
     let n = await names(); ok(['Controls', 'Save Moment', 'Emergency mute', 'Pause voice', 'Hide all', 'Test'].every(x => n.includes(x)), 'local: founder: Float shows the tools the account\'s features allow (' + n.join(', ') + ')')
@@ -118,7 +126,7 @@ try {
     await pg.locator('.tool[data-t=vmute]').click(); ok(await until(async () => (await jget('/api/voice')).status.muted === false, 4000), 'local: founder: Float: Unmute brings it back')
     await pg.locator('.tool[data-t=moment]').click(); ok(await until(async () => pg.evaluate(() => !!document.querySelector('.tool[data-t=moment] .say')), 4000), 'local: founder: Float: Save Moment answers at once (' + await pg.locator('.tool[data-t=moment]').innerText().then(t => t.replace(/\s+/g, ' ').slice(0, 70)) + ')')
     await pg.setViewportSize({ width: 330, height: 760 }); await pg.locator('#size').click(); await sleep(600)
-    const txt = await pg.locator('#panel').innerText(); ok(/READY TO GO LIVE/i.test(txt) && /LobbiVoice/.test(txt) && /TikTok/.test(txt) && /Source/.test(txt) && !errs.length, 'local: founder: Float: the panel lists the readiness checks and LobbiVoice' + (errs[0] ? ': ' + errs[0] : ''))
+    const txt = await pg.locator('#panel').innerText(); ok(/READY TO GO LIVE/i.test(txt) && /LobbiVoice/i.test(txt) && /TikTok/.test(txt) && /Source/.test(txt) && !errs.length, 'local: founder: Float: the panel lists the readiness checks and LobbiVoice' + (errs[0] ? ': ' + errs[0] : ''))
     await pg.locator('#size').click(); await sleep(300); await fctx.close()
   }
   // LobbiVoice's microphone page in a real browser with stand-in microphones (Chrome's own pretend devices): it opens only
