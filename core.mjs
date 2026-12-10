@@ -254,8 +254,10 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true }, () => es('hideAllToggle'))
   ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
   // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
-  ACT.register('es.flash', { name: 'Flash a themed message', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'string', anim: 'string' } },
-    a => es('flash', { text: String(a.text || '').slice(0, 60), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: String(a.style || 'theme'), anim: String(a.anim || 'pop') }))
+  ACT.register('es.flash', { name: 'Flash themed words', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'letters|celebrate|power|panel', size: 'number', sound: 'string' } },
+    a => es('flash', { text: String(a.text || '').slice(0, 40), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: ['letters', 'celebrate', 'power', 'panel'].includes(a.style) ? a.style : 'power', size: Math.max(.4, Math.min(2, +a.size || 1)), sound: String(a.sound || '').replace(/[^a-z0-9]/g, '').slice(0, 20) }))
+  // a saved Essentials effect (its own words, look, spot, size, length and sound), by id or by its name
+  ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
   ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
 }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
