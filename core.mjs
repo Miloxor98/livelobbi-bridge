@@ -181,7 +181,11 @@ const server = http.createServer((req, res) => {
     let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
     // With settings sync open, the old backup hands out the sync store's copy of anything the store holds (never its own
     // older one), and whatever the old backup alone knows is taken into the store first, so nothing is left behind in it.
-    if (req.method === 'GET') { if (FEAT.can('sync')) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all) } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    // It is then a read-only fallback: pages are told so ('llbk:ro'), they write nothing to it, and what they send is not
+    // taken. The file stays on disk untouched. For an account without settings sync nothing changes: it is still their backup.
+    const RO = FEAT.can('sync')
+    if (req.method === 'GET') { if (RO) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all); all['llbk:ro'] = { v: '1', at: 0 } } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    if (req.method === 'POST' && RO) { req.resume(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true,"ro":true}') }
     if (req.method === 'POST') {
       let body = ''
       req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })

@@ -32,9 +32,35 @@ export const DEVICE_ONLY = [
   { id: 'workspaces', what: 'Workspace layouts for this screen size', where: 'LobbiView workspaces and panel positions, wide and tall.', key: /^llbui_[A-Za-z0-9_.@-]*:data$/, item: /^llbui:[^:]*:(layout|layout-h|layout-v|ws|tab)$/ },
   { id: 'obs', what: 'OBS address', where: 'The address and password this computer uses to reach OBS.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['obs', 'obsUrl', 'obsHost', 'obsPort', 'obsPass'], outside: true },
   { id: 'folder', what: 'Recording folder', where: 'The folder on this computer where your LIVE recordings are saved.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['folder', 'recFolder'], outside: true },
+  { id: 'interface', what: 'How each page was left open', where: 'Which tab and sections were open, the zoom and what was selected in control pages and the Control Center.', key: /:(ui|data)$/, item: /^(llv2:[^:]*:(tab|sx|keysOpen|u)$|llfold:|llTogether_|llSnap$|es\.|lv\.|llgs\.fold$|llfx\.|llcc\.(cur|folded|zoom|ui|recent)$)/ },
   { id: 'mic', what: 'Microphone choice', where: 'Which microphone LobbiVoice listens to on this computer.', key: /^llvoice_[A-Za-z0-9_.@-]*:data$/, field: ['mic', 'micName'] }
 ]
 const plain = v => !!v && typeof v === 'object' && !Array.isArray(v)
+// Interface state (which tab was open and the like): kept so a wiped browser gets it back, but a change to it alone is
+// not worth a version of its own, and it never travels to another computer.
+const SOFT = { test: ik => DEVICE_ONLY.find(r => r.id === 'interface').item.test(ik) }
+// ---------- pages that keep several browser values of their own ----------
+// A control page, the arcade hub and its stream page, the one-source page and the Control Center each keep a few values
+// in the browser (saved arrangements, keyboard shortcuts, the hub's settings, pins). Each of them belongs to one key here,
+// as a bundle of { browser value name: text }. assets/lsync.js holds the same table for the pages (test/sync.mjs checks
+// that the two agree). CTL_ID turns a control page's folder name into its tool's short name.
+export const CTL_ID = { battle: 'bt', battlegames: 'bg', describe: 'di', dice: 'dc', draw: 'dw', essentials: 'es', feud: 'fb', hangon: 'hh', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scoreboard: 'sb', scramble: 'ws', songs: 'songs', sounds: 'gs', texthooks: 'texthooks', trivia: 'tq', tts: 'tts', tug: 'tug', wheel: 'wh', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', voice: 'voice', moments: 'moments', fx: 'fx' }
+const TOOL_OK = /^[a-z0-9]{2,12}$/
+// which key a browser value belongs to, for creator u ('' when it is not one of these)
+export function groupOf(u, name) {
+  let m
+  if ((m = /^llpresets:([a-z0-9]+):(.+)$/.exec(name))) return m[2] === u && TOOL_OK.test(m[1]) ? 'll' + m[1] + '_' + u + ':ui' : ''
+  if ((m = /^llTogether_([a-z0-9]+)$/.exec(name))) return TOOL_OK.test(m[1]) ? 'll' + m[1] + '_' + u + ':ui' : ''
+  if ((m = /^ll(?:v2|fold):([a-z0-9]+)(?::|$)/.exec(name))) { const id = CTL_ID[m[1]] || m[1]; return TOOL_OK.test(id) ? 'll' + id + '_' + u + ':ui' : '' }
+  if (/^es\./.test(name)) return 'lles_' + u + ':ui'
+  if (name === 'llgs.fold') return 'llgs_' + u + ':ui'
+  if (/^lv\./.test(name)) return 'llvoice_' + u + ':ui'
+  if (name === 'llarcadectl:' + u || name === 'llarcade:' + u || name === 'llarcadevol') return 'llarcade_' + u + ':data'
+  if (name === 'lllivetheme:' + u) return 'lllive_' + u + ':data'
+  if (/^llcc\./.test(name) || name === 'llrecap.opts' || /^llalltheme:/.test(name) || name === 'llgifts.recent' || name === 'llSnap') return 'llcc_local:ui'
+  if (/^llfx\./.test(name)) return 'llfx_local:ui'
+  return ''
+}
 export const isDeviceKey = k => DEVICE_ONLY.some(r => !r.item && !r.field && r.key.test(k))
 // the account-wide part of a value (device-only entries and fields taken out); undefined when the whole key stays here
 export function stripDevice(k, v) {
@@ -192,7 +218,40 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     upgrade(k); forget(k)
     write(); send({ type: 'llsync', k, at: S[k].at }); return { ok: true, at: S[k].at, ...(up ? { upgraded: true } : {}) }
   }
-  const get = k => S[k] ? { v: S[k].v, at: S[k].at, schema: S[k].sc ?? 1 } : null
+  const get = k => S[k] ? { v: S[k].v, at: S[k].at, schema: S[k].sc ?? 1, ...(S[k].it ? { items: S[k].it } : {}) } : null
+  // patch(k, { name: text | null }, at, { stamps, carry }): some entries of a bundle changed.
+  // Pages that keep several browser values under one key send only the ones they changed, each with the time it was
+  // changed, and the newest change of each ENTRY wins. Before this a page sent the whole bundle, so a page that had been
+  // open for a while (a stream source) could put back another page's older values along with its own change.
+  //   stamps  { name: ms } when each entry was changed (default: at)
+  //   carry   these are values a browser held from before it joined LobbiSync: they fill gaps and never replace what is
+  //           here; where they differ from what is here they are filed as a version, so nothing is lost
+  function patch(k, items, at, o = {}) {
+    if (!KEY_OK.test(k) || !plain(items)) return { error: 'bad key' }
+    const cur = S[k]; if (cur && !plain(cur.v)) return { error: 'not a bundle' }
+    const base = cur ? cur.v : {}, it = { ...((cur && cur.it) || {}) }, nv = { ...base }, stamps = plain(o.stamps) ? o.stamps : {}, lost = {}, took = []
+    at = Number(at) || now()
+    let hard = false, soft = false, newest = cur ? cur.at : 0
+    for (const [ik, val] of Object.entries(items)) {
+      if (!ik || ik.length > 120 || BAD_NAME.has(ik) || (val !== null && typeof val !== 'string')) continue
+      const t = Math.min(Number(stamps[ik]) || at, now() + 60000), have = it[ik] ?? (ik in base ? cur.at : 0)
+      if (val === null ? !(ik in nv) : nv[ik] === val) { if (!o.carry && t > have && ik in nv) it[ik] = t; continue }
+      if (o.carry) { if (val === null) continue; if (!(ik in nv)) { nv[ik] = val; it[ik] = t; took.push(ik); newest = Math.max(newest, t); if (SOFT.test(ik)) soft = true; else hard = true } else if (!SOFT.test(ik)) lost[ik] = val; continue }
+      if (t < have) continue   // older than what is here: an older copy never overwrites a newer one
+      if (val === null) delete nv[ik]; else nv[ik] = val
+      it[ik] = t; took.push(ik); newest = Math.max(newest, t); if (SOFT.test(ik)) soft = true; else hard = true
+    }
+    const nLost = Object.keys(lost).length
+    if (!hard && !soft && !nLost) { if (cur) { cur.it = it; write() } return { ok: true, at: cur ? cur.at : 0, took } }
+    const len = Buffer.byteLength(JSON.stringify(nv)); if (len > MAX) return { error: 'too big' }
+    if (!cur && size() + len > TOTAL) return { error: 'full' }
+    let hist = cur ? (cur.hist || []) : []
+    if (cur && hard) hist = older(cur, '')
+    if (nLost) hist = [{ v: { ...base, ...lost }, at: Math.min(at, cur ? cur.at : at), sc: cur ? cur.sc ?? 1 : 1, why: 'what a browser held before it joined LobbiSync (yours here was kept)' }, ...hist].slice(0, KEEP)
+    S[k] = { v: nv, at: newest || at, sc: cur ? Math.max(1, cur.sc ?? 1) : 1, it, hist }
+    write(); if (hard) send({ type: 'llsync', k, at: S[k].at })
+    return { ok: true, at: S[k].at, took, ...(nLost ? { kept: Object.keys(lost) } : {}) }
+  }
   const readPoint = file => { const p = points().find(x => x.file === file); if (!p) return null; try { return JSON.parse(fs.readFileSync(path.join(BK, file), 'utf8')) } catch { return undefined } }
   // put values back from a snapshot: every one that changes keeps what it replaces as a version
   function bring(store, want, why) {
@@ -363,8 +422,15 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
         else if (rest && !/^layout\d*$/.test(rest)) { const b = out[base + ':data'] = out[base + ':data'] || { bundle: {}, at: 0 }; b.bundle[bk] = it.v; b.at = Math.max(b.at, stampOf(base, 'data') || at) }
         continue
       }
-      for (const pg of OWN_PAGES(u)) if (pg.match(bk)) { const b = out[pg.key] = out[pg.key] || { bundle: {}, at: 0 }; b.bundle[bk] = it.v; b.at = Math.max(b.at, at) }
+      let own = false
+      for (const pg of OWN_PAGES(u)) if (pg.match(bk)) { own = true; const b = out[pg.key] = out[pg.key] || { bundle: {}, at: 0 }; b.bundle[bk] = it.v; b.at = Math.max(b.at, at) }
+      if (own) continue
+      // a page's own values (saved arrangements, the arcade hub's settings, ...): each entry keeps its own time
+      const g = groupOf(u, bk); if (g) { const b = out[g] = out[g] || { bundle: {}, at: 0, stamps: {}, fill: true }; b.bundle[bk] = it.v; b.stamps[bk] = at; b.at = Math.max(b.at, at) }
     }
+    // the one-source page: which game and layers it shows (two browser values, one saved object here)
+    const g1 = all['lllive:' + u], g2 = all['lllive2:' + u]
+    if (g2 && typeof g2.v === 'string') try { const j = JSON.parse(g2.v); if (plain(j)) out['lllive_' + u + ':ui'] = { obj: { game: g1 && typeof g1.v === 'string' ? g1.v.slice(0, 20) : '', extra: Array.isArray(j.extra) ? j.extra : [], always: plain(j.always) ? j.always : {} }, at: Number(j.at) || +g2.at || 0 } } catch {}
     return out
   }
   // Brings the old backup's settings into the store without ever replacing something a page has saved here: a key is
@@ -374,7 +440,17 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     let n = 0
     for (const [k, b] of Object.entries(fromBackup(u, all))) {
       if (!KEY_OK.test(k) || !b.at) continue
-      const cur = S[k]; if (cur && (!cur.imp || cur.at >= b.at)) continue
+      const cur = S[k]
+      if (b.fill) {
+        // entry by entry: only what the store does not have yet (a page's own saves here are never touched)
+        if (cur && !plain(cur.v)) continue
+        const add = Object.entries(b.bundle).filter(([ik]) => !cur || !(ik in cur.v)); if (!add.length) continue
+        const nv = { ...(cur ? cur.v : {}) }, it = { ...((cur && cur.it) || {}) }; for (const [ik, val] of add) { nv[ik] = val; it[ik] = b.stamps[ik] || 1 }
+        if (Buffer.byteLength(JSON.stringify(nv)) > MAX) continue
+        S[k] = { v: nv, at: cur ? cur.at : b.at, sc: cur ? cur.sc ?? 1 : 1, it, hist: cur ? cur.hist || [] : [], ...(cur ? {} : { imp: true }) }; n++; continue
+      }
+      if (b.obj) { if (!cur) { S[k] = { v: b.obj, at: b.at, sc: 1, imp: true, hist: [] }; n++ } continue }
+      if (cur && (!cur.imp || cur.at >= b.at)) continue
       const v = b.bundle || b.raw; if (Buffer.byteLength(JSON.stringify(v)) > MAX) continue
       S[k] = { v, at: b.at, sc: 0, imp: true, hist: cur ? older(cur, 'an earlier copy from the old settings backup') : [] }
       upgrade(k); n++
@@ -392,9 +468,12 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
       const base = toolOf(k), what = k.split(':')[1]
       if (what === 'opts' && plain(o.v)) { out[base + 'opts'] = { v: JSON.stringify(o.v), at: o.at }; out[base + 'optsAt'] = { v: String(o.at), at: o.at } }
       else if (what === 'layout' && plain(o.v)) { out[base + 'layout2'] = { v: JSON.stringify(o.v), at: o.at }; out[base + 'layoutAt'] = { v: String(o.at), at: o.at } }
-      else if (what === 'data' && plain(o.v)) {
-        for (const [ik, iv] of Object.entries(o.v)) if (typeof iv === 'string' && ik.startsWith('ll')) out[ik] = { v: iv, at: o.at }
-        if (pages.includes(k)) out['llsyncAt:' + k] = { v: String(o.at), at: o.at }; else out[base + 'dataAt'] = { v: String(o.at), at: o.at }
+      else if (k === 'lllive_' + u + ':ui' && plain(o.v)) { out['lllive:' + u] = { v: String(o.v.game || ''), at: o.at }; out['lllive2:' + u] = { v: JSON.stringify({ extra: o.v.extra || [], always: o.v.always || {}, at: o.at }), at: o.at } }
+      else if ((what === 'data' || what === 'ui') && plain(o.v)) {
+        // a bundle of browser values: each entry with the time it was last changed
+        const names = Object.keys(o.v).filter(ik => typeof o.v[ik] === 'string' && ik.startsWith('ll')); if (!names.length) continue
+        for (const ik of names) out[ik] = { v: o.v[ik], at: (o.it && o.it[ik]) || o.at }
+        if (what === 'data' && names.every(ik => ik.startsWith(base))) out[base + 'dataAt'] = { v: String(o.at), at: o.at }; else out['llsyncAt:' + k] = { v: String(o.at), at: o.at }
       }
     }
     return out
@@ -405,7 +484,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   const info = () => ({ device: device(), version, updatedFrom, upgraded: upgraded.slice(0, 50), good: good(), session: { ...meta.session }, deviceOnly: DEVICE_ONLY.map(r => ({ id: r.id, what: r.what, where: r.where, outside: !!r.outside, keys: Object.keys(S).filter(k => r.key.test(k)) })), limits: { file: FILE_MAX, value: MAX } })
   // GET  /api/sync?k=   /api/sync/keys   /api/sync/points   /api/sync/history?k=   /api/sync/info   /api/sync/tools
   //      /api/sync/versions?tool=   /api/sync/missing   /api/sync/export?scope=all|account&tool=
-  // POST /api/sync {k,v,at,schema?,keep?}   /api/sync/point {why}   /api/sync/restore {file, keys?, tool?}
+  // POST /api/sync {k,v,at,schema?,keep?} or {k,patch,at,stamps?,carry?}   /api/sync/point {why}   /api/sync/restore {file, keys?, tool?}
   //      /api/sync/undo {k, i}   /api/sync/good   /api/sync/import {file, mode?}   /api/sync/check {file}
   //      /api/sync/missing {k, kind, ref, item}
   function route(url, req, res, cors) {
@@ -434,7 +513,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
       if (over) return json({ error: big ? 'This settings file is too large (8 MB at most).' : 'too big' }, 413)
       let j = {}; try { j = JSON.parse(body || '{}') } catch { return json({ error: big ? 'This file could not be read as a settings file.' : 'bad json' }, 400) }
       if (!plain(j)) return json({ error: 'bad json' }, 400)
-      if (p === '/api/sync') { const r = put(String(j.k || ''), j.v, j.at, { schema: j.schema, keep: j.keep === true }); return json(r, r.error ? 400 : 200) }
+      if (p === '/api/sync') { const r = plain(j.patch) ? patch(String(j.k || ''), j.patch, j.at, { stamps: j.stamps, carry: j.carry === true }) : put(String(j.k || ''), j.v, j.at, { schema: j.schema, keep: j.keep === true }); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/point') { const f = point(String(j.why || 'by hand')); return json({ ok: !!f, file: f }) }
       if (p === '/api/sync/restore') { const r = restore(String(j.file || ''), j.keys, j.tool ? String(j.tool) : ''); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/undo') { const r = undo(String(j.k || ''), +j.i || 0); return json(r, r.error ? 400 : 200) }
@@ -446,6 +525,6 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     })
     return true
   }
-  return { route, put, get, point, points, pointList, restore, undo, flush, keys: () => Object.keys(S), history: k => (S[k]?.hist || []).map((h, i) => ({ i, at: h.at, why: h.why || '', schema: h.sc ?? 1, v: h.v })),
+  return { route, put, patch, get, point, points, pointList, restore, undo, flush, keys: () => Object.keys(S), history: k => (S[k]?.hist || []).map((h, i) => ({ i, at: h.at, why: h.why || '', schema: h.sc ?? 1, v: h.v })),
     good, goBack, tools, versions, exportFile, importFile, validate, merge, missing, reportMissing, adoptBackup, overlayBackup, info, device, close: () => { clearInterval(daily); flush() } }
 }
