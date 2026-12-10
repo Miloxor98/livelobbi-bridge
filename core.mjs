@@ -487,6 +487,10 @@ wss.on('connection', (ws, req) => {
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
       // passes these few types on to its other pages (QA-050). Same pages only: they already passed the origin and network checks.
       if (PAGE_TYPES.has(m.type) && raw.length <= 8192) for (const c of wss.clients) if (c !== ws && c.readyState === 1) try { c.send(String(raw)) } catch {}
+      // LobbiArcade's hub tells its stream page what to do (pick a game, pause, volume, gift map) with 'arcade' messages. They
+      // used to travel through the old public room; after the lockdown they come here, and were not passed on, so the hub
+      // could not reach the stream page at all. Passed on to this computer's other pages only while the account has the arcade.
+      if (m.type === 'arcade' && FEAT.can('arcade') && raw.length <= 8192) for (const c of wss.clients) if (c !== ws && c.readyState === 1 && !c.isEar) try { c.send(String(raw)) } catch {}
     } catch {}
   })
 })
