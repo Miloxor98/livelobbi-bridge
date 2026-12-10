@@ -205,9 +205,10 @@ const server = http.createServer((req, res) => {
   { const p = url.pathname
     if ((p.startsWith('/api/moments') || p.startsWith('/mo/')) && !FEAT.can('moments')) return off()
     if ((p.startsWith('/api/voice') || p === '/voice-ear') && !FEAT.can('voice')) return off()
-    if (p.startsWith('/api/sync') && !FEAT.can('sync')) return off()
+    // settings sync and lesson progress are asked for by every page: while locked they answer "nothing here" quietly
+    // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
+    if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
     if (p.startsWith('/api/act') && !FEAT.can('essentials') && !FEAT.can('voice') && !FEAT.can('moments')) return off()
-    if (p.startsWith('/api/school') && !FEAT.can('school')) return off()
     if (p === '/api/live/census' && !FEAT.can('census')) return off() }
   if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
@@ -256,7 +257,7 @@ function account(url, req, res, cors) {
 const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
-let testOn = false
+let testOn = false, testMid = 0
 const CENSUS = {}, STARTED = Date.now()
 const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
@@ -585,7 +586,7 @@ function setTest(on) {
   testT = setInterval(() => {
     const n = FAKE[Math.random() * FAKE.length | 0], t = WORDS[Math.random() * WORDS.length | 0]
     const u = { id: n, handle: n, name: n, avatar: '', lvl: FAKE.indexOf(n) * 6 + 1, fan: FAKE.indexOf(n) % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }, r = Math.random()
-    send({ type: 'chat', user: u, text: t, test: true })
+    send({ type: 'chat', user: u, text: t, mid: 'test' + (++testMid), test: true })
     if (Math.random() < .08) send({ type: 'join', user: u, test: true })
     if (r < .06) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: 5, coins: 5, image: '', test: true })
     else if (r < .08) send({ type: 'gift', user: u, gift: 'Galaxy', giftId: 0, coinsEach: 1000, count: 1, coins: 1000, image: '', test: true })
