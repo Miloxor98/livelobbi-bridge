@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import net from 'net'
 import WebSocket from 'ws'
 import { tally, SITE as REPO } from './pg.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('bridge-compat'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const here = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(here, '..'), B = 'http://127.0.0.1:8787'
 

@@ -72,7 +72,7 @@ const STARTER = [
   { name: 'Bring it back', phrases: ['bring it back'], action: { id: 'es.hideall', args: { on: false } } }
 ]
 
-export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch }) {
+export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch, pickMs = 250 }) {
   const DIR = path.join(HOME, 'voice'), F = path.join(DIR, 'config.json'), SF = path.join(DIR, 'speakers.json'), MD = modelsDir || path.join(DIR, 'models')
   try { fs.mkdirSync(DIR, { recursive: true }); fs.mkdirSync(MD, { recursive: true }) } catch {}
   const KEY = 'llvoice_local:data'
@@ -140,7 +140,8 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
     const wake = C.mode === 'wake' ? say(C.wake) : ''
     // sensitivity 0..1: higher answers more easily (lower threshold, a little more boost)
     const thr = +(0.30 - 0.22 * C.sens).toFixed(2), boost = +(1.2 + 1.6 * C.sens).toFixed(2)
-    for (const c of C.commands) { if (!c.on) continue
+    // higher priority first, so when two commands share a phrase the higher one owns it
+    for (const c of [...C.commands].sort((a, b) => (b.priority || 5) - (a.priority || 5))) { if (!c.on) continue
       let i = 0
       for (const p of c.phrases) for (const v of variants(p, c.match === 'flexible')) {
         const phrase = wake ? wake + ' ' + v : v; if (seen.has(phrase)) continue; seen.add(phrase)
@@ -172,7 +173,7 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
     if (m.t === 'ready') { ready = true; hasSpk = !!m.spk; push(); send({ type: 'llvoice', status: status() }) }
     else if (m.t === 'kwset') { bad = m.bad || [] }
     else if (m.t === 'level') { level = +m.v || 0; lastPcm = now() }
-    else if (m.t === 'hit') { if (m.gen === gen) heard(labelOf.get(m.label), m.emb, m.secs, { lag: m.lag, utt: m.utt }) }   // heard before the last mute or unmute: dropped
+    else if (m.t === 'hit') { if (m.gen === gen) pick(labelOf.get(m.label), m) }   // heard before the last mute or unmute: dropped
     else if (m.t === 'cal') { const cb = capCb; capCb = null; cb && cb(m) }
     else if (m.t === 'enrolled') { const cb = enrollCb; enrollCb = null; cb && cb(m) }
     else if (m.t === 'pong') { rss = +m.rss || rss; recycled = +m.recycled || 0; const f = pongs.get(m.id); pongs.delete(m.id); f && f() }
@@ -187,6 +188,20 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
     return note(Object.assign(e, { ok: !!r.ok, pending: false, why: r.ok ? 'done' : r.why === 'duplicate' ? 'already answered this sentence' : r.why || 'the action did not run' }))
   }
   // a command phrase was heard: decide, run, and say why
+  // One sentence can match more than one command ("next song" and "next"). The listener reports each; they are held for a
+  // moment and the command with the highest priority runs (on a tie, the one heard first). Without a sentence id there is
+  // nothing to group, so it runs at once.
+  const PICK_MS = pickMs, pend = new Map()
+  function pick(hit, m) {
+    if (!hit) return
+    if (m.utt == null || !PICK_MS) return heard(hit, m.emb, m.secs, { lag: m.lag, utt: m.utt })
+    const k = gen + ':' + m.utt, prio = (C.commands.find(x => x.id === hit.cmd) || {}).priority || 5
+    const cur = pend.get(k)
+    if (cur) { if (prio > cur.prio) { cur.lost.push(cur.hit.cmd); Object.assign(cur, { hit, m, prio }) } else if (hit.cmd !== cur.hit.cmd) cur.lost.push(hit.cmd); return }
+    const ent = { hit, m, prio, lost: [] }; pend.set(k, ent)
+    setTimeout(() => { pend.delete(k); const r = heard(ent.hit, ent.m.emb, ent.m.secs, { lag: ent.m.lag, utt: ent.m.utt })
+      for (const id of ent.lost) { const c = C.commands.find(x => x.id === id); if (c) note({ kind: 'command', cmd: c.id, name: c.name, phrase: '', ok: false, why: 'the same sentence also matched a command with a higher priority' }) } return r }, PICK_MS)
+  }
   function heard(hit, emb, secs, opt = {}) {
     if (!hit || !allowed()) return null
     const c = C.commands.find(x => x.id === hit.cmd); if (!c) return null
@@ -456,7 +471,7 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
   // fresh one at a quiet moment (nothing being said, nothing waiting), which takes about a second
   const CAP = (+process.env.LL_VOICE_RSS_MB || 900) * 1048576
   setInterval(() => { if (!child || !ready) return; flush().then(() => { if (rss > CAP && level < 0.02 && !waiting.size && !ES && !capturing) { note({ kind: 'engine', ok: true, why: 'the voice engine was refreshed after a long session' }); stop(); setTimeout(start, 900) } }) }, 60000).unref?.()
-  return { follow, route, onEar, hold, status, state: pub, setConfig, command, enroll, calibrate: capture, quick, download, stop, _heard: heard, _engineMsg: onEngine, _gen: () => gen, _mem: () => flush().then(() => ({ rss, recycled })), _files: () => ({ DIR, F, SF, DF }), _engine: () => child, _labels: () => labelOf, _flush: flush, _ready: () => ready }
+  return { follow, route, onEar, hold, status, state: pub, setConfig, command, enroll, calibrate: capture, quick, download, stop, _heard: heard, _keywords: keywords, _engineMsg: onEngine, _gen: () => gen, _mem: () => flush().then(() => ({ rss, recycled })), _files: () => ({ DIR, F, SF, DF }), _engine: () => child, _labels: () => labelOf, _flush: flush, _ready: () => ready }
 }
 
 // the hidden microphone page: reads only the microphone the creator picked and sends 16 kHz sound to the Bridge on

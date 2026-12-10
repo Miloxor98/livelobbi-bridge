@@ -16,6 +16,7 @@ import { fileURLToPath } from 'url'
 import { spawn, execFileSync, spawnSync } from 'child_process'; import fs from 'fs'; import path from 'path'; import http from 'http'
 import { tally, makeDb, SITE } from './pg.mjs'
 import { hasChrome, notRun, startCloud, startSite, bridgeFree, launch, localContext, until, sleep, B, cleanup, tmpDir, onExit, ANON_KEY, BRIDGE_VERSION, PROD } from './browser-kit.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('sync-upgrade'), ok = T.ok
 if (!hasChrome()) notRun(T, 'Google Chrome was not found (set LL_CHROME)')
 if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test (another Bridge is running; run under flock /tmp/ll-8787.lock)'); const { fail } = T.done(); process.exit(fail ? 1 : 0) }

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import { tally, SITE } from './pg.mjs'
 import { makeApi, sleep, until } from './api.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('cloud-sync'), ok = T.ok
 if (await fetch('http://127.0.0.1:8787/api/state', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) { console.log('  FAIL port 8787 is free for this test (another Bridge is running: run under flock /tmp/ll-8787.lock)'); T.done(); process.exit(1) }
 const api = await makeApi({ port: 8968, security: true }), x = api.x

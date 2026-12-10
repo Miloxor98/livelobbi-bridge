@@ -7,6 +7,7 @@ import { tally } from './pg.mjs'
 import { makeApi, sleep, until } from './api.mjs'
 import { makeFeatures, FEATURES } from '../features.mjs'
 import { makeActions } from '../actions.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('features'), ok = T.ok
 ok(Object.values(FEATURES).every(v => v === 'dev' || v === 'public'), 'every feature is dev or public')
 for (const f of ['voice', 'moments', 'capture', 'essentials', 'lobbiview', 'moderation', 'playground', 'school', 'sync', 'fx', 'arcade']) ok(FEATURES[f] === 'dev', f + ' is team-only')
@@ -93,7 +94,12 @@ api.down = null; ok(await until(async () => (await state()).features.capture ===
   fs.mkdirSync(path.join(MH, 'moments'), { recursive: true }); fs.writeFileSync(path.join(MH, 'moments', 'moments.json'), JSON.stringify({ cfg: { on: true, exp: true, src: 'tiktok' }, items: [] }))
   let allow = true; const M = makeMoments({ HOME: MH, ffmpeg: fake, canExp: () => allow, desk: () => null }), room = { stream_url: { flv_pull_url: { FULL_HD1: 'http://127.0.0.1:9/x.flv' }, hls_pull_url: 'http://127.0.0.1:9/x.m3u8' } }
   const began = M.live(room), was = M.recording(); allow = false; M.stop(); const after = M.recording(), again = M.live(room)
-  ok(began === true && was === true && after === false && again === false && M.recording() === false, 'a running playback recording stops when its permission goes, and cannot start again without it'); M.close() }
+  ok(began === true && was === true && after === false && again === false && M.recording() === false, 'a running playback recording stops when its permission goes, and cannot start again without it')
+  // what it had buffered: pieces on disk must not outlive the permission, and nothing can be cut from them
+  allow = true; M.live(room); const ring = path.join(MH, 'moments', '.ring'); fs.mkdirSync(ring, { recursive: true }); for (const n of ['r000.mkv', 'r001.mkv', 'r002.mkv']) fs.writeFileSync(path.join(ring, n), 'x'.repeat(4000))
+  allow = false; const was2 = M.capOff(), left = fs.readdirSync(ring).filter(f => f.endsWith('.mkv')).length, clipped = await M.clip('After')
+  ok(was2 === true && left === 0 && clipped === null && M.recording() === false, 'when the permission goes, the buffered playback pieces are deleted at once and no clip can be cut (' + left + ' pieces left, clip ' + clipped + ')')
+  const cfg = JSON.parse(fs.readFileSync(path.join(MH, 'moments', 'moments.json'), 'utf8')).cfg; ok(cfg.src !== 'tiktok' && cfg.exp === false, 'and the source no longer points at the playback recording (' + cfg.src + ')'); M.close() }
 // a fresh "no" beats the grace, and is applied when it arrives
 await until(async () => (await state()).features.moments === true && (await state()).active.moments === true, 6000, 150)
 await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'founder'`, [Founder]); const tRev = Date.now()

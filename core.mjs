@@ -64,7 +64,7 @@ const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'),
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
-let teamSeen = null; const TEAM_GRACE = Number(process.env.LL_TEAM_GRACE) || 15 * 60000
+let teamSeen = null; const TEAM_GRACE = Math.min(Number(process.env.LL_TEAM_GRACE) || 15 * 60000, 15 * 60000)   // a setting may shorten it, never lengthen it
 const teamHas = (v, f) => v.founder === true || (Array.isArray(v.early) ? v.early : []).some(e => e === 'dev' || (!!f && e === f))
 const teamFor = f => {
   try {
@@ -383,14 +383,15 @@ const send = ev => { fan(ev); cloudSend(ev) }
 // open to everyone are never touched.
 let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
+  if (['essentials', 'voice', 'moments'].some(f => now[f] !== featWas[f])) try { LIVE && LIVE.syncKeys() } catch {}
   for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
-    try { if (f === 'capture') { if (!now[f]) MOMENTS.stop() }   // the playback recording ends the moment its own permission does
+    try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
       else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
   featWas = now }
-setInterval(followAccess, Number(process.env.LL_FEATURE_TICK) || 3000).unref?.()
+setInterval(followAccess, Math.min(Number(process.env.LL_FEATURE_TICK) || 3000, 3000)).unref?.()
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx') })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
-LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT })
+LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT, actsOk: () => FEAT.can('essentials') || FEAT.can('voice') || FEAT.can('moments') })   // the same rule as /api/act
 // actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
 {
   const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))
@@ -448,7 +449,7 @@ const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken(
 // What this computer's account may show. Asked from LiveLobbi at most every 5 minutes. A definite answer (yes, no, removed)
 // replaces whatever was known. If LiveLobbi cannot be reached, the last confirmed yes is used for up to 12 hours (also across
 // a restart of the Bridge), marked as remembered, then dropped. Changing the link forgets everything at once.
-const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = +process.env.LL_ACCESS_GRACE || 12 * 3600000, ACC_TTL = +process.env.LL_ACCESS_TTL || 300000
+const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = Math.min(+process.env.LL_ACCESS_GRACE || 12 * 3600000, 12 * 3600000), ACC_TTL = Math.min(+process.env.LL_ACCESS_TTL || 300000, 300000)   // settings may only shorten these
 let ACCESS = { at: 0, v: null }
 let accKept = (() => { try { const k = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); return k && k.v && k.v.ok && k.owner ? k : null } catch { return null } })()
 const forgetAccess = () => { teamSeen = null; ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
@@ -678,6 +679,7 @@ function startLive() {
   try { conn?.removeAllListeners?.() } catch {}
   try { Promise.resolve(conn?.disconnect?.()).catch(() => {}) } catch {}
   conn = null
+  if (process.env.LL_TIKTOK_OFF === '1') return   // test runs: never reach TikTok or its sign service
   joinRoom()
   if (!username) return setState('setup')
   setState('connecting')
@@ -968,7 +970,7 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
-    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk;$('#lvb').hidden=!(s.desk&&s.fxDev&&s.username)
+    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk;$('#lvb').hidden=!(s.desk&&s.features&&s.features.lobbiview&&s.username)
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
@@ -1070,7 +1072,7 @@ let GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','cha
  ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['dice','Coin and Dice','team','Pick a winner'],['feud','Chat Feud','team','Team survey game'],
  ['battle','Battle Tools','battle','Battle overlay'],['scoreboard','Battle Scoreboard','battle','Scoreboard'],
  ['overlays','Stream Overlays','ov','Overlay pack'],['sounds','Gift Sounds','ov','Sound alerts']].map(([id,name,cat,type])=>({id,name,cat,type}))
-let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true}]
+let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true,feat:'arcade'}]
 async function loadList(){try{const j=await (await fetch('/assets/games.json',{cache:'no-store'})).json();if(Array.isArray(j.games)&&j.games.length){GAMES=j.games;if(Array.isArray(j.cats))CATS=j.cats;if(Array.isArray(j.tools))TOOLS=j.tools;list();if(!cur)home()}}catch{}}
 let S={username:'',fxDev:false},cur='',pins=[],recent=[]
 try{pins=JSON.parse(localStorage.getItem('llcc.pins'))||[];recent=JSON.parse(localStorage.getItem('llcc.recent'))||[]}catch{}
@@ -1081,7 +1083,7 @@ const thumb=g=>g.thumb||SITE+'/assets/thumbs/'+g.id+'/onyx.webp?v=7'
 function all(){
   const fill=s=>String(s||'').split('{u}').join(u())
   const L=GAMES.map(g=>Object.assign({},g,{ctl:g.ctl?fill(g.ctl):SITE+'/play/'+g.id+'/control.html?u='+u(),src:g.src?fill(g.src):SITE+'/play/'+g.id+'/?u='+u()}))
-  for(const t of TOOLS)if(!t.dev||S.fxDev)L.push(Object.assign({},t,{cat:'dev',ctl:fill(t.ctl),src:fill(t.src)}))
+  for(const t of TOOLS)if(!t.dev||(S.features&&S.features[t.feat||'fx']))L.push(Object.assign({},t,{cat:'dev',ctl:fill(t.ctl),src:fill(t.src)}))
   return L
 }
 const byId=id=>all().find(g=>g.id===id)
@@ -1130,7 +1132,7 @@ $('#web').onclick=()=>{const g=byId(cur);if(g)window.open(g.ctl.startsWith('http
 addEventListener('keydown',e=>{const m=e.metaKey||e.ctrlKey;if(!m)return
   if(e.key==='k'){e.preventDefault();$('#q').focus();$('#q').select()}
   if(/^[1-9]$/.test(e.key)){const id=pins[+e.key-1];if(id){e.preventDefault();open(id)}}})
-async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-store'})).json();const first=!S.username&&s.username,devCh=s.fxDev!==S.fxDev;S=s
+async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-store'})).json();const first=!S.username&&s.username,devCh=JSON.stringify(s.features||{})!==JSON.stringify(S.features||{});S=s
   const c=$('#conn');c.className=s.state==='live'?'live':s.test?'wait':'';$('#connT').textContent=s.state==='live'?'Live':s.test?'Test':s.username?'Waiting':'Not set up'
   if(first||devCh){let last='';try{last=localStorage.getItem('llcc.cur')||''}catch{};const want=(location.hash.slice(1)||last);open(byId(want)?want:'')}}catch{}}
 addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(byId(id))open(id)})

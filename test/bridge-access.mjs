@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'
 import { tally } from './pg.mjs'
 import { makeApi, sleep, until } from './api.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('bridge-access'), ok = T.ok
 // These tests send requests to port 8787. If anything already answers there (the real Bridge, or one a test left running), stop before sending a thing.
 if (await fetch('http://127.0.0.1:8787/api/state', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) { console.log('  FAIL port 8787 is free for this test (another Bridge is running: close it and run again)'); console.log('bridge-access: passed 0, failed 1'); process.exit(1) }

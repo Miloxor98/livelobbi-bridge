@@ -13,6 +13,7 @@ import { createRequire } from 'module'
 import { fileURLToPath } from 'url'
 import { tally } from './tally.mjs'
 import { cleanPrefs, FLOAT_HTML } from '../float.mjs'
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const require = createRequire(import.meta.url), FW = require('../float-win.cjs')
 const T = tally('float'), ok = T.ok, eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' (got ' + JSON.stringify(a) + ')')
 
@@ -95,7 +96,10 @@ try {
   const json = (r, o, code = 200) => r.fulfill({ status: code, contentType: 'application/json', body: JSON.stringify(o) })
   let lastState = {}
   await ctx.route(B + '/api/state', async r => { let real = lastState; try { real = lastState = await (await fetch(B + '/api/state')).json() } catch {} real = JSON.parse(JSON.stringify(real)); real.features = real.features || {}; json(r, Object.assign(real, { features: Object.assign(real.features, model.features), state: model.state, test: model.test })) })
-  await ctx.route(B + '/api/voice', r => model.features.voice ? json(r, { status: model.voice, diag: [{ kind: 'command', name: 'Doubles', ok: true, why: 'done' }] }) : json(r, {}, 404))
+  model.devices = [{ id: 'shure', name: 'Shure MV7', kind: 'mic' }, { id: 'usb2', name: 'USB Headset', kind: 'mic' }, { id: 'mix', name: 'Stereo Mix', kind: 'system' }]; model.mic = 'shure'
+  await ctx.route(B + '/api/voice', r => model.features.voice ? json(r, { status: model.voice, devices: model.devices, config: { mic: model.mic }, diag: [{ kind: 'command', name: 'Doubles', ok: true, why: 'done' }] }) : json(r, {}, 404))
+  await ctx.route(B + '/api/voice/config', r => { const j = r.request().postDataJSON(); calls.push(['mic', j.mic]); if (j.mic) model.mic = j.mic; json(r, { ok: true }) })
+  await ctx.route(B + '/api/act/list', r => json(r, { actions: [{ id: 'tool.trivia', name: 'Trivia: next question', group: 'Games' }, { id: 'tool.wheel', name: 'Spin the wheel', group: 'Games' }, { id: 'es.hideall', name: 'Hide all', group: 'Essentials' }] }))
   await ctx.route(B + '/api/voice/quick', r => { const j = r.request().postDataJSON(); calls.push(['quick', j]); if ('muted' in j) { model.voice.muted = j.muted; model.voice.listening = !j.muted; model.voice.micLive = !j.muted } if ('paused' in j) model.voice.paused = j.paused; json(r, { ok: true, status: model.voice }) })
   await ctx.route(B + '/api/moments', r => model.features.moments ? json(r, model.moments) : json(r, {}, 404))
   await ctx.route(B + '/api/moments/clip', r => { calls.push(['clip', r.request().postDataJSON()]); json(r, model.clipOk ? { ok: true, item: { id: 'm1' } } : { ok: false, why: 'OBS is not connected.' }) })
@@ -114,23 +118,35 @@ try {
     ok(heard.includes('tq') && !heard.includes('esstate'), 'local: a Bridge whose account lacks Essentials passes game messages on but not Essentials ones'); ear.close() }
   await pg.goto(B + '/float'); await sleep(1500); tell()
   ok(await until(async () => (await names(pg)).includes('Welcome banner'), 5000), 'sim: all features: the bar adds what is pinned in Essentials')
+  { await pg.setViewportSize({ width: 330, height: 900 }); await pg.locator('#size').click()
+    await until(async () => /Game buttons/i.test(await pg.locator('#panel').innerText()) && await pg.locator('#vMic').count() === 1, 8000)
+    const txt = await pg.locator('#panel').innerText()
+    ok(/Game buttons/i.test(txt) && /Trivia: next question/.test(txt) && /Spin the wheel/.test(txt) && !/Hide all\s+Press/.test(txt), 'sim: the expanded panel lists the games\' main buttons (only tool actions)')
+    const c0 = calls.length; await pg.locator('[data-t="a:tool.trivia"]').click(); await sleep(400)
+    ok(calls.slice(c0).some(c => c[0] === 'act' && c[1] === 'tool.trivia' && c[3] === 'button'), 'sim: Press runs that game\'s shared action')
+    await pg.locator('[data-pin="a:tool.trivia"]').click()
+    ok(await until(async () => (await (await fetch(B + '/api/float/prefs')).json()).pins.includes('a:tool.trivia'), 4000), 'sim: a game button can be pinned to the small bar, and the pin is kept')
+    const sel = pg.locator('#vMic'); ok(await sel.count() === 1 && (await sel.locator('option').allInnerTexts()).join() === 'Shure MV7,USB Headset', 'sim: the LobbiVoice box offers the real microphones only (no computer-sound input)')
+    await sel.selectOption('usb2'); await sleep(500); ok(calls.some(c => c[0] === 'mic' && c[1] === 'usb2'), 'sim: choosing another microphone in Float sends it to the Bridge')
+    await pg.locator('[data-pin="a:tool.trivia"]').click(); await until(async () => !(await (await fetch(B + '/api/float/prefs')).json()).pins.includes('a:tool.trivia'), 4000)
+    await pg.setViewportSize({ width: 92, height: 560 }); await pg.evaluate(() => mode('compact')); await sleep(500) }
   let n = await names(pg)
   eq(n, ['Controls', 'Save Moment', 'Emergency mute', 'Pause voice', 'Hide all', 'Test', 'Welcome banner', 'x2'], 'sim: all features: the bar shows the pinned tools, then the Essentials pins (an element and an effect)')
   ok(await until(async () => (await pg.locator('#rdyC').textContent()) === 'Ready', 4000), 'sim: TikTok connected, source seen, recording ready, microphone live: the bar says Ready')
   await shot(pg, 'float-compact')
   // one click each
-  await pg.locator('.tool[data-t=moment]').click(); await sleep(300)
-  ok(calls.filter(c => c[0] === 'clip').length === 1 && /Saved/.test(await pg.locator('.tool[data-t=moment]').innerText()), 'sim: Save Moment: one click asks Moments for a clip once and says Saved')
-  await sleep(2400); model.clipOk = false; await pg.locator('.tool[data-t=moment]').click(); await sleep(300)
-  ok(/OBS is not connected/.test(await pg.locator('.tool[data-t=moment]').innerText()), 'sim: Save Moment with no recording: the reason shows on the button'); model.clipOk = true
-  await pg.locator('.tool[data-t=vmute]').click(); await sleep(400)
+  await pg.locator('#bar .tool[data-t=moment]').click(); await sleep(300)
+  ok(calls.filter(c => c[0] === 'clip').length === 1 && /Saved/.test(await pg.locator('#bar .tool[data-t=moment]').innerText()), 'sim: Save Moment: one click asks Moments for a clip once and says Saved')
+  await sleep(2400); model.clipOk = false; await pg.locator('#bar .tool[data-t=moment]').click(); await sleep(300)
+  ok(/OBS is not connected/.test(await pg.locator('#bar .tool[data-t=moment]').innerText()), 'sim: Save Moment with no recording: the reason shows on the button'); model.clipOk = true
+  await pg.locator('#bar .tool[data-t=vmute]').click(); await sleep(400)
   ok(JSON.stringify(calls.filter(c => c[0] === 'quick')) === JSON.stringify([['quick', { muted: true }]]) && (await names(pg)).includes('Unmute voice'), 'sim: Emergency mute: one click, no question asked, and the button becomes Unmute voice')
   ok(await until(async () => /^\d of 4$/.test(await pg.locator('#rdyC').textContent()), 4000), 'sim: muted: the readiness count drops (' + await pg.locator('#rdyC').textContent() + ')')
-  await pg.locator('.tool[data-t=vmute]').click(); await sleep(300); await pg.locator('.tool[data-t=vpause]').click(); await sleep(300)
+  await pg.locator('#bar .tool[data-t=vmute]').click(); await sleep(300); await pg.locator('#bar .tool[data-t=vpause]').click(); await sleep(300)
   ok(calls.filter(c => c[0] === 'quick').length === 3 && calls.at(-1)[1].paused === true && (await names(pg)).includes('Resume voice'), 'sim: Unmute, then Pause: each one click')
-  await pg.locator('.tool[data-t=vpause]').click(); await sleep(200)
-  await pg.locator('.tool[data-t="e:el1"]').click(); await pg.locator('.tool[data-t="f:fx1"]').click(); await pg.locator('.tool[data-t=hideall]').click(); await sleep(400)
-  const acts = calls.filter(c => c[0] === 'act').map(c => [c[1], c[2], c[3]])
+  await pg.locator('#bar .tool[data-t=vpause]').click(); await sleep(200)
+  await pg.locator('#bar .tool[data-t="e:el1"]').click(); await pg.locator('#bar .tool[data-t="f:fx1"]').click(); await pg.locator('#bar .tool[data-t=hideall]').click(); await sleep(400)
+  const acts = calls.filter(c => c[0] === 'act' && !/^tool\./.test(c[1])).map(c => [c[1], c[2], c[3]])   // (the game button pressed earlier is checked above)
   eq(acts, [['es.toggle', { id: 'el1' }, 'button'], ['es.fx', { id: 'fx1' }, 'button'], ['es.hideall', { on: true }, 'button']], 'sim: an Essentials element, an effect and Hide all each run as a shared action from one click')
   tell(); ok(await until(async () => (await names(pg)).includes('Restore all'), 3000), 'sim: after Hide all the same button offers Restore all (its undo)')
   // the panel

@@ -26,4 +26,13 @@ r = await fetch(B + '/m/0123456789abcdef.png'); ok(r.status === 404, 'unknown fi
 await fetch(B + '/api/school', { method: 'POST', body: JSON.stringify({ done: { dice: 2 }, seen: { dice: 100 } }) })
 r = await fetch(B + '/api/school', { method: 'POST', body: JSON.stringify({ done: { dice: 1, 'bad key!': 3 }, seen: { dice: 50 } }) }); j = await r.json()
 ok(j.done.dice === 2 && j.seen.dice === 100 && !('bad key!' in j.done), 'lesson progress never goes backwards and odd keys are dropped')
+// nothing is ever deleted by itself: a library that would go over its limit refuses the new file and says why
+{ const M = await import('../media.mjs'), H2 = fs.mkdtempSync(path.join(os.tmpdir(), 'llmedia-full-')), L = M.makeMedia({ HOME: H2, total: 13 * 1024 * 1024 })
+  const png = n => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(n)])
+  const big = 1024 * 1024 - 8, firsts = []
+  for (let i = 0; i < 13; i++) { const r = L.add(png(big), 'big' + i, 'image/png'); if (r.id) firsts.push(r.id) }
+  const before = L.list().length, r1 = L.add(png(big), 'one more', 'image/png'), after = L.list().map(i => i.id)
+  ok(before === 13 && r1.full === true && /full/.test(r1.error) && after.length === 13 && firsts.every(id => after.includes(id)), 'a full library refuses a new file with a reason and deletes nothing that was there')
+  ok(L.room().warn === true && L.room().used > 0.8 * L.room().limit, 'the library reports how much it holds and warns past 80 percent')
+  fs.rmSync(H2, { recursive: true, force: true }) }
 srv.close(); T.done(); process.exit(T.fail ? 1 : 0)
