@@ -405,6 +405,17 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
     a => es('flash', { text: String(a.text || '').slice(0, 40), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: ['letters', 'celebrate', 'power', 'panel'].includes(a.style) ? a.style : 'power', size: Math.max(.4, Math.min(2, +a.size || 1)), sound: String(a.sound || '').replace(/[^a-z0-9]/g, '').slice(0, 20) }))
   // a saved Essentials effect (its own words, look, spot, size, length and sound), by id or by its name
   ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
+  // the newer Essential tools: clocks, intermission, announcements, slideshow and sound. id is the element's name (or
+  // left out: the timers on stream, the first intermission, every slideshow or announcement that is showing).
+  ACT.register('es.timer.start', { name: 'Start a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tStart', { id: sid(a.id) }))
+  ACT.register('es.timer.pause', { name: 'Pause a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tPause', { id: sid(a.id) }))
+  ACT.register('es.timer.reset', { name: 'Reset a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tReset', { id: sid(a.id) }))
+  ACT.register('es.intermission', { name: 'Intermission on or off (again switches it back)', group: 'Essentials', visual: true, cooldown: 1000, args: { on: 'boolean', id: 'element' } }, a => es('inter', Object.assign({ id: sid(a.id) }, typeof a.on === 'boolean' ? { on: a.on } : {})))
+  ACT.register('es.announce.next', { name: 'Next announcement', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('aNext', { id: sid(a.id) }))
+  ACT.register('es.slides.next', { name: 'Next slide', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('sNext', { id: sid(a.id) }))
+  ACT.register('es.slides.prev', { name: 'Previous slide', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('sPrev', { id: sid(a.id) }))
+  ACT.register('es.sound.play', { name: 'Play a sound or video element', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => sid(a.id) ? es('vPlay', { id: sid(a.id) }) : false)
+  ACT.register('es.sound.stop', { name: 'Stop a sound or video element', group: 'Essentials', visual: true, cooldown: 300, args: { id: 'element' } }, a => sid(a.id) ? es('vStop', { id: sid(a.id) }) : false)
   ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => MOMENTS.press('Moment'))   // remembered for later when the source cuts after the LIVE
   // replay a saved clip on stream through the Essentials Video element (it shows itself while the clip plays and takes
   // itself off when it ends, as that element is set up); needs Essentials as well as Moments
