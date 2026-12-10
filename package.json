@@ -1,7 +1,7 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.3.5",
+  "version": "3.3.6",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
@@ -17,6 +17,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "electron-updater": "^6.3.9",
     "ffmpeg-static": "^5.3.0",
+    "sherpa-onnx-node": "2.0.3",
     "tiktok-live-connector": "^2.5.0",
     "ws": "^8.23.1"
   },
@@ -45,7 +46,10 @@
       "package.json",
       "live.mjs",
       "track.mjs",
-      "giftTarget.mjs"
+      "giftTarget.mjs",
+      "voice.mjs",
+      "voice-engine.cjs",
+      "voice-kws-en/**"
     ],
     "directories": {
       "buildResources": "build"
@@ -73,7 +77,7 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSDownloadsFolderUsageDescription": "LiveLobbi Bridge puts the installer you downloaded in the Trash after an update, so it does not pile up.",
-        "NSMicrophoneUsageDescription": "LiveLobbi uses your microphone so your voice can be the noise in LobbiArcade games like Chase and Last Light."
+        "NSMicrophoneUsageDescription": "LiveLobbi uses your microphone for LobbiVoice commands in your own voice, and so your voice can be the noise in LobbiArcade games like Chase and Last Light."
       }
     },
     "dmg": {
@@ -127,7 +131,10 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**"
+      "node_modules/ffmpeg-static/**",
+      "node_modules/sherpa-onnx-*/**",
+      "voice-engine.cjs",
+      "voice-kws-en/**"
     ]
   },
   "macSigned": false
