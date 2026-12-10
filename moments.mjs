@@ -74,7 +74,9 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     items.unshift(it); items.sort((a, b) => b.at - a.at); prune(); save(); send({ type: 'moment', item: pub(it) }); return pub(it)
   }
   // cut [ss, ss+dur] out of a file without re-encoding. The cut starts on the keyframe at or before ss, so nothing asked for is lost.
-  async function cut(src, ss, dur, file) { const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-ss', Math.max(0, ss).toFixed(2), '-i', src, '-t', Math.max(1, dur).toFixed(2), '-c', 'copy', '-movflags', '+faststart', path.join(DIR, file)]); return r.code === 0 }
+  let working = 0
+  async function cut(src, ss, dur, file) { working++; try { return await cut0(src, ss, dur, file) } finally { working-- } }
+  async function cut0(src, ss, dur, file) { const r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-ss', Math.max(0, ss).toFixed(2), '-i', src, '-t', Math.max(1, dur).toFixed(2), '-c', 'copy', '-movflags', '+faststart', path.join(DIR, file)]); return r.code === 0 }
 
   // ---- the session log: every moment window of every LIVE, with or without video ----
   const SESF = path.join(DIR, 'sessions.json'); let SES = {}
@@ -136,6 +138,31 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     return finish(f, label, why, who, 'folder', { at: to })
   }
   // ---- import: cut the remembered moments of one LIVE out of a recording the creator hands over ----
+  // when did a recording start? A local recording ends when its file was last written; a downloaded replay does not,
+  // so it is taken to start when the LIVE started.
+  function guessStart(st, p, S, o = {}) {
+    const ref = S.liveStart || S.since, byFile = st.mtimeMs - p.dur * 1000
+    if (Number(o.start) > 0) return { t0: Number(o.start), by: 'you' }
+    const useFile = !o.fromLive && Math.abs(byFile - ref) < 20 * 60000 && S.marks.length && byFile < (S.marks[0].from + 60000)
+    return { t0: useFile ? byFile : ref, by: useFile ? 'file' : 'live' }
+  }
+  // what a chosen recording is and where the remembered moments fall in it (for the alignment timeline; cuts nothing)
+  async function lookAt(file, sidX) {
+    let st; try { st = fs.statSync(file) } catch { return { ok: false, why: 'That file was not found.' } }
+    if (!st.isFile() || !VID.test(file)) return { ok: false, why: 'Choose a video file (MP4, MOV, MKV, FLV or TS).' }
+    const S = SES[sidX || sid]; if (!S) return { ok: false, why: 'That LIVE was not found.' }
+    const p = await probe(file); if (!p || !p.dur) return { ok: false, why: 'That file could not be read as a video.' }
+    const g = guessStart(st, p, S)
+    return { ok: true, name: path.basename(file), dur: p.dur, w: p.w, h: p.h, fps: p.fps, t0: g.t0, by: g.by, liveStart: S.liveStart || S.since, marks: S.marks.map(m => ({ id: m.id, from: m.from, to: m.to, label: m.label, why: m.why, has: !!(m.clip && items.some(i => i.id === m.clip)) })) }
+  }
+  // folders on this computer that already hold recent recordings (the usual video folders and LIVE Studio or OBS folders in them)
+  function detectFolders() {
+    const os = process.env.USERPROFILE || process.env.HOME || '', out = []
+    const roots = ['Videos', 'Movies', 'Documents', 'Desktop'].map(d => path.join(os, d)), cand = []
+    for (const r of roots) { cand.push(r); try { for (const d of fs.readdirSync(r, { withFileTypes: true })) if (d.isDirectory() && /tiktok|live ?studio|obs|record|capture|stream/i.test(d.name)) cand.push(path.join(r, d.name)) } catch {} }
+    for (const d of cand) { try { const vids = fs.readdirSync(d).filter(n => VID.test(n)).map(n => { try { return fs.statSync(path.join(d, n)).mtimeMs } catch { return 0 } }).filter(t => Date.now() - t < 45 * 864e5); if (vids.length) out.push({ path: d, n: vids.length, last: Math.max(...vids) }) } catch {} }
+    return out.sort((a, b) => b.last - a.last).slice(0, 6)
+  }
   async function importFile(file, sidX, o = {}) {
     if (!ffmpeg) return { ok: false, why: 'This computer cannot cut clips.' }
     let st; try { st = fs.statSync(file) } catch { return { ok: false, why: 'That file was not found.' } }
@@ -144,9 +171,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const p = await probe(file); if (!p || !p.dur) return { ok: false, why: 'That file could not be read as a video.' }
     // when did this recording start? A local recording ends when the file was last written; a downloaded replay does
     // not, so it is taken to start when the LIVE started. The creator can nudge it either way.
-    const ref = S.liveStart || S.since, byFile = st.mtimeMs - p.dur * 1000
-    const useFile = !o.fromLive && Math.abs(byFile - ref) < 20 * 60000 && byFile < (S.marks[0].from + 60000)
-    const t0 = (Number(o.start) > 0 ? Number(o.start) : useFile ? byFile : ref) + (Number(o.offset) || 0) * 1000
+    const gs = guessStart(st, p, S, o), useFile = gs.by === 'file', t0 = gs.t0 + (Number(o.offset) || 0) * 1000
     // clips made from an earlier import of this LIVE are replaced; clips recorded live are kept
     const redo = S.marks.filter(m => { const it = m.clip && items.find(i => i.id === m.clip); if (it && it.src !== 'import') return false; if (it) { items.splice(items.indexOf(it), 1); try { fs.unlinkSync(path.join(DIR, it.file)) } catch {} m.clip = '' } return true })
     const r = await extractMarks(file, t0, redo, 'import', S); save()
@@ -309,7 +334,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const p = url.pathname
     const m = p.match(/^\/mo\/([A-Za-z0-9_-]{8,400})\.mp4$/); if (m) { serve(m[1], req, res); return true }
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
-    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, source: C.src === 'folder' ? { kind: 'folder', state: FOLD.state, msg: FOLD.msg, file: FOLD.file ? path.basename(FOLD.file) : '' } : { kind: C.src }, canPick: !!(desk() && desk().pickRecording), sessions: Object.values(SES).sort((a, b) => b.since - a.since).slice(0, 15).map(S => ({ sid: S.sid, since: S.liveStart || S.since, marks: S.marks.length, pending: pendingOf(S).length })), pending: pendingOf(SES[url.searchParams.get('live') || sid]).map(m => ({ id: m.id, from: m.from, to: m.to, why: m.why, label: m.label, who: (m.who || []).map(w => ({ id: w.id, name: w.name, coins: w.coins })) })), folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
+    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, source: C.src === 'folder' ? { kind: 'folder', state: FOLD.state, msg: FOLD.msg, file: FOLD.file ? path.basename(FOLD.file) : '' } : { kind: C.src }, canPick: !!(desk() && desk().pickRecording), working, lastClipAt: items[0] ? items[0].at : 0, sessions: Object.values(SES).sort((a, b) => b.since - a.since).slice(0, 15).map(S => ({ sid: S.sid, since: S.liveStart || S.since, marks: S.marks.length, pending: pendingOf(S).length, clips: items.filter(i => i.live === S.sid).length, top: (S.sid === sid && Object.keys(coins).length ? topNow() : S.top || []).slice(0, 3).map(t => ({ name: t.name, coins: t.coins })) })), pending: pendingOf(SES[url.searchParams.get('live') || sid]).map(m => ({ id: m.id, from: m.from, to: m.to, why: m.why, label: m.label, who: (m.who || []).map(w => ({ id: w.id, name: w.name, coins: w.coins })) })), folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
     if (!p.startsWith('/api/moments/') || req.method !== 'POST') return false
     let body = ''; req.on('data', d => { body += d; if (body.length > 4000) req.destroy() })
     req.on('end', async () => {
@@ -337,6 +362,8 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
         return json({ error: 'unknown' }, 404)
       }
       if (p === '/api/moments/import') return json(await importFile(String(j.path || ''), j.live ? String(j.live) : '', { offset: j.offset, start: j.start, fromLive: !!j.fromLive }))
+      if (p === '/api/moments/look') return json(await lookAt(String(j.path || ''), j.live ? String(j.live) : ''))
+      if (p === '/api/moments/detect') return json({ ok: true, folders: detectFolders() })
       if (p === '/api/moments/pick') {   // the app's own file or folder chooser; in a browser the path is typed instead
         const d = desk(); try { if (j.what === 'folder' && d && d.pickFolder) return json({ ok: true, path: (await d.pickFolder()) || '' }); if (d && d.pickRecording) return json({ ok: true, path: (await d.pickRecording()) || '' }) } catch {}
         return json({ ok: false, why: 'Type or paste the path here.' })

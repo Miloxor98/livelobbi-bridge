@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>pretend LIVE</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}#v{position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover}
+#gift{position:fixed;left:50%;top:38%;width:46vw;height:46vw;margin-left:-23vw;border-radius:50%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.95),rgba(255,120,200,.85) 40%,rgba(255,60,160,0) 70%);opacity:0;transform:scale(.2)}
+#gift.go{animation:g 2.4s ease-out}@keyframes g{0%{opacity:0;transform:scale(.2) rotate(0)}20%{opacity:1;transform:scale(1.1) rotate(40deg)}80%{opacity:1;transform:scale(1) rotate(320deg)}100%{opacity:0;transform:scale(1.6) rotate(360deg)}}
+#t{position:fixed;left:8px;top:8px;font:700 28px monospace;color:#fff;background:#000}</style>
+<video id="v" src="live.webm" autoplay loop></video><div id="gift"></div><div id="t"></div>
+<script>
+// a "gift" every 5 s: a transparent animation over the video plus its own sound, like a viewer app draws it
+const ac = new AudioContext(), g = document.getElementById('gift'); window.GIFTS = []
+setInterval(() => { g.classList.remove('go'); void g.offsetWidth; g.classList.add('go'); window.GIFTS.push(Date.now()); const o = ac.createOscillator(), a = ac.createGain(); o.frequency.value = 880; a.gain.value = .4; o.connect(a).connect(ac.destination); o.start(); o.stop(ac.currentTime + .5) }, 5000)
+setInterval(() => { document.getElementById('t').textContent = (performance.now() / 1000).toFixed(2) }, 33)
+</script>
