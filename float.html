@@ -238,4 +238,5 @@ function connect() {
 get('/api/float/prefs').then(function (p) { if (p && p.v) { for (var k in P) if (k in p) P[k] = p[k]; if (!Array.isArray(P.pins)) P.pins = [] } desk('/api/float', { mode: P.mode, top: P.top }); paint(); poll().then(function () { pollVoice(); pollMoments(); connect() }) })
 setInterval(poll, 2500); setInterval(pollVoice, 1500); setInterval(pollMoments, 5000); setInterval(hello, 15000)
 window.FLOAT = { prefs: function () { return P }, checks: checks }
-</script></body></html>
+</script>
+<script src="/assets/school-tools.js?v=1" data-lesson="float"></script></body></html>
