@@ -48,14 +48,16 @@ const LIST = [
   ['game overlay (Trivia)', S + '/play/trivia/?u=miloxor'], ['Battle Tools', S + '/play/battle/?u=miloxor'], ['Battle Scoreboard', S + '/play/scoreboard/?u=miloxor'],
   ['Stream Overlays', S + '/play/overlays/?u=miloxor'], ['Song Requests', S + '/play/songs/?u=miloxor'], ['TextHooks', S + '/play/texthooks/?u=miloxor'], ['Chat Voices', S + '/play/tts/?u=miloxor'],
   ['one-source LIVE page', S + '/play/live/?u=miloxor'], ['Overlay FX', S + '/play/fx/?u=miloxor'], ['Overlay FX phone buttons', S + '/play/fx/control.html?u=miloxor'],
-  ['LobbiArcade', S + '/arcade/?u=miloxor'], ['LobbiArcade stream page', S + '/arcade/live/?u=miloxor'],
+  ['LobbiArcade stream page', S + '/arcade/live/?u=miloxor'],
   ['Control Center (served by the Bridge)', B + '/control'],
 ]
 for (const [name, url] of LIST) await open(name, url)
 // LobbiView is team-only now: with the team's @ in the link but no founder-linked computer it must stay closed
 await open('LobbiView (team-only)', S + '/lobbiview/?u=miloxor')
+await open('LobbiArcade (team-only)', S + '/arcade/?u=miloxor')
 await sleep(3500)
 ok(/dev-only\.html/.test(pages['LobbiView (team-only)'].page.url()) && pages['LobbiView (team-only)'].st.ws.length === 0 && pages['LobbiView (team-only)'].st.errors.length === 0, 'LobbiView: the team @ in the link opens nothing without the founder entitlement (no connection, no errors)')
+ok(await pages['LobbiArcade (team-only)'].page.evaluate(() => getComputedStyle(document.getElementById('gate')).display !== 'none') && pages['LobbiArcade (team-only)'].st.ws.length === 0 && pages['LobbiArcade (team-only)'].st.errors.length === 0, 'LobbiArcade controls: the team @ in the link shows the closed notice without the entitlement (no connection, no errors)')
 for (const [name] of LIST) { const st = pages[name].st
   ok(st.ws.some(u => /^ws:\/\/localhost:8787/.test(u)) && st.frames.some(f => f.type === 'hello'), `${name}: connects to the Bridge on this computer` + (st.ws.length ? '' : ' (no connection opened)'))
   ok(st.errors.length === 0, `${name}: no script errors` + (st.errors.length ? ': ' + st.errors[0] : '')) }

@@ -49,9 +49,10 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   const OBS = makeObsReplay({ onState: st => send({ type: 'momentsState', on: st.state === 'ready', obs: st }) })
   try { OBS.configure(JSON.parse(fs.readFileSync(OBSF, 'utf8'))) } catch {}
   const saveObs = o => { try { let cur = {}; try { cur = JSON.parse(fs.readFileSync(OBSF, 'utf8')) } catch {} const nx = { ...cur, ...o }; fs.writeFileSync(OBSF, JSON.stringify(nx), { mode: 0o600 }); try { fs.chmodSync(OBSF, 0o600) } catch {} } catch {} }
-  const obsWanted = () => C.on && C.src === 'obs'
+  let held = false   // access to Moments was taken away while running: everything stops until it is given back
+  const obsWanted = () => !held && C.on && C.src === 'obs'
   const syncObs = () => { if (obsWanted()) OBS.start(); else OBS.stop() }
-  const active = () => !!proc || (obsWanted() && OBS.ready()) || (C.on && C.src === 'folder' && FOLD.state === 'recording')
+  const active = () => !!proc || (obsWanted() && OBS.ready()) || (!held && C.on && C.src === 'folder' && FOLD.state === 'recording')
   const VID = /\.(mkv|mp4|mov|flv|ts|m4v)$/i
   const run = args => new Promise(res => { let e = '', q; try { q = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] }) } catch { return res({ code: 1, err: '' }) } q.stderr.on('data', d => { e = (e + d).slice(-8000) }); q.on('close', c => res({ code: c, err: e })); q.on('error', () => res({ code: 1, err: e })) })
   // what a video file really is: length, picture size, frame rate (read from ffmpeg's own report)
@@ -108,7 +109,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   async function scanFolder() {
     if (foldBusy) return; foldBusy = true
     try {
-      if (!(C.on && C.src === 'folder')) { FOLD.file = ''; return setFold('off') }
+      if (!(!held && C.on && C.src === 'folder')) { FOLD.file = ''; return setFold('off') }
       let names; try { names = fs.readdirSync(C.folder || path.sep + 'nope') } catch { return setFold('nofolder', C.folder ? 'That folder was not found.' : 'Choose the folder your recordings are saved in.') }
       const now = Date.now(), vids = names.filter(n => VID.test(n)).map(n => { try { const f = path.join(C.folder, n), st = fs.statSync(f); return st.isFile() ? { f, st } : null } catch { return null } }).filter(Boolean).sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)
       const top = vids[0], growing = top && now - top.st.mtimeMs < Math.max(20000, pollMs * 3)
@@ -128,7 +129,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     if (!all.length || !fs.existsSync(f)) return
     for (const S of new Set(all.map(x => x[0]))) await extractMarks(f, t0, all.filter(x => x[0] === S).map(x => x[1]), 'folder', S)
   }
-  const syncFold = () => { clearInterval(foldT); foldT = null; if (C.on && C.src === 'folder') { foldT = setInterval(scanFolder, pollMs); if (foldT.unref) foldT.unref() } scanFolder() }
+  const syncFold = () => { clearInterval(foldT); foldT = null; if (!held && C.on && C.src === 'folder') { foldT = setInterval(scanFolder, pollMs); if (foldT.unref) foldT.unref() } scanFolder() }
   async function clipFolder(label, sec, why, range, who) {
     lastWhy = ''
     if (FOLD.state !== 'recording' || !FOLD.file) { lastWhy = FOLD.msg || 'No recording is running in that folder.'; return null }
@@ -200,7 +201,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // range: { from, to } in ms (an event window); otherwise the last `sec` seconds. who: the supporters in it.
   function clip(label = 'Moment', sec = C.sec, why = 'button', range = null, who = null, parts = null) {
     if (!proc && obsWanted()) return clipObs(label, sec, why, range, who, parts)
-    if (!proc && C.on && C.src === 'folder') return clipFolder(label, sec, why, range, who)
+    if (!proc && !held && C.on && C.src === 'folder') return clipFolder(label, sec, why, range, who)
     return new Promise(resolve => {
       if (!ffmpeg) return resolve(null)
       if (!range && Date.now() - lastClip < 3000) return resolve(null)   // two button presses at once make one clip
@@ -378,8 +379,11 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     return true
   }
   // called by the Bridge when the room connects (with TikTok's room info) and when the LIVE ends
-  function live(roomInfo) { syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.liveStart) { S.liveStart = ct > 1e9 ? ct * 1000 : Date.now(); saveSes() } } catch {} if (!C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
+  function live(roomInfo) { syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.liveStart) { S.liveStart = ct > 1e9 ? ct * 1000 : Date.now(); saveSes() } } catch {} if (held || !C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
     const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
   syncObs(); syncFold()
-  return { route, onEvent, live, start, stop, clip, mvps, compile, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  // stop every kind of recording and watching at once (used when the account loses access); resume puts back what the settings ask for
+  const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); syncObs(); syncFold(); saveSes() }
+  const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
+  return { suspend, resume, held: () => held, working: () => !held && !!C.on, route, onEvent, live, start, stop, clip, mvps, compile, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }

@@ -11,9 +11,10 @@ const require = createRequire(import.meta.url)
 let FFMPEG = null
 try { FFMPEG = require('ffmpeg-static'); if (FFMPEG) FFMPEG = FFMPEG.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep) } catch {}
 
-export const DEVS = ['miloxor']
+// Who may use Overlay FX is decided by the Bridge's feature table (the linked account's entitlement), passed in as
+// `allowed`. The @ typed into the app is not part of it.
 
-export function makeFx({ HOME, send, getUser }) {
+export function makeFx({ HOME, send, getUser, allowed = () => false }) {
   const DIR = path.join(HOME, 'overlays'); fs.mkdirSync(DIR, { recursive: true })
   const LIB = path.join(DIR, 'library.json')
   let lib = { items: [] }
@@ -24,7 +25,7 @@ export function makeFx({ HOME, send, getUser }) {
   const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
   const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
-  const isDev = () => DEVS.includes(String(getUser() || '').toLowerCase())
+  const isDev = () => { try { return !!allowed() } catch { return false } }
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
   let learn = false, learnN = 0, soundBlocked = false
@@ -146,7 +147,7 @@ export function makeFx({ HOME, send, getUser }) {
   }
   setTimeout(() => { send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
   setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
-  return { route, onDecoded, pub, isDev, STUDIO }
+  return { route, onDecoded, pub, isDev, STUDIO, follow: () => { syncSound(); syncKeys() } }
 }
 
 // ---------- the Studio page (opens in its own Bridge window) ----------

@@ -54,11 +54,17 @@ const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
+let teamSeen = null; const TEAM_GRACE = Number(process.env.LL_TEAM_GRACE) || 15 * 60000
 const teamFor = f => {
   try {
     const a = ACCESS.v
     if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
-    if (!a || !a.ok || a.cached) return false   // an answer kept on disk from earlier is never enough for team-only features
+    // A fresh answer from the server decides. If LiveLobbi cannot be asked for a moment (a network blip, or the server
+    // saying "slow down"), the last answer it gave during this run still counts for a short while, so a recording or
+    // listening session does not drop mid-LIVE. An answer kept on disk from an earlier run never counts.
+    const use = a && a.ok && !a.cached ? a : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null)
+    if (!use) return false
+    return use.founder === true || (Array.isArray(use.early) ? use.early : []).some(e => e === 'dev' || (!!f && e === f))
     const early = Array.isArray(a.early) ? a.early : []
     return a.founder === true || early.includes('dev') || (!!f && early.includes(f))
   } catch { return false }
@@ -189,7 +195,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -346,7 +352,17 @@ const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
 const send = ev => { fan(ev); cloudSend(ev) }
-const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
+// Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
+// Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
+// Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
+// open to everyone are never touched.
+let featWas = {}
+const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
+  for (const f of ['moments', 'voice', 'fx']) { if (now[f] === featWas[f]) continue
+    try { if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
+  featWas = now }
+setInterval(followAccess, Number(process.env.LL_FEATURE_TICK) || 3000).unref?.()
+const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx') })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
 LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT })
 // actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
@@ -391,7 +407,7 @@ const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken(
 const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = +process.env.LL_ACCESS_GRACE || 12 * 3600000, ACC_TTL = +process.env.LL_ACCESS_TTL || 300000
 let ACCESS = { at: 0, v: null }
 let accKept = (() => { try { const k = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); return k && k.v && k.v.ok && k.owner ? k : null } catch { return null } })()
-const forgetAccess = () => { ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
+const forgetAccess = () => { teamSeen = null; ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
 const access = async () => {
   if (Date.now() - ACCESS.at < ACC_TTL && ACCESS.v) return ACCESS.v
   const owner = TRACK ? (TRACK.status().linked ? TRACK.status().handle + '|' + TRACK.status().install : '') : ''
@@ -401,6 +417,7 @@ const access = async () => {
   if (reached) {
     if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { fs.writeFileSync(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
     ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }
+    teamSeen = v && v.ok ? { at: Date.now(), v } : null   // what the server itself last said, this run only
   } else if (accKept && accKept.owner === owner && Date.now() - accKept.t < ACC_GRACE) ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ...accKept.v, cached: true } }   // try LiveLobbi again in a minute
   else ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ok: false, offline: true } }
   return ACCESS.v

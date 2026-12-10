@@ -15,7 +15,9 @@ export const FEATURES = {
   playground: 'dev',   // Playground practice room
   school: 'dev',       // LobbiSchool lessons and onboarding walkthrough
   sync: 'dev',         // LobbiSync settings store
-  census: 'dev'        // message census for verification
+  census: 'dev',       // message census for verification
+  fx: 'dev',           // Overlay FX studio and playback (was unlocked by the typed @ before)
+  arcade: 'dev'        // LobbiArcade (was unlocked by the typed @ before)
 }
 export function makeFeatures({ isDev = () => false, table = FEATURES } = {}) {
   const can = f => table[f] === 'public' || (table[f] === 'dev' && !!isDev(f))

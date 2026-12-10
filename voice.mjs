@@ -279,7 +279,9 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
     act.register('voice.ptt', { name: 'Push to talk (hold to speak a command)', group: 'LobbiVoice', cooldown: 0 }, a => { quick({ ptt: true, ms: a && a.ms }) })
   }
   if (C.on) setTimeout(() => { if (allowed()) { start(); earWindow() } }, 1500).unref?.()
-  return { route, onEar, hold, status, state: pub, setConfig, command, enroll, quick, download, stop, _heard: heard, _engine: () => child, _labels: () => labelOf, _flush: flush, _ready: () => ready }
+  // follow the account's access while running: listening stops at once when it is taken away and comes back when it returns
+  const follow = () => { if (C.on && allowed()) { if (!child) start() } else if (child) stop(); earWindow() }
+  return { follow, route, onEar, hold, status, state: pub, setConfig, command, enroll, quick, download, stop, _heard: heard, _engine: () => child, _labels: () => labelOf, _flush: flush, _ready: () => ready }
 }
 
 // the hidden microphone page: reads only the microphone the creator picked and sends 16 kHz sound to the Bridge on

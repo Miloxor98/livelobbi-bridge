@@ -145,11 +145,12 @@ try {
     ok(!!fr, 'local: LobbiArcade: the picked game\'s page is loaded inside the stream page')
     await shot(arc.page, 'arcade_uphill'); await arc.page.close()
   }
-  await check('LobbiArcade controls', `${S}/arcade/?u=miloxor`, async page => {
-    // the stream page answers (as it does when it is open): the controls show it is connected
-    await P.send({ type: 'arcadestate', game: '', maps: {}, paused: false, vol: 70, strip: 'bottom' })
-    return !!(await until(async () => /Browser source is open/.test(await page.textContent('#stat')) && /\bon\b/.test(await page.getAttribute('#dot', 'class')), 4000)) || 'the controls did not notice the stream page'
-  }).then(r => r.page.close())
+  // LobbiArcade's controls are team-only: for this unlinked account they show the closed notice and open no connection
+  // (they are opened as the founder in test/browser-team.mjs)
+  { const pg = await ctx.newPage(), socks = [], errs = []; pg.on('websocket', w => socks.push(w.url())); pg.on('pageerror', e => errs.push(String(e)))
+    await pg.goto(`${S}/arcade/?u=miloxor`).catch(() => {}); await sleep(1500)
+    ok(await pg.evaluate(() => getComputedStyle(document.getElementById('gate')).display !== 'none') && !socks.length && !errs.length, 'local: LobbiArcade controls: team-only, closed notice without the entitlement' + (errs[0] ? ': ' + errs[0] : ''))
+    await pg.close() }
 } catch (e) { ok(false, 'local: the suite stopped early: ' + String(e.message).split('\n')[0] + ' (' + (String(e.stack).match(/browser-games.mjs:(\d+)/) || [])[1] + ')') }
 ok(!ctx.blocked.some(u => /towipxebbouslkhygfvb/.test(u)), 'local: nothing tried to reach the production server (' + ctx.blocked.length + ' outside requests were refused: ' + [...new Set(ctx.blocked.map(u => new URL(u).host))].join(', ') + ')')
 const { fail } = T.done(); await browser.close().catch(() => {}); await x.close().catch(() => {}); cleanup(); process.exit(fail ? 1 : 0)

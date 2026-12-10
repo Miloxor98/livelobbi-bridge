@@ -132,4 +132,17 @@ if (!native || !fs.existsSync(model)) { console.log('  (skipped: engine tests ne
   console.log('  measured: phrases caught ' + heardN + '/' + saidN + (missed.length ? ' (missed: ' + missed.join(', ') + ')' : '') + ', false triggers ' + falseN + ', listening cost ' + pct.toFixed(1) + '% of one core')
   V.setConfig({ on: false }); await new Promise(r => setTimeout(r, 1200)); ok(!V._engine(), 'switched off: the engine process is gone')
 }
+// access taken away while listening: the engine stops by itself and comes back when access returns
+{
+  let allow = true; const H3 = fs.mkdtempSync(path.join(os.tmpdir(), 'llvoice3-')), wait = ms => new Promise(r => setTimeout(r, ms))
+  const act = makeActions({ now: () => clock }), V = makeVoice({ allowed: () => allow, HOME: H3, act, now: () => clock, modelsDir: process.env.LL_VOICE_MODELS || path.join(H3, 'none') })
+  allow = false; V.setConfig({ on: true }); await wait(600)
+  ok(!V._engine(), 'no access: turning LobbiVoice on starts nothing')
+  if (process.env.LL_VOICE_MODELS) {
+    allow = true; V.follow(); await wait(1500); ok(!!V._engine(), 'access given: it starts listening')
+    allow = false; V.follow(); await wait(1300); ok(!V._engine(), 'access taken away while listening: the engine process is gone')
+    allow = true; V.follow(); await wait(1500); ok(!!V._engine(), 'access back: listening again with the same settings')
+  }
+  V.setConfig({ on: false }); await wait(1200)
+}
 T.done(); process.exit(T.fail ? 1 : 0)
