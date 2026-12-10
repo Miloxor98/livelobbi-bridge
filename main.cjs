@@ -89,28 +89,53 @@ function openLobbiView(user) {
   lv.loadURL('http://localhost:' + port + '/lobbiview/?u=' + encodeURIComponent(String(user).replace(/^@/, '')))
 }
 
-// ---------- float mode: a small always-on-top bar with the buttons you use most ----------
-let flt = null
+// ---------- Float: a small always-on-top window with the controls used most during a LIVE ----------
+// Two sizes (the bar and the panel). Where it sits is remembered for each screen and each size; the sums are in
+// float-win.cjs (no Electron in them, so they are tested). This part only talks to Electron.
+const FW = require('./float-win.cjs')
+let flt = null, fltMode = 'compact', fltTop = true
 const FLTF = () => path.join(app.getPath('userData'), 'float-window.json')
+const fltScreens = () => { const { screen } = require('electron'); return { all: screen.getAllDisplays().map(d => ({ id: d.id, workArea: d.workArea })), primary: screen.getPrimaryDisplay().id } }
+const fltRead = () => { let o = null; try { o = JSON.parse(fs.readFileSync(FLTF(), 'utf8')) } catch {} return FW.upgrade(o, fltScreens().all) }
+const fltWrite = o => { try { fs.writeFileSync(FLTF(), JSON.stringify(o)) } catch {} }
+// note where the window is now (called a moment after it stops moving or changing size)
+function fltKeep() { try { if (!flt || flt.isDestroyed()) return; const o = FW.remember(fltRead(), flt.getBounds(), fltScreens().all, fltMode); o.on = floatOn; fltWrite(o) } catch {} }
+function fltLimits() { const s = FW.SIZE[fltMode]; flt.setMinimumSize(s.minW, s.minH); flt.setMaximumSize(s.maxW, s.maxH) }
 function openFloat() {
   floatOn = true; saveFloat()
   if (win && !win.isDestroyed()) win.hide()
   if (flt && !flt.isDestroyed()) { flt.show(); flt.focus(); return }
   if (!port) return
-  let b = { width: 84, height: 450 }; try { b = safeBounds({ ...JSON.parse(fs.readFileSync(FLTF(), 'utf8')), width: 84, height: 450 }, require('electron').screen.getAllDisplays(), b, { width: 84, height: 450 }) } catch {}   // not on a screen any more: the usual place
-  flt = new BrowserWindow({ ...b, width: 84, height: 450, frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
-    title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
-  flt.setAlwaysOnTop(true, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  const saved = fltRead(), sc = fltScreens(); fltMode = FW.modeOf(saved.mode)
+  const b = FW.place(saved, sc.all, fltMode, sc.primary)
+  flt = new BrowserWindow({ x: b.x, y: b.y, width: b.width, height: b.height, frame: false, transparent: true, resizable: true, alwaysOnTop: fltTop, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
+    title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
+  fltLimits(); setFloatTop(fltTop)
   flt.webContents.setUserAgent(flt.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   flt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  const keep = () => { try { if (!flt.isDestroyed()) { const [x, y] = flt.getPosition(); fs.writeFileSync(FLTF(), JSON.stringify({ x, y, on: floatOn })) } } catch {} }
-  flt.on('moved', keep); flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
+  flt.webContents.on('will-navigate', e => e.preventDefault())
+  let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(fltKeep, 350) }
+  flt.on('move', soon); flt.on('moved', soon); flt.on('resize', soon)
+  flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
   flt.loadURL('http://localhost:' + port + '/float')
   if (win && !win.isDestroyed()) win.hide()
 }
+// the page asked for the other size: remember this one's place, then move to where that size was last left
+function setFloatMode(m) {
+  m = FW.modeOf(m); if (!flt || flt.isDestroyed()) { const o = fltRead(); o.mode = m; fltWrite(o); return }
+  if (m === fltMode) return
+  fltKeep(); const old = flt.getBounds(), saved = fltRead(), sc = fltScreens(); fltMode = m
+  let b = FW.place(Object.assign({}, saved, { last: (FW.displayFor(old, sc.all) || {}).id }), sc.all, m, sc.primary)
+  // never left in this size on this screen before: grow or shrink in place, keeping the top right corner where it is
+  if (b.why !== 'saved') { const s = FW.clampSize(m), d = FW.displayFor(old, sc.all); b = FW.fit({ x: old.x + old.width - s.width, y: old.y, width: s.width, height: s.height }, d || { workArea: sc.all[0].workArea }) }
+  flt.setMinimumSize(1, 1); flt.setMaximumSize(10000, 10000); flt.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }); fltLimits(); fltKeep()
+}
+function setFloatTop(on) { fltTop = on !== false; if (!flt || flt.isDestroyed()) return; flt.setAlwaysOnTop(fltTop, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(fltTop, { visibleOnFullScreen: true }) }
+// a screen was unplugged or changed size: if Float is no longer somewhere it can be seen, bring it to a safe spot
+function fltRescue() { try { if (!flt || flt.isDestroyed()) return; const sc = fltScreens(); if (FW.isVisible(flt.getBounds(), sc.all)) return; const b = FW.place(fltRead(), sc.all, fltMode, sc.primary); flt.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }) } catch {} }
 function closeFloat() { floatOn = false; saveFloat(); if (flt && !flt.isDestroyed()) flt.close(); flt = null; showFull() }
 // remember float mode, so the Bridge opens the way you left it
-function saveFloat() { try { let o = {}; try { o = JSON.parse(fs.readFileSync(FLTF(), 'utf8')) } catch {} o.on = floatOn; fs.writeFileSync(FLTF(), JSON.stringify(o)) } catch {} }
+function saveFloat() { try { const o = fltRead(); o.on = floatOn; fltWrite(o) } catch {} }
 
 const WINF = path.join(app.getPath('userData'), 'control-window.json')
 function winBounds() {
@@ -266,6 +291,7 @@ app.whenReady().then(async () => {
     openStudio,
     openControl,
     float: on => on ? openFloat() : closeFloat(),
+    floatMode: setFloatMode, floatTop: setFloatTop,
     openLobbiView,
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
@@ -317,6 +343,7 @@ app.whenReady().then(async () => {
   }
   const hidden = process.argv.includes('--hidden') || (app.getLoginItemSettings().wasOpenedAsHidden)
   try { floatOn = !!JSON.parse(fs.readFileSync(FLTF(), 'utf8')).on && !hidden } catch {}
+  try { const { screen } = require('electron'); screen.on('display-removed', fltRescue); screen.on('display-metrics-changed', fltRescue) } catch {}
   if (!hidden) create()
   makeTray()
   await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)

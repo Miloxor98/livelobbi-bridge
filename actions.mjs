@@ -52,3 +52,21 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
   }
   return { register, run, list, history: () => hist, route, has: id => REG.has(id) }
 }
+
+// The one press each game and tool is run with (next question, spin the wheel, skip the voice), as shared actions, so a
+// hotkey, a Stream Deck key, Float or a voice command can press it without the tool's control page being open.
+// Each one is a plain message to the tool's overlay, { type, cmd }: the same message its control page sends. The list
+// mirrors LLV2.MAIN in the site's assets/ctl.js (tool id: [message type, command, what it does]); keep the two in step.
+export const MAIN = {
+  hottakes: ['ht', 'next', 'Next hot take'], higher: ['hl', 'start', 'New number'], describe: ['di', 'next', 'Next word'], nameit: ['ni', 'next', 'Next category'],
+  puzzle: ['pz', 'next', 'Next puzzle'], zoom: ['zm', 'next', 'Next picture'], scramble: ['ws', 'next', 'Next word'], wordchain: ['wc', 'start', 'Start a chain'], wordrace: ['wr', 'next', 'Next round'],
+  wheel: ['wh', 'spin', 'Spin the wheel'], tug: ['tug', 'start', 'Start pulling'], feud: ['fb', 'go', 'Next step of Chat Feud'], draw: ['dw', 'go', 'Start or end the drawing round'], battle: ['bt', 'spinWheel', 'Spin the punishment wheel'],
+  battlegames: ['bg', 'toggle', 'Hide or show the battle rule'], overlays: ['ov', 'toggle', 'Pause or resume pop-up alerts'], texthooks: ['texthooks', 'next', 'Next hook'], tts: ['tts', 'skip', 'Skip the voice'],
+  sounds: ['gs', 'mute', 'Mute or unmute gift sounds'], trivia: ['tq', 'next', 'Next question'], hangon: ['hh', 'newRound', 'New word'], scoreboard: ['sb', 'roundUp', 'Next round']
+}
+// registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
+// keeps a double press, or a phrase heard twice, from skipping two questions.
+export function registerMain(A, emit) {
+  for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => { emit({ type, cmd }) })
+  return Object.keys(MAIN).map(id => 'tool.' + id)
+}

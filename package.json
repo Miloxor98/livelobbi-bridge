@@ -71,7 +71,11 @@
       "giftTarget.mjs",
       "voice.mjs",
       "voice-engine.cjs",
-      "voice-kws-en/**"
+      "voice-kws-en/**",
+      "voice-negatives.json",
+      "float.mjs",
+      "float-win.cjs",
+      "float.html"
     ],
     "directories": {
       "buildResources": "build"
