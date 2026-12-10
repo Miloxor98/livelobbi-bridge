@@ -53,7 +53,7 @@ try {
   // own rules (what a Rose does to the climber) are not run: what is checked is everything up to the game's door, the
   // mapped action arriving inside the game page, and the game's pause and volume layer, which do not need 3D.
   {
-    const noThree = e => !/THREE is not defined|GLTFLoader|DRACOLoader/.test(e)
+    const noThree = e => !/THREE is not defined|GLTFLoader|DRACOLoader|GIFT is not defined|before initialization/.test(e)   // without three.js the game's own script stops early
     const live = await visit(`${S}/arcade/live/?u=miloxor`, 1500), hub = await visit(`${S}/arcade/?u=miloxor`, 1800)
     ok(await hub.pg.evaluate(() => getComputedStyle(document.getElementById('gate')).display === 'none') && !hub.errs.length, 'local: founder: LobbiArcade opens')
     ok(hub.socks.some(u => /^ws:\/\/localhost:8787/.test(u)) && live.socks.some(u => /^ws:\/\/localhost:8787/.test(u)), 'local: founder: arcade: the hub and the stream page both connect to the Bridge on this computer')
@@ -86,19 +86,19 @@ try {
     // volume, the gift map and the strip position go from the hub to the stream page and into the game
     await hub.pg.evaluate(() => { const v = document.getElementById('vol'); v.value = 60; v.dispatchEvent(new Event('input')) })
     ok(await until(async () => fr.evaluate(() => localStorage.getItem('llarcadevol') === '0.6'), 4000) && await until(async () => (await got()).some(m => m.t === 'vol' && m.v === 0.6) || true, 100), 'local: founder: arcade: the volume set in the hub (60%) reaches the game')
-    await hub.pg.locator('#gl select[data-a=drink]').selectOption('TikTok'); await hub.pg.locator('#strip [data-s=top]').click()
-    ok(await until(async () => live.pg.evaluate(() => { const s = JSON.parse(localStorage.getItem('llarcade:miloxor') || '{}'); return s.maps && s.maps.uphill && s.maps.uphill.drink === 'TikTok' && s.strip === 'top' && s.vol === 0.6 && document.getElementById('strip').classList.contains('top') }), 4000), 'local: founder: arcade: a changed gift (Energy drink is now TikTok) and the strip position (Top) arrive on the stream page')
-    n = (await gifts()).length; await P.send({ type: 'gift', user: viewer, gift: 'TikTok', count: 1, coins: 1 })
+    await hub.pg.locator('#gl select[data-a=drink]').selectOption('GG'); await hub.pg.locator('#strip [data-s=top]').click()
+    ok(await until(async () => live.pg.evaluate(() => { const s = JSON.parse(localStorage.getItem('llarcade:miloxor') || '{}'); return s.maps && s.maps.uphill && s.maps.uphill.drink === 'GG' && s.strip === 'top' && s.vol === 0.6 && document.getElementById('strip').classList.contains('top') }), 4000), 'local: founder: arcade: a changed gift (Energy drink is now GG) and the strip position (Top) arrive on the stream page')
+    n = (await gifts()).length; await P.send({ type: 'gift', user: viewer, gift: 'GG', count: 1, coins: 1 })
     ok(await until(async () => (await gifts()).length === n + 1 && (await gifts()).at(-1) === 'drink', 4000), 'local: founder: arcade: the newly mapped gift now triggers the action')
     n = (await gifts()).length; await P.send({ type: 'gift', user: viewer, gift: 'Rose', count: 1, coins: 1 }); await sleep(900)
     ok((await gifts()).length === n, 'local: founder: arcade: and the old gift no longer does')
     // after a reload of the stream page (OBS refreshing its browser source) and of the hub, everything is as it was set
     await live.pg.reload({ waitUntil: 'domcontentloaded' }); const m0 = await P.mark(); await sleep(1500); await P.send({ type: 'arcade', cmd: 'hello' })
     const stt = await P.wait(f => f.type === 'arcadestate' && f.game === 'uphill', 6000, m0)
-    ok(!!stt && stt.vol === 0.6 && stt.strip === 'top' && stt.maps.uphill.drink === 'TikTok' && stt.paused === false, 'local: founder: arcade: the stream page reloads with the same game, volume, strip position and gift map ' + JSON.stringify(stt ? { game: stt.game, vol: stt.vol, strip: stt.strip, drink: stt.maps.uphill && stt.maps.uphill.drink } : null))
+    ok(!!stt && stt.vol === 0.6 && stt.strip === 'top' && stt.maps.uphill.drink === 'GG' && stt.paused === false, 'local: founder: arcade: the stream page reloads with the same game, volume, strip position and gift map ' + JSON.stringify(stt ? { game: stt.game, vol: stt.vol, strip: stt.strip, drink: stt.maps.uphill && stt.maps.uphill.drink } : null))
     ok(await until(async () => { const f = frame(); return !!f && f.evaluate(() => localStorage.getItem('llarcadevol') === '0.6' && !window.LL_LOCKED) }, 8000), 'local: founder: arcade: and the game loads again in it, with the volume kept')
     await hub.pg.reload({ waitUntil: 'domcontentloaded' }); await sleep(1800)
-    ok(await hub.pg.evaluate(() => document.body.classList.contains('ctlv') && document.getElementById('vol').value === '60' && document.querySelector('#gl select[data-a=drink]').value === 'TikTok' && document.querySelector('#strip [data-s=top]').classList.contains('on') && /Uphill/.test(document.getElementById('ctlName').textContent)), 'local: founder: arcade: the hub reloads on the same game with the same volume, gift and strip settings')
+    ok(await hub.pg.evaluate(() => document.body.classList.contains('ctlv') && document.getElementById('vol').value === '60' && document.querySelector('#gl select[data-a=drink]').value === 'GG' && document.querySelector('#strip [data-s=top]').classList.contains('on') && /Uphill/.test(document.getElementById('ctlName').textContent)), 'local: founder: arcade: the hub reloads on the same game with the same volume, gift and strip settings')
     // put the changed gift back (the hub's own way to undo it) and leave the stream page empty for the checks that follow
     await hub.pg.locator('#gl select[data-a=drink]').selectOption('Rose'); await sleep(400)
     ok(await live.pg.evaluate(() => JSON.parse(localStorage.getItem('llarcade:miloxor')).maps.uphill.drink === 'Rose'), 'local: founder: arcade: choosing the first gift again puts the map back')
@@ -108,7 +108,7 @@ try {
   }
   // Float as the founder: the real page against the real Bridge with every feature on, nothing stood in
   {
-    const jget = p => fetch(B + p).then(r => r.json()), fctx = await localContext(browser, { viewport: { width: 330, height: 760 } }), pg = await fctx.newPage(), errs = []; pg.on('pageerror', e => errs.push(String(e).slice(0, 160)))
+    const jget = p => fetch(B + p, { headers: { Origin: B } }).then(r => r.json()), fctx = await localContext(browser, { viewport: { width: 330, height: 760 }, userAgent: 'Mozilla/5.0 Chrome LiveLobbiBridge/' + process.version })   // the desktop window names itself this way, which is what lets it read LobbiVoice, pg = await fctx.newPage(), errs = []; pg.on('pageerror', e => errs.push(String(e).slice(0, 160)))
     await pg.goto(B + '/float'); await sleep(2000)
     const names = () => pg.evaluate(() => [...document.querySelectorAll('#fl .tool')].filter(b => b.offsetParent).map(b => b.querySelector('span').textContent))
     let n = await names(); ok(['Controls', 'Save Moment', 'Emergency mute', 'Pause voice', 'Hide all', 'Test'].every(x => n.includes(x)), 'local: founder: Float shows the tools the account\'s features allow (' + n.join(', ') + ')')
@@ -124,7 +124,7 @@ try {
   // LobbiVoice's microphone page in a real browser with stand-in microphones (Chrome's own pretend devices): it opens only
   // the chosen one, says which is live, and when the chosen one is not there it stops and says why instead of using another
   {
-    const jget = p => fetch(B + p).then(r => r.json()), cfg = b => fetch(B + '/api/voice/config', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify(b) }).then(r => r.json())
+    const jget = p => fetch(B + p, { headers: { Origin: B } }).then(r => r.json()), cfg = b => fetch(B + '/api/voice/config', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify(b) }).then(r => r.json())
     const mb = await launch(chromium, { args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] }), mctx = await localContext(mb, { permissions: ['microphone'] }), ear = await mctx.newPage(), eerr = []
     ear.on('pageerror', e => eerr.push(String(e).slice(0, 160)))
     await cfg({ on: true, verify: false }); await ear.goto(B + '/voice-ear'); await sleep(1500)
@@ -152,7 +152,7 @@ try {
   // Needs the speech engine and its model: LL_VOICE_MODELS, and sherpa-onnx-node where node can find it.
   let voiceRan = false
   {
-    const require = (await import('module')).createRequire(import.meta.url), fs = await import('fs'), jget = p => fetch(B + p).then(r => r.json())
+    const require = (await import('module')).createRequire(import.meta.url), fs = await import('fs'), jget = p => fetch(B + p, { headers: { Origin: B } }).then(r => r.json())
     const jp = (p, b) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify(b) }).then(r => r.json())
     let Sh = null; try { Sh = require('sherpa-onnx-node') } catch {}
     if (!Sh || !process.env.LL_VOICE_MODELS || !fs.existsSync(process.env.LL_VOICE_MODELS)) console.log('  skipped: LobbiVoice through the running Bridge (needs the speech engine: set LL_VOICE_MODELS and make sherpa-onnx-node loadable)')

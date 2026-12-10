@@ -23,7 +23,7 @@ import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
-import { makeActions } from './actions.mjs'
+import { makeActions, registerMain } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 
@@ -73,6 +73,7 @@ const teamFor = f => {
 }
 const FEAT = makeFeatures({ isDev: teamFor })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
+registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
