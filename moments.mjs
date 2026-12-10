@@ -103,7 +103,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const out = path.join(DIR, file); let st; try { st = fs.statSync(out) } catch { return null }
     if (!st.size) { try { fs.unlinkSync(out) } catch {} return null }
     const p = (await probe(out)) || {}
-    const it = { id: Buffer.from(file).toString('base64url'), file, label: safeName(label), why, at: x.at || Date.now(), sec: Math.round(p.dur || x.sec || 0), dur: p.dur ? +p.dur.toFixed(1) : 0, w: p.w || 0, h: p.h || 0, fps: p.fps || 0, size: st.size, who: who || [], live: x.live || sid, src, rs: (SES[x.live || sid] || {}).rs || '', ...(x.note ? { note: x.note } : {}), ...(x.mark ? { mark: x.mark } : {}), ...(x.late ? { late: true } : {}), ...(x.trimOf ? { trimOf: x.trimOf } : {}), ...(x.parts ? { parts: x.parts } : {}), ...(x.card ? { card: true } : {}) }
+    const it = { id: Buffer.from(file).toString('base64url'), file, label: safeName(label), why, at: x.at || Date.now(), sec: Math.round(p.dur || x.sec || 0), dur: p.dur ? +p.dur.toFixed(1) : 0, w: p.w || 0, h: p.h || 0, fps: p.fps || 0, size: st.size, who: who || [], live: x.live || sid, src, rs: (SES[x.live || sid] || {}).rs || '', ...(x.note ? { note: x.note } : {}), ...(x.mark ? { mark: x.mark } : {}), ...(x.late ? { late: true } : {}), ...(x.trimOf ? { trimOf: x.trimOf } : {}), ...(x.parts ? { parts: x.parts } : {}), ...(x.card ? { card: true } : {}), ...(x.of ? { of: x.of } : {}) }
     items.unshift(it); items.sort((a, b) => b.at - a.at); save(); send({ type: 'moment', item: pub(it) }); watch(); return pub(it)
   }
   // cut [ss, ss+dur] out of a file. Normally nothing is encoded again: the cut starts on the keyframe at or before ss, so
@@ -167,7 +167,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
       if (c.have < 1) { outside++; continue }
       if (skip && skip(m, c)) continue
       const f = newFile(m.label, m.from)
-      if (await cutParts(c.parts, f)) { const it = await finish(f, m.label, m.why, m.who, src, { at: m.to, live: S ? S.sid : sid, mark: m.id, late: true, note: c.note }); if (it) { m.clip = it.id; made++; if (c.note) partial++ } }
+      if (await cutParts(c.parts, f)) { const it = await finish(f, m.label, m.why, m.who, src, { at: m.to, live: S ? S.sid : sid, mark: m.id, late: true, note: c.note, of: c.parts.map(q => q.src) }); if (it) { m.clip = it.id; made++; if (c.note) partial++ } }
     }
     saveSes(); const p = files[0]; return { made, total: marks.length, outside, partial, dur: p.dur, w: p.w, h: p.h, fps: p.fps }
   }
@@ -297,13 +297,21 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     // when did each recording start? A local recording ends when the file was last written; a downloaded replay does
     // not, so it is taken to start when the LIVE started. The creator can nudge it either way.
     const lay = layFiles(R.infos, S, o), off = (Number(o.offset) || 0) * 1000
-    const files = R.infos.map((i, k) => ({ file: i.file, t0: lay[k].t0 + off, dur: i.p.dur, w: i.p.w, h: i.p.h, fps: i.p.fps }))
-    // the files become part of that LIVE's time line (shown in Session History)
-    S.recs = (S.recs || []).filter(r => !r.imp).concat(files.map(f => ({ file: f.file, name: path.basename(f.file), t0: f.t0, dur: f.dur, done: true, imp: true })))
-    // clips made from an earlier import of this LIVE are replaced; clips recorded live are kept
-    const redo = S.marks.filter(m => { const it = m.clip && items.find(i => i.id === m.clip); if (it && it.src !== 'import') return false; if (it) { if (busy.has(it.id)) return false; drop(it); m.clip = '' } return true })
+    const now = R.infos.map((i, k) => ({ file: i.file, t0: lay[k].t0 + off, dur: i.p.dur, w: i.p.w, h: i.p.h, fps: i.p.fps }))
+    // The files become part of that LIVE's time line (shown in Session History). Files imported earlier for the same
+    // LIVE stay on it, so the parts of one LIVE can be handed over one at a time, and a moment across two of them still
+    // gets both parts. Handing a file over again (with a nudge) moves it.
+    const mine = new Set(now.map(f => f.file))
+    S.recs = (S.recs || []).filter(r => !(r.imp && mine.has(r.file))).concat(now.map(f => ({ file: f.file, name: path.basename(f.file), t0: f.t0, dur: f.dur, done: true, imp: true })))
+    const files = now.concat(S.recs.filter(r => r.imp && !mine.has(r.file) && fs.existsSync(r.file)).map(r => ({ file: r.file, t0: r.t0, dur: r.dur })))
+    // A clip from an earlier import is made again when these files hold its moment, or when it was cut from a file that
+    // is being moved now; it is replaced, not doubled. Clips recorded live, and imported clips these files have nothing
+    // to do with, are kept as they are.
+    const redo = S.marks.filter(m => { const it = m.clip && items.find(i => i.id === m.clip); if (!it) return true; if (it.src !== 'import' || busy.has(it.id)) return false
+      if (!(it.of || []).some(f => mine.has(f)) && covering(now, m.from, m.to).have < 1) return false
+      drop(it); m.clip = ''; return true })
     const r = await extractMarks(files, redo, 'import', S); save()
-    return { ok: r.made > 0, ...r, files: files.length, t0: files[0].t0, by: lay[0].by, why: r.made ? '' : r.why || 'None of the moments fall inside ' + (files.length > 1 ? 'those recordings' : 'that recording') + '. Try the timing nudge.' }
+    return { ok: r.made > 0, ...r, files: now.length, t0: now[0].t0, by: lay[0].by, why: r.made ? '' : r.why || 'None of the moments fall inside ' + (files.length > 1 ? 'those recordings' : 'that recording') + '. Try the timing nudge.' }
   }
   const slots = () => Math.ceil((Math.max(C.sec, 60) + (C.max || 300) + (C.pre || 15)) / segSec) + 3
   function clean() { for (const f of fs.readdirSync(RING)) try { fs.unlinkSync(path.join(RING, f)) } catch {} }
@@ -379,9 +387,12 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
       // joined. A cut without encoding can only start on a keyframe, so each stretch starts a little early; the stretch
       // before it is then ended on exactly the frame the next one starts with. That frame is found by its own bytes (two
       // saves of one replay buffer hold the very same frames where they overlap), so a join neither repeats nor drops a frame.
+      // each later stretch starts a little before the save before it ended (OBS hands over a replay that ends a moment
+      // before it was asked), never more than half of what two saves share
+      const len = C.obsLen > 5 ? C.obsLen : 60, lead = Math.min(3, Math.min(12, len / 3) / 2)
       const segs = []; let a = from
       for (let i = 0; i < ps.length; i++) { const p = ps[i]; if (!fs.existsSync(p.path)) continue; const last = i === ps.length - 1, b = last ? to : p.at; if (b - a < 500) continue
-        const t = path.join(RING, 'part-' + Date.now() + '-' + i + '.mkv'), r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-sseof', '-' + ((p.at - a) / 1000).toFixed(2), '-i', p.path, ...(last ? ['-t', ((b - a) / 1000).toFixed(2)] : []), '-c', 'copy', t])
+        const t = path.join(RING, 'part-' + Date.now() + '-' + i + '.mkv'), r = await run(['-hide_banner', '-loglevel', 'error', '-y', '-sseof', '-' + ((p.at - a) / 1000 + (segs.length ? lead : 0)).toFixed(2), '-i', p.path, ...(last ? ['-t', ((b - a) / 1000 + (segs.length ? lead : 0)).toFixed(2)] : []), '-c', 'copy', t])
         if (r.code === 0 && fs.existsSync(t)) segs.push({ t, p, a, b }); a = b }
       let loose = 0
       for (let k = 0; k < segs.length - 1; k++) {
@@ -398,7 +409,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     }
     if (!okk) { try { fs.unlinkSync(path.join(DIR, file)) } catch {} lastWhy = 'The replay file could not be cut.'; return null }
     const it = await finish(file, label, why, who, 'obs', { at: to, sec: (to - from) / 1000 })
-    if (it && joins) { const x = items.find(i => i.id === it.id); if (x) { x.joins = joins; save(); it.joins = joins } }
+    if (it && joins) { const x = items.find(i => i.id === it.id); if (x) { x.joins = joins; if (joins.loose) x.note = 'This long moment was joined from ' + (joins.n + 1) + ' saves of the OBS replay buffer. ' + joins.loose + (joins.loose === 1 ? ' join' : ' joins') + ' could not be matched exactly, so up to a second may repeat or be missing there.'; save(); it.joins = joins; it.note = x.note || '' } }
     // say so when the start could not be kept (the buffer was shorter than the moment and no earlier part was saved)
     if (it && range && it.dur && it.dur < (to - from) / 1000 - 4) { const x = items.find(i => i.id === it.id); if (x) { x.note = 'The start is missing: the OBS replay buffer is shorter than this moment. Make it longer in OBS (Settings, Output, Replay Buffer).'; save(); it.note = x.note } }
     return it
