@@ -46,6 +46,8 @@ ok(s.features.fx === true && s.fxDev === true && (await (await fetch(B + '/api/f
 await (await post('/api/account/link', { code: await api.code(Founder) })).json(); s = await settle()
 ok(Object.values(s.features).every(v => v === true), 'linked to the account with the founder entitlement: everything on')
 ok(await code('/api/moments') === 200 && await code('/api/live/census') === 200 && (await (await fetch(B + '/api/act/list')).json()).actions.some(a => a.id === 'es.flash'), 'founder: Moments, the census and actions answer')
+{ const al = (await (await fetch(B + '/api/act/list')).json()).actions, pl = await (await fetch(B + '/api/act', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ id: 'moment.play', args: { id: 'no-such-clip' } }) })).json()
+  ok(al.some(x => x.id === 'moment.play') && al.some(x => x.id === 'moment.stop') && pl.ok === false && pl.why === 'nothing to do', 'founder: a saved moment can be sent to the stream by an action; an unknown clip does nothing') }
 // ---- access taken away while things are running ----
 const REC = fs.mkdtempSync(path.join(os.tmpdir(), 'llrec-'))
 await post('/api/moments/config', { on: true, src: 'folder', folder: REC }); await sleep(900); s = await state()
