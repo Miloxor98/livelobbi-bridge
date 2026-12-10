@@ -78,7 +78,7 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   // other parts of the Bridge that act for the linked account (the private relay, what pages may show) ask through here:
   // the key never leaves this module, and an answer that arrives after the link changed is thrown away
   const linkWatch = []
-  const asDevice = async fn => { const c = creds, g = gen; if (!c) return null; const j = await rpc(fn, { p_device: c.device_id, p_secret: c.secret }); return g === gen ? j : null }
+  const asDevice = async (fn, extra) => { const c = creds, g = gen; if (!c) return null; const j = await rpc(fn, { p_device: c.device_id, p_secret: c.secret, ...(extra || {}) }); return g === gen ? j : null }
   async function flush(force) {
     if (busy || (!force && Date.now() < nextTry)) return
     busy = true
@@ -220,5 +220,7 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   const stop = () => { for (const t of timers) clearInterval(t); clearTimeout(endT); clearTimeout(saveT); write('track-queue.json', Q) }
   const status = () => ({ linked: !!creds, handle: info?.handle || '', name: info?.name || '', install: inst.id, queued: Q.length, lastSync, error: lastErr, live: !!S, lost, rejected: lastReject })
 
-  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'), relayToken: () => asDevice('relay_token_device'), onLink: f => linkWatch.push(f), _q: () => Q, _end: end }
+  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'), relayToken: () => asDevice('relay_token_device'),
+    // settings between this account's computers (cloudsync.mjs): the same key, and an answer for an older link is dropped
+    settingsPull: since => asDevice('bridge_settings_pull', { p_since: Number(since) || 0 }), settingsPush: rows => asDevice('bridge_settings_push', { p_rows: rows }), onLink: f => linkWatch.push(f), _q: () => Q, _end: end }
 }

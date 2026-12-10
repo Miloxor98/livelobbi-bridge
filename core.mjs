@@ -23,6 +23,8 @@ import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
+import { makeCloudSync } from './cloudsync.mjs'
+import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
@@ -52,7 +54,13 @@ const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferen
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
-const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
+let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
+// Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps
+// a copy of each in the settings store (restore points, the settings file, your other computers) and hands changes back
+// to their owners through this Bridge's own requests, so each owner's checks apply. Only while settings sync is open.
+const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'), every: Number(process.env.LL_SYNCFILES_EVERY) || 8000,
+  call: (method, p, body) => fetch('http://127.0.0.1:' + PORT + p, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null, () => null) })
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
@@ -181,7 +189,11 @@ const server = http.createServer((req, res) => {
     let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
     // With settings sync open, the old backup hands out the sync store's copy of anything the store holds (never its own
     // older one), and whatever the old backup alone knows is taken into the store first, so nothing is left behind in it.
-    if (req.method === 'GET') { if (FEAT.can('sync')) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all) } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    // It is then a read-only fallback: pages are told so ('llbk:ro'), they write nothing to it, and what they send is not
+    // taken. The file stays on disk untouched. For an account without settings sync nothing changes: it is still their backup.
+    const RO = FEAT.can('sync')
+    if (req.method === 'GET') { if (RO) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all); all['llbk:ro'] = { v: '1', at: 0 } } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    if (req.method === 'POST' && RO) { req.resume(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true,"ro":true}') }
     if (req.method === 'POST') {
       let body = ''
       req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })
@@ -283,6 +295,7 @@ const server = http.createServer((req, res) => {
   if (MEDIA.route(url, req, res, cors)) return
   if (SCHOOL.route(url, req, res, cors)) return
   if (MOMENTS.route(url, req, res, cors)) return
+  if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
@@ -400,6 +413,9 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 }
 try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
+// Account-wide settings travel between the computers linked to this account, through that same link. Only while the
+// account may use settings sync; device-only things never leave (see cloudsync.mjs).
+if (TRACK) try { CLOUD = makeCloudSync({ HOME, sync: SYNC, track: TRACK, can: () => FEAT.can('sync'), every: Number(process.env.LL_CLOUD_EVERY) || 5 * 60000, quiet: Number(process.env.LL_CLOUD_QUIET) || 4000, gap: Number(process.env.LL_CLOUD_GAP) || 6000 }) } catch { CLOUD = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
 const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = process.env.LL_SB_KEY || 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
@@ -460,7 +476,7 @@ const askServer = async () => {
 // Ask again a little before the answer runs out, so a linked computer always holds a recent answer (the playback
 // recording depends on that) and a change made on the website arrives without anyone opening a page.
 setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
-if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} RELAY.restart() })
+if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} RELAY.restart() })
 RELAY.start()
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {

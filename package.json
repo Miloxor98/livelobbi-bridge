@@ -59,6 +59,8 @@
       "obs-replay.mjs",
       "features.mjs",
       "sync.mjs",
+      "cloudsync.mjs",
+      "syncfiles.mjs",
       "winsafe.cjs",
       "actions.mjs",
       "fx.mjs",
