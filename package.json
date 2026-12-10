@@ -22,7 +22,7 @@
     "ll": "node scripts/ll.mjs",
     "test:ll": "node test/ll.mjs",
     "test:auto": "node test/tasks.mjs && node test/migrate.mjs && node test/accounts.mjs && node test/keychain.mjs && node test/obs.mjs && node test/reconnect.mjs && node test/bridge-compat.mjs && node test/diag.mjs",
-    "test:browser": "node test/browser-dashboard.mjs && node test/browser-mobile.mjs && node test/browser-games.mjs && node test/browser-linking.mjs && node test/browser-voices.mjs",
+    "test:browser": "node test/browser-dashboard.mjs && node test/browser-mobile.mjs && node test/browser-games.mjs && node test/browser-linking.mjs && node test/browser-voices.mjs && node test/browser-team.mjs && node test/browser-together.mjs",
     "test:staging": "node test/staging-isolation.mjs",
     "test:preflight": "node test/preflight.mjs",
     "test:grants": "node test/hosted-grants.mjs",
