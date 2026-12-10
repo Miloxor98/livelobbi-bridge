@@ -383,6 +383,7 @@ const send = ev => { fan(ev); cloudSend(ev) }
 // open to everyone are never touched.
 let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
+  if (['essentials', 'voice', 'moments'].some(f => now[f] !== featWas[f])) try { LIVE && LIVE.syncKeys() } catch {}
   for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
     try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
       else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
@@ -390,7 +391,7 @@ const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
 setInterval(followAccess, Math.min(Number(process.env.LL_FEATURE_TICK) || 3000, 3000)).unref?.()
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx') })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
-LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT })
+LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT, actsOk: () => FEAT.can('essentials') || FEAT.can('voice') || FEAT.can('moments') })   // the same rule as /api/act
 // actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
 {
   const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))

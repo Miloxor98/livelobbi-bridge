@@ -185,7 +185,11 @@ export const bridgeFree = async () => { try { await fetch(B + '/api/state', { si
 
 // ---------- headless Chrome ----------
 export async function launch(chromium, opts = {}) {
-  const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], ...opts })
+  // NOWHERE: page routes do not see WebSockets, and through the machine's proxy the host name leaves the browser, so the
+  // browser goes direct (no proxy) and any name other than this computer does not resolve at all: a page's Realtime socket to
+  // the hosted database can never leave this machine
+  const NOWHERE = ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']
+  const browser = await chromium.launch({ executablePath: CHROME, ...opts, args: [...(opts.args || ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), ...NOWHERE] })
   onExit(() => { browser.close().catch(() => {}) })
   return browser
 }

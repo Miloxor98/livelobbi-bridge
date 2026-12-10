@@ -135,7 +135,12 @@ function esTool(k) {
   return { id: k, es: t, name: o.name || 'Untitled', on: on, pic: function () { return img('/assets/icons/' + (t === 'f' ? 'es-effect' : t === 'p' ? 'essentials' : o.kind === 'image' ? 'es-picture' : o.kind === 'video' ? 'es-video' : 'es-text') + '.webp') },
     state: function () { return on ? 'on' : '' }, go: function () { return act(t === 'e' ? 'es.toggle' : t === 'p' ? 'es.preset' : 'es.fx', { id: id }).then(function (r) { return r.ok ? { ok: true } : { ok: false, say: r.why === 'cooldown' ? 'Just fired' : 'Did not run' } }) } }
 }
-var tool = function (id) { if (/^[epf]:/.test(id)) return esTool(id); var t = TOOLS.filter(function (x) { return x.id === id })[0]; return t && (!t.can || t.can()) ? t : null }
+// a game's main button (the 22 tool.* shared actions): pinnable like any other tile; pressed through the same actions as a
+// hotkey or Stream Deck, so cooldowns and access rules are the Bridge's
+var GA = []
+function gameTool(id) { var a = GA.filter(function (x) { return 'a:' + x.id === id })[0]; if (!a) return null
+  return { id: id, name: a.name || a.id, pic: function () { return '<i class="ic play"></i>' }, go: function () { return act(a.id).then(function (r) { return r && r.ok ? { ok: true } : { ok: false, say: (r && r.why) || 'Open that game on stream first' } }) } } }
+var tool = function (id) { if (/^a:/.test(id)) return gameTool(id); if (/^[epf]:/.test(id)) return esTool(id); var t = TOOLS.filter(function (x) { return x.id === id })[0]; return t && (!t.can || t.can()) ? t : null }
 var val = function (v) { return typeof v === 'function' ? v() : v }
 function btn(t) {
   var st = t.state ? t.state() : '', s = says[t.id]
@@ -189,7 +194,10 @@ function paint() {
   html = '<h4><span>Ready to go LIVE?</span></h4>' + cs.map(function (c) { return '<div class="chk ' + c.s + '" data-chk="' + c.k + '"><i></i><b>' + c.n + '</b><span>' + esc(c.t) + '</span></div>' }).join('')
   if (F('voice')) html += '<h4><span>LobbiVoice</span></h4><div class="voice ' + (v.muted ? 'mut' : v.listening ? 'live' : '') + '" id="vbox"><div class="ln">' + (!v.on ? 'Off' : v.muted ? 'Muted: the microphone is let go' : v.paused ? 'Paused: hears, runs nothing' : v.listening ? 'Listening' : (v.micWhy ? 'Not listening' : 'Getting ready...')) + '<small>' + esc(!v.on ? 'Switch it on in Control Center' : v.listening || v.paused ? 'Live microphone: ' + (v.micName || 'your microphone') : v.micWhy || '') + '</small></div><div class="meter"><i style="width:' + Math.round(Math.min(1, (v.level || 0) * 1.6) * 100) + '%"></i></div>'
     + '<div class="ln"><small>' + (d ? esc(d.name) + ': ' + esc(d.ok ? (d.practice ? 'accepted (practice)' : 'done') : d.why) : 'No command heard yet') + (v.waiting ? ' (' + v.waiting + ' waiting to run)' : '') + '</small></div><div class="two" style="margin-top:7px">' + btn(tool('vpause')) + btn(tool('vmute')) + '</div></div>'
+  if (F('voice') && V && V.devices) { var mics = V.devices.filter(function (d) { return d.kind === 'mic' }), cur = (V.config && V.config.mic) || ''
+    html += '<label class="pf" style="display:flex;flex-direction:column;gap:5px;margin-top:8px">Microphone<select id="vMic" style="min-height:40px;border-radius:10px;padding:0 10px;background:#241640;color:#fff;border:1px solid rgba(255,255,255,.25)">' + (cur ? '' : '<option value="">Choose your microphone</option>') + mics.map(function (d) { return '<option value="' + esc(d.id) + '"' + (d.id === cur ? ' selected' : '') + '>' + esc(d.name) + '</option>' }).join('') + '</select></label>' }
   html += '<h4><span>Tools</span><button id="pinB" aria-pressed="' + pinning + '">' + (pinning ? 'Done' : 'Choose pins') + '</button></h4><div class="grid">' + avail.filter(function (t) { return !(F('voice') && (t.id === 'vpause' || t.id === 'vmute')) || pinning }).map(cell).join('') + '</div>'
+  if (GA.length) html += '<h4><span>Game buttons</span></h4>' + GA.map(function (a) { return gameTool('a:' + a.id) }).filter(Boolean).map(function (t) { return '<div class="rowb"><b>' + esc(t.name) + '</b><button class="go" data-t="' + esc(t.id) + '" aria-label="' + esc(t.name) + '">Press</button><button class="pin" data-pin="' + esc(t.id) + '" aria-pressed="' + pinned(t.id) + '" title="' + (pinned(t.id) ? 'On the small bar. Tap to take it off.' : 'Put it on the small bar') + '"></button></div>' }).join('')
   if (F('essentials')) {
     var ks = function (t, arr) { return (arr || []).map(function (o) { return esTool(t + ':' + o.id) }).filter(Boolean) }
     if (!ES) html += '<h4><span>Essentials</span></h4><div class="empty">Open Essentials once (it is part of your one LiveLobbi source) to control it from here.</div>'
@@ -203,6 +211,9 @@ function paint() {
   if (p.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return
   var y = $('#body').scrollTop; p._h = html; p.innerHTML = html; $('#body').scrollTop = y
 }
+// the microphone: the same rules as the LobbiVoice page (system stand-ins and computer sound are refused by the Bridge)
+$('#fl').addEventListener('change', function (e) { if (e.target.id !== 'vMic' || !e.target.value) return
+  post('/api/voice/config', { mic: e.target.value }).then(function (r) { if (r && r.error) { says.vmic = { t: r.error, ok: false } } pollVoice() }) })
 // one listener for every tool and pin, so repainting never loses a click
 $('#fl').addEventListener('click', function (e) {
   var b = e.target.closest('[data-pin]'); if (b) { var id = b.dataset.pin, i = P.pins.indexOf(id); if (i >= 0) P.pins.splice(i, 1); else P.pins.push(id); save(); paint(); return }
@@ -222,7 +233,9 @@ $('#full').onclick = function () { desk('/api/float', { on: false }) }
 $('#full').hidden = !DESKTOP
 
 // ---------- keeping up with the Bridge ----------
-function poll() { return get('/api/state').then(function (s) { up = !!s; if (s) S = s; else S = { features: {} }; if (!F('voice')) V = null; if (!F('moments')) M = null; if (!F('essentials')) ES = null; paint() }) }
+var actsWas = null
+function poll() { return get('/api/state').then(function (s) { up = !!s; if (s) S = s; else S = { features: {} }; var aw = F('essentials') || F('voice') || F('moments'); if (aw !== actsWas) { actsWas = aw; loadGames() } if (!F('voice')) V = null; if (!F('moments')) M = null; if (!F('essentials')) ES = null; paint() }) }
+function loadGames() { if (!(F('essentials') || F('voice') || F('moments'))) { if (GA.length) { GA = []; paint() } return } get('/api/act/list').then(function (j) { if (j && j.actions) { GA = j.actions.filter(function (a) { return /^tool\./.test(a.id) }); paint() } }) }
 function pollVoice() { if (!F('voice')) return; get('/api/voice').then(function (v) { if (v && v.status) { V = v; paint() } }) }
 function pollMoments() { if (!F('moments')) return; get('/api/moments').then(function (m) { if (m && m.cfg) { M = m; paint() } }) }
 var ws = null
@@ -235,6 +248,7 @@ function connect() {
     else if (m.type === 'esstate' && m.state && F('essentials')) { ES = m.state; esAt = Date.now(); paint() }
     else if (m.type === 'llvoice' && V) { if (m.status) V.status = m.status; if (m.ev) V.diag = [m.ev].concat(V.diag || []).slice(0, 10); paint() } }
 }
+setTimeout(loadGames, 1500); setInterval(loadGames, 30000)
 get('/api/float/prefs').then(function (p) { if (p && p.v) { for (var k in P) if (k in p) P[k] = p[k]; if (!Array.isArray(P.pins)) P.pins = [] } desk('/api/float', { mode: P.mode, top: P.top }); paint(); poll().then(function () { pollVoice(); pollMoments(); connect() }) })
 setInterval(poll, 2500); setInterval(pollVoice, 1500); setInterval(pollMoments, 5000); setInterval(hello, 15000)
 window.FLOAT = { prefs: function () { return P }, checks: checks }

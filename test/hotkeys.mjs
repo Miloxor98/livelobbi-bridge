@@ -39,4 +39,8 @@ ok(group.list.filter(k => k.id.startsWith('c:')).length === 3, 'your shortcuts a
 await call('/api/live/keys', { on: false }); ok(group.list.length === 0, 'switching shortcuts off removes them all')
 await call('/api/live/keys', { on: true }); ok(group.list.length === 16, 'and switching on brings back all 16')
 void L2
+// without access to shared actions (they are team-only while new): your shortcuts are kept but not registered, and none can be saved
+let allowed = false; const L3 = makeLive({ HOME, send: () => {}, isTest: () => false, songs: () => null, act, actsOk: () => allowed }); await new Promise(r => setTimeout(r, 1700))
+ok(group.list.length === 13 && !group.list.some(k => k.id.startsWith('c:')), 'without shared-action access only the 13 built-in shortcuts are registered')
+allowed = true; L3.syncKeys(); ok(group.list.filter(k => k.id.startsWith('c:')).length === 3, 'and your shortcuts come back when the access does')
 T.done(); process.exit(T.fail ? 1 : 0)

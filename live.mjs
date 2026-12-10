@@ -10,7 +10,7 @@ const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 // global shortcuts: Ctrl+Alt (Windows) or Cmd+Option (Mac) plus a key, so they never clash with typing
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
 
-export function makeLive({ HOME, send, isTest, songs, act = null }) {
+export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () => true }) {
   const F = path.join(HOME, 'live.json'), FS = path.join(HOME, 'sets.json'), FH = path.join(HOME, 'live_history.json')
   // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
   let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
@@ -134,7 +134,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
   // Your own shortcuts: any shared action (a game's main button, an Essentials element, Save a moment, LobbiVoice) on
   // Ctrl+Alt+Shift (Cmd+Option+Shift on a Mac) plus a letter, a number or F1 to F12, so they never clash with the 13 above.
   const KEY_OK = /^([A-Z0-9]|F([1-9]|1[0-2]))$/
-  const customKeys = () => (Array.isArray(SETS.keys.custom) ? SETS.keys.custom : []).filter(c => c && KEY_OK.test(c.key) && typeof c.act === 'string')
+  // shared actions are team-only while they are new: without that access your own shortcuts are kept but not registered
+  const customKeys = () => !actsOk() ? [] : (Array.isArray(SETS.keys.custom) ? SETS.keys.custom : []).filter(c => c && KEY_OK.test(c.key) && typeof c.act === 'string')
   function setCustom(list) {
     const out = [], used = new Set()
     for (const c of Array.isArray(list) ? list.slice(0, 40) : []) {
@@ -161,6 +162,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     // Any shared action has an address too (a dotted name: tool.trivia, es.hideall, moment.save, voice.mute). What it needs
     // (an element's name, a preset) goes after the key: /api/hotkey/es.toggle?k=your-key&name=Webcam frame
     const hk = /^\/api\/hotkey\/([a-z0-9]{3,8}|[a-z]{2,10}\.[A-Za-z0-9.]{1,40})$/.exec(p)
+    if (hk && hk[1].includes('.') && !actsOk()) { res.writeHead(404, cors); res.end(); return true }
     if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true }
       const args = {}; for (const [k, v] of url.searchParams) if (k !== 'k' && /^[a-z]{1,12}$/.test(k)) args[k] = String(v).slice(0, 200)
       ok({ ok: !!hotkey(hk[1], 'deck', args) }); return true }
@@ -178,7 +180,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       if (p === '/api/live/reset') { reset(false); return ok({ ok: true, recap: recap() }) }
       if (p === '/api/live/hotkey') return ok({ ok: hotkey(String(j.do || '')) })
-      if (p === '/api/live/keys') { if ('on' in j) SETS.keys.on = !!j.on; if ('custom' in j) setCustom(j.custom); else { saveSets(); syncKeys() } return ok({ ok: true, keys: SETS.keys }) }
+      if (p === '/api/live/keys') { if ('on' in j) SETS.keys.on = !!j.on; if ('custom' in j && actsOk()) setCustom(j.custom); else { saveSets(); syncKeys() } return ok({ ok: true, keys: SETS.keys }) }
       if (p === '/api/live/token') { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets(); return ok({ ok: true, token: SETS.token }) }
       if (p === '/api/live/sets/save') {
         const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
@@ -196,5 +198,5 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     })
     return true
   }
-  return { onEvent, route, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
+  return { onEvent, route, syncKeys, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }

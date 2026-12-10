@@ -7,7 +7,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const FLOAT_HTML = fs.readFileSync(path.join(HERE, 'float.html'), 'utf8')
-const TOOL = /^([a-z]{2,12}|[epf]:[A-Za-z0-9_-]{1,40})$/
+const TOOL = /^([a-z]{2,12}|[epf]:[A-Za-z0-9_-]{1,40}|a:tool\.[a-z0-9]{2,20})$/   // built-in tools, Essentials pins, and games' main buttons
 // only known fields, in safe shapes: this file is written from a web page
 export function cleanPrefs(p, old = {}) {
   const o = Object.assign({ v: 1, mode: 'compact', pins: ['cc', 'moment', 'vmute', 'vpause', 'hideall', 'test'], esBar: true, top: true }, old)

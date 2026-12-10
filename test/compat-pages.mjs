@@ -31,7 +31,7 @@ const bridge = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', imp
 process.on('exit', () => bridge.kill('SIGKILL'))
 let up = false; for (let i = 0; i < 40 && !up; i++) { await sleep(250); try { up = (await fetch(B + '/api/state')).ok } catch {} }
 ok(up, 'the Bridge starts')
-const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
+const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
 const ctx = await browser.newContext({ viewport: { width: 540, height: 960 } })
 // anything outside this computer is unreachable here (and a stream must not depend on it)
 await ctx.route(u => !/^(http|ws)s?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), r => r.abort())
