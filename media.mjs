@@ -1,7 +1,8 @@
 // Essentials media: pictures and videos the creator puts on stream from Control Center (Image and Video).
 // Files live in ~/.livelobbi/media under random names and are served to the overlay at /m/<id>.<ext>.
 // Any page can reach the Bridge on this computer, so uploads are limited: picture and video types only, 80 MB each,
-// 1 GB in all (the oldest go first), and nothing is ever run or opened.
+// 1 GB in all, and nothing is ever run or opened. Nothing is ever deleted by itself: a file that would go over 1 GB is
+// refused with a clear reason, and the library says when it is getting full (80 percent) so the creator chooses what goes.
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
@@ -22,24 +23,24 @@ export function sniff(buf) {
   return ''
 }
 
-export function makeMedia({ HOME }) {
+export function makeMedia({ HOME, total = TOTAL }) {
   const DIR = path.join(HOME, 'media'), LIST = path.join(DIR, 'list.json')
   try { fs.mkdirSync(DIR, { recursive: true }) } catch {}
   let items = []; try { items = JSON.parse(fs.readFileSync(LIST, 'utf8')) || [] } catch {}
   items = items.filter(i => fs.existsSync(path.join(DIR, i.id + '.' + i.ext)))
   const save = () => { try { fs.writeFileSync(LIST, JSON.stringify(items)) } catch {} }
   const pub = i => ({ id: i.id, name: i.name, ext: i.ext, kind: i.ext.match(/mp4|webm|mov/) ? 'video' : 'image', size: i.size, at: i.at, url: '/m/' + i.id + '.' + i.ext })
-  function trim() {
-    let tot = items.reduce((a, i) => a + i.size, 0)
-    while (tot > TOTAL && items.length) { const o = items.shift(); tot -= o.size; try { fs.unlinkSync(path.join(DIR, o.id + '.' + o.ext)) } catch {} }
-  }
+  const used = () => items.reduce((a, i) => a + i.size, 0)
+  const mb = n => Math.round(n / 1048576)
+  const room = () => ({ used: used(), limit: total, warn: used() >= total * 0.8, full: used() >= total })
   function add(buf, name, type) {
     const ext = sniff(buf)
     if (!ext || (type && TYPES[type] && TYPES[type] !== ext && !(ext === 'mp4' && TYPES[type] === 'mov'))) return { error: 'That file is not a picture or video this can show (PNG, JPG, WebP, GIF, MP4, WebM or MOV).' }
+    if (used() + buf.length > total) return { error: 'Your media library is full (' + mb(used()) + ' MB of ' + mb(total) + ' MB). Delete files you no longer use to make room for this one (' + mb(buf.length) + ' MB). Nothing is deleted for you.', full: true }
     const id = crypto.randomBytes(8).toString('hex')
     fs.writeFileSync(path.join(DIR, id + '.' + ext), buf)
     const it = { id, ext, size: buf.length, at: Date.now(), name: String(name || 'file').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60) || 'file' }
-    items.push(it); trim(); save(); return pub(it)
+    items.push(it); save(); return { ...pub(it), ...room() }
   }
   function del(id) { const i = items.findIndex(x => x.id === id); if (i < 0) return false; const [o] = items.splice(i, 1); try { fs.unlinkSync(path.join(DIR, o.id + '.' + o.ext)) } catch {} save(); return true }
   function serve(id, ext, req, res, cors) {
@@ -59,7 +60,7 @@ export function makeMedia({ HOME }) {
   function route(url, req, res, cors) {
     const p = url.pathname
     const m = p.match(/^\/m\/([a-f0-9]{16})\.(png|jpg|webp|gif|mp4|webm|mov)$/); if (m) { serve(m[1], m[2], req, res, cors); return true }
-    if (p === '/api/media' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ items: items.map(pub).reverse() })); return true }
+    if (p === '/api/media' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ items: items.map(pub).reverse(), ...room() })); return true }
     if (p === '/api/media' && req.method === 'POST') {
       const len = +req.headers['content-length'] || 0
       const fail = (code, error) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error })) }
@@ -69,7 +70,7 @@ export function makeMedia({ HOME }) {
       req.on('end', () => {
         if (big) return fail(413, 'That file is over 80 MB.')
         const out = add(Buffer.concat(parts), url.searchParams.get('name'), String(req.headers['content-type'] || '').split(';')[0])
-        if (out.error) return fail(415, out.error)
+        if (out.error) return fail(out.full ? 507 : 415, out.error)
         res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(out))
       })
       return true
@@ -81,5 +82,5 @@ export function makeMedia({ HOME }) {
     }
     return false
   }
-  return { route, add, del, list: () => items.map(pub) }
+  return { route, add, del, room, list: () => items.map(pub) }
 }
