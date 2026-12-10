@@ -48,6 +48,9 @@ ok(Object.values(s.features).every(v => v === true), 'linked to the account with
 ok(await code('/api/moments') === 200 && await code('/api/live/census') === 200 && (await (await fetch(B + '/api/act/list')).json()).actions.some(a => a.id === 'es.flash'), 'founder: Moments, the census and actions answer')
 { const al = (await (await fetch(B + '/api/act/list')).json()).actions, pl = await (await fetch(B + '/api/act', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ id: 'moment.play', args: { id: 'no-such-clip' } }) })).json()
   ok(al.some(x => x.id === 'moment.play') && al.some(x => x.id === 'moment.stop') && pl.ok === false && pl.why === 'nothing to do', 'founder: a saved moment can be sent to the stream by an action; an unknown clip does nothing') }
+{ const al = (await (await fetch(B + '/api/act/list')).json()).actions.map(x => x.id), act = (id, args) => fetch(B + '/api/act', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ id, args: args || {} }) }).then(r => r.json())
+  const want = ['es.timer.start', 'es.timer.pause', 'es.timer.reset', 'es.intermission', 'es.announce.next', 'es.slides.next', 'es.slides.prev', 'es.sound.play', 'es.sound.stop']
+  ok(want.every(id => al.includes(id)) && (await act('es.timer.start', { id: 'Timer 1' })).ok === true && (await act('es.intermission', { on: true })).ok === true && (await act('es.sound.play')).ok === false, 'founder: the newer Essentials tools have their actions (timer, intermission, announcements, slides, sound); a sound needs a name') }
 // ---- access taken away while things are running ----
 const REC = fs.mkdtempSync(path.join(os.tmpdir(), 'llrec-'))
 await post('/api/moments/config', { on: true, src: 'folder', folder: REC }); await sleep(900); s = await state()
