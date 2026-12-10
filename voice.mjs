@@ -46,7 +46,7 @@ const STARTER = [
   { name: 'Bring it back', phrases: ['bring it back'], action: { id: 'es.hideall', args: { on: false } } }
 ]
 
-export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch }) {
+export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch }) {
   const DIR = path.join(HOME, 'voice'), F = path.join(DIR, 'config.json'), SF = path.join(DIR, 'speakers.json'), MD = modelsDir || path.join(DIR, 'models')
   try { fs.mkdirSync(DIR, { recursive: true }); fs.mkdirSync(MD, { recursive: true }) } catch {}
   const KEY = 'llvoice_local:data'
@@ -107,7 +107,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     return items
   }
   function start() {
-    if (child || !C.on) return
+    if (child || !C.on || !allowed()) return   // not this account's feature: the engine never starts
     err = ''; ready = false
     try {
       // the native library sits in its own folder per system; point the loader at it as well, for systems that need telling
@@ -169,7 +169,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     if (ear && ear !== ws) try { ear.close() } catch {}
     ear = ws
     ws.on('message', (data, isBinary) => {
-      if (isBinary) { if (!C.on || muted || !child || !ready) return; if (data.byteLength > 64000 || data.byteLength % 4) return; lastPcm = now()
+      if (isBinary) { if (!C.on || muted || !child || !ready || !allowed()) return; if (data.byteLength > 64000 || data.byteLength % 4) return; lastPcm = now()
         const f = new Float32Array(data.byteLength / 4); Buffer.from(data.buffer, data.byteOffset, data.byteLength).copy(Buffer.from(f.buffer)); try { child.send({ t: 'pcm', b: f }) } catch {} return }
       let m; try { m = JSON.parse(String(data)) } catch { return }
       if (m.t === 'devices' && Array.isArray(m.list)) { devices = m.list.slice(0, 30).map(d => ({ id: txt(d.id, 200), name: txt(d.name, 80) })); send({ type: 'llvoice', status: status(), devices }) }
@@ -179,7 +179,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     tellEar()
   }
   const tellEar = () => { if (ear) try { ear.send(JSON.stringify({ t: 'cfg', on: !!C.on && !muted, mic: C.mic })) } catch {} }
-  const earWindow = () => { if (desk && desk.setEarWindow) try { desk.setEarWindow(!!C.on) } catch {} }
+  const earWindow = () => { if (desk && desk.setEarWindow) try { desk.setEarWindow(!!C.on && allowed()) } catch {} }
 
   // ---- the speaker model: fetched once, checked against its fingerprint ----
   async function download() {
@@ -278,7 +278,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     act.register('voice.mute', { name: 'Mute LobbiVoice (emergency)', group: 'LobbiVoice' }, () => { quick({ muted: true }) })
     act.register('voice.ptt', { name: 'Push to talk (hold to speak a command)', group: 'LobbiVoice', cooldown: 0 }, a => { quick({ ptt: true, ms: a && a.ms }) })
   }
-  if (C.on) setTimeout(() => { start(); earWindow() }, 1500).unref?.()
+  if (C.on) setTimeout(() => { if (allowed()) { start(); earWindow() } }, 1500).unref?.()
   return { route, onEar, hold, status, state: pub, setConfig, command, enroll, quick, download, stop, _heard: heard, _engine: () => child, _labels: () => labelOf, _flush: flush, _ready: () => ready }
 }
 
