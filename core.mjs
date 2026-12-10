@@ -203,6 +203,7 @@ const server = http.createServer((req, res) => {
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
   if (MEDIA.route(url, req, res, cors)) return
   if (SCHOOL.route(url, req, res, cors)) return
+  if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (MOMENTS.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
@@ -245,6 +246,7 @@ const wss = new WebSocketServer({ server })
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false
+const CENSUS = {}, STARTED = Date.now()
 const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} try { MOMENTS.onEvent(ev) } catch {} }
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
@@ -294,6 +296,7 @@ function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live
 function cloudSend(ev) {
   if (!room || !roomOk) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
+  if (ev.type === 'mod') return                          // moderation activity is private: it never leaves this computer
   if (ev.type === 'like') {                              // likes are bundled every 2 seconds
     // keep who tapped: games that split likes by viewer (Tug of War) read the 'by' list
     if (!likeBuf) likeBuf = { ...ev, count: 0, by: {} }
@@ -443,7 +446,23 @@ function startLive() {
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
-  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '' }))
+  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
+  // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
+  // Only the new level is in the notice; nothing is guessed here.
+  on(WebcastEvent.BARRAGE, d => {
+    const t = Number(d.msgType ?? -1), g = t === 8 ? d.userGradeParam : t === 10 ? d.fansLevelParam : null
+    if (!g || !(Number(g.currentGrade) > 0) || !g.user) return
+    send({ type: 'levelup', kind: t === 8 ? 'gifter' : 'fan', user: who(g.user), level: Number(g.currentGrade), badge: d.badge?.combine?.icon?.url?.[0] || d.icon?.url?.[0] || '' })
+  })
+  // Moderation, only what the viewer connection really carries. Deleted messages arrive without saying who deleted them
+  // (by: null means unknown, never a guess). A pin says who pinned. Blocks, mutes and moderator changes have no message
+  // of their own in this connection's schema, so none is reported until a real payload is seen (see the census below).
+  on(WebcastEvent.IM_DELETE, d => { const m = (d.deleteMsgIdsList || []).map(String).slice(0, 50), u = (d.deleteUserIdsList || []).map(String).slice(0, 50); if (m.length || u.length) send({ type: 'mod', kind: 'delete', msgIds: m, userIds: u, by: null }) })
+  on(WebcastEvent.ROOM_PIN, d => { const cm = d.chatMessage; send({ type: 'mod', kind: cm ? 'pin' : 'pinchange', by: d.operator ? who(d.operator) : null, target: cm?.user ? who(cm.user) : null, text: String(cm?.comment || cm?.content || '').slice(0, 200), action: Number(d.action ?? 0) }) })
+  on(WebcastEvent.CONTROL_MESSAGE, d => { const pi = d.punishInfo; if (pi && (pi.punishType || pi.punishReason)) send({ type: 'mod', kind: 'tiktok', by: { tiktok: true }, target: null, reason: String(pi.showReason || pi.punishReason || pi.punishType || '').slice(0, 160), duration: Number(pi.duration || 0) || 0 }) })
+  // Census: how many of each kind of message TikTok sent this session, with the action number and whether an operator
+  // was attached. Counts only, never names or text. It is how a real LIVE shows what moderation data exists.
+  try { c.on(WebcastEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
   let meId = ''; const giftIds = new Set()
   const mine = id => !!meId && id === meId

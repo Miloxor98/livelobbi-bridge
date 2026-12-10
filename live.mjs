@@ -37,11 +37,23 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     if (!topT) topT = setTimeout(go, 600)
   }
 
+  const CHATS = new Map(), NAMES = new Map()
   function onEvent(ev) {
     if (!ev || !ev.type) return
     if (ev.type === 'liveTop?') return top(true)
     if (ev.type === 'llwin') return win(ev)
     if (ev.test || (isTest() && ev.type !== 'battleEnd')) return
+    // moderation activity (private to the creator): who a deleted message belonged to is looked up from the message id,
+    // never guessed; `by` stays null when TikTok did not say who acted
+    if (ev.type === 'chat' && ev.mid) { CHATS.set(ev.mid, { id: ev.user?.id || '', name: ev.user?.name || ev.user?.handle || '' }); if (CHATS.size > 600) CHATS.delete(CHATS.keys().next().value); if (ev.user?.id) NAMES.set(String(ev.user.id), ev.user.name || ev.user.handle || ''); if (NAMES.size > 3000) NAMES.delete(NAMES.keys().next().value) }
+    if (ev.type === 'mod') {
+      const P = u => u ? (u.tiktok ? { tiktok: true, name: 'TikTok' } : { id: String(u.id || ''), name: String(u.name || u.handle || '').slice(0, 60), mod: !!u.mod }) : null
+      let target = P(ev.target), n = 1
+      if (ev.kind === 'delete') { const t = (ev.msgIds || []).map(m => CHATS.get(m)).find(Boolean); n = (ev.msgIds || []).length || 1; if (t) target = { id: t.id, name: t.name }; else if ((ev.userIds || [])[0]) { const id = String(ev.userIds[0]); target = { id, name: NAMES.get(id) || '' }; ev.all = true } }
+      const row = { t: Date.now(), kind: String(ev.kind).slice(0, 20), by: P(ev.by), target, n, ...(ev.all ? { all: true } : {}), ...(ev.text ? { text: String(ev.text).slice(0, 200) } : {}), ...(ev.reason ? { reason: String(ev.reason).slice(0, 160) } : {}), ...(ev.duration ? { duration: +ev.duration } : {}) }
+      ;(S.mod = S.mod || []).push(row); if (S.mod.length > 400) S.mod.shift(); save()
+      return row
+    }
     if (ev.sim && !['llwin'].includes(ev.type)) return
     if (ev.type === 'gift') {
       touch(); const id = uid(ev.user); if (!id) return
@@ -74,7 +86,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
   const streaks = () => { let best = 0, run = 0; S.battles.forEach(b => { run = b.res === 'win' ? run + 1 : 0; best = Math.max(best, run) }); return { best, now: run } }
   const recap = () => {
     const w = {}; S.wins.forEach(x => { const k = x.name.toLowerCase(); (w[k] = w[k] || { name: x.name, avatar: x.avatar, n: 0, games: [] }).n++; if (!w[k].games.includes(x.game)) w[k].games.push(x.game) })
-    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak, came: S.came || undefined,
+    return { sid: S.sid, since: S.since, until: S.ended || S.last, ended: !!S.ended, mins: Math.max(1, Math.round(((S.ended || S.last) - S.since) / 60000)), total: S.total, gifts: S.gifts, likes: S.likes, follows: S.follows, shares: S.shares, peak: S.peak, came: S.came || undefined, mod: (S.mod || []).slice(-400),
       top: topList(10), songs: S.songs.slice(-40), wins: S.wins.slice(-40), champs: Object.values(w).sort((a, b) => b.n - a.n).slice(0, 5),
       seen: seen(Math.round(((S.ended || S.last) - S.since) / 60000)), avgViewers: S.viewN ? Math.round(S.viewSum / S.viewN) : null,
       battles: { bestStreak: streaks().best, streak: streaks().now, w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, list: S.battles.slice(-20) } }
