@@ -307,10 +307,14 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     // A clip from an earlier import is made again when these files hold its moment, or when it was cut from a file that
     // is being moved now; it is replaced, not doubled. Clips recorded live, and imported clips these files have nothing
     // to do with, are kept as they are.
+    const kept = {}
     const redo = S.marks.filter(m => { const it = m.clip && items.find(i => i.id === m.clip); if (!it) return true; if (it.src !== 'import' || busy.has(it.id)) return false
       if (!(it.of || []).some(f => mine.has(f)) && covering(now, m.from, m.to).have < 1) return false
+      if (it.fav || it.label !== m.label) kept[m.id] = { fav: !!it.fav, label: it.label }   // the creator's own star and name go to the new cut
       drop(it); m.clip = ''; return true })
-    const r = await extractMarks(files, redo, 'import', S); save()
+    const r = await extractMarks(files, redo, 'import', S)
+    for (const m of S.marks) { const k = kept[m.id], it = k && m.clip && items.find(i => i.id === m.clip); if (it) { it.fav = k.fav; it.label = k.label } }
+    save()
     return { ok: r.made > 0, ...r, files: now.length, t0: now[0].t0, by: lay[0].by, why: r.made ? '' : r.why || 'None of the moments fall inside ' + (files.length > 1 ? 'those recordings' : 'that recording') + '. Try the timing nudge.' }
   }
   const slots = () => Math.ceil((Math.max(C.sec, 60) + (C.max || 300) + (C.pre || 15)) / segSec) + 3

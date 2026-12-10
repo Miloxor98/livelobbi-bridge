@@ -58,6 +58,10 @@ const S = Object.values(MO.sessions())[0]
   const r2 = await A.post('/api/moments/import', { paths: [fa, fb], starts: { [fb]: s(20) } }), g2 = await A.get()
   ok(r2.ok && g2.items.length === 4 && mp4s(HOME).length === 4 && !g2.items.find(i => i.label === 'Across the gap').note && g2.items.some(i => i.label === 'While nothing recorded'), 'moving the second file to start where the first ends closes the gap: the clips are made again, none doubled, no missing note')
   ok(g2.pending.length === 1 && g2.pending[0].label === 'Runs past the end', 'a clip cut from the moved file that it no longer holds goes back to waiting, it is not left showing the wrong seconds')
+  // a clip the creator starred and named keeps both when it is cut again
+  { const g3 = await A.get(), x = g3.items.find(i => i.label === 'In the first file'); await A.post('/api/moments/fav', { id: x.id, on: true }); await A.post('/api/moments/rename', { id: x.id, label: 'My best one' })
+    await A.post('/api/moments/import', { paths: [fa, fb], starts: { [fb]: s(20) }, offset: 1 }); const g4 = await A.get(), y = g4.items.find(i => i.label === 'My best one')
+    ok(y && y.fav === true && y.id !== x.id && g4.items.length === 4, 'cutting again with a nudge keeps the star and the name the creator gave a clip') ; await A.post('/api/moments/rename', { id: y.id, label: 'In the first file' }); await A.post('/api/moments/fav', { id: y.id, on: false }) }
   // files laid end to end when they do not carry their own time (a replay downloaded in two parts)
   const later = new Date(T0 + 7200000); fs.utimesSync(fa, later, later); fs.utimesSync(fb, later, later)
   const lk2 = await A.post('/api/moments/look', { paths: [fa, fb] })
@@ -181,6 +185,7 @@ const S = Object.values(MO.sessions())[0]
   let g = await A.get(); const c1 = g.items[0]
   ok(c1 && c1.src === 'folder' && c1.dur >= 2 && c1.dur <= 5.5 && /first [3-7] seconds/.test(c1.note), 'the recording started after the moment began: the part that exists is cut (' + (c1 && c1.dur) + 's) and the clip says so: ' + (c1 && c1.note))
   await at(10); gift(MO, 'a', 'Nando', 5000)                    // 10s: in the first file
+  ok(!!(await A.get()).open, 'while the gifts keep a moment open, the Bridge says a highlight window is open')
   await new Promise(r => pa.on('close', r))
   await at(15); const pb = rec(path.join(REC, 'live 2.mkv'), 13, 'blue')   // 15s: the recorder is started again
   await at(15.9); gift(MO, 'b', 'Linda', 9000)                  // keeps the moment open into the second file
