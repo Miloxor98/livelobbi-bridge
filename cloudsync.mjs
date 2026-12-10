@@ -51,7 +51,10 @@ export function makeCloudSync({ HOME, sync, track, can = () => false, now = () =
     for (const k of Object.keys(gone)) if (!st.mine[k] && !isDeviceKey(k) && st.sent[k] !== 'gone:' + gone[k] && st.sent[k] !== undefined) out.push({ k, del: true, at: gone[k] })
     return out
   }
-  const fail = e => { fails++; info.error = String((e && e.message) || e || 'could not reach LiveLobbi').slice(0, 120); wait = now() + Math.min(every, 20000 * 2 ** Math.min(fails - 1, 4)) }
+  // (until the settings table exists at LiveLobbi the server answers "no such thing": say so plainly and ask rarely)
+  const fail = e => { fails++; const m = String((e && e.message) || e || ''); const missing = /server 40[04]/.test(m)
+    info.error = missing ? 'sharing settings between computers is not switched on at LiveLobbi yet' : 'LiveLobbi could not be reached'
+    wait = now() + (missing ? Math.max(every, 30 * 60000) : Math.min(every, 20000 * 2 ** Math.min(fails - 1, 4))) }
   // one round: fetch and merge first, then send. Returns what happened (tests and the Backups screen read it).
   async function cycle() {
     if (busy) return { busy: true }

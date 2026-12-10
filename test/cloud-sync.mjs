@@ -15,9 +15,15 @@ const T = tally('cloud-sync'), ok = T.ok
 if (await fetch('http://127.0.0.1:8787/api/state', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) { console.log('  FAIL port 8787 is free for this test (another Bridge is running: run under flock /tmp/ll-8787.lock)'); T.done(); process.exit(1) }
 const api = await makeApi({ port: 8968, security: true }), x = api.x
 const MIG = SITE + 'supabase/migrations/2026-12-settings-sync.sql'
+// before the migration is run (production today): the Bridge says so plainly, keeps everything, and asks again rarely
+process.env.LL_SB_URL = api.url
+{ const { makeTrack } = await import('../track.mjs'), { makeSync } = await import('../sync.mjs'), { makeCloudSync } = await import('../cloudsync.mjs')
+  const H0 = fs.mkdtempSync(path.join(os.tmpdir(), 'llcs0-')), tr = makeTrack({ HOME: H0, VERSION: 'test', isTest: () => false }), sy = makeSync({ HOME: H0, version: '3.4.0' }), cl = makeCloudSync({ HOME: H0, sync: sy, track: tr, can: () => true, timers: false })
+  const acct = await api.acct('zulu'); await x.q(`insert into public.entitlements (profile_id, kind) values ($1, 'founder')`, [acct]); await tr.link(await api.code(acct))
+  sy.put('lldc_zulu:opts', { theme: 'gold' }, Date.now() - 5000); const r0 = await cl.cycle()
+  ok(r0.error === 'offline' && /not switched on at LiveLobbi yet/.test(cl.status().error) && cl.status().waiting === 1 && sy.get('lldc_zulu:opts').v.theme === 'gold', 'before the migration is run on the server: nothing breaks, the change waits, and the reason is said plainly'); tr.stop() }
 await x.run(MIG); let twice = true; try { await x.run(MIG) } catch (e) { twice = String(e.message) }
 ok(twice === true, 'the migration runs, and runs a second time without complaint' + (twice === true ? '' : ': ' + twice))
-process.env.LL_SB_URL = api.url   // the link module reads its server address when it is loaded
 const { makeTrack } = await import('../track.mjs'), { makeSync, canon } = await import('../sync.mjs'), { makeCloudSync } = await import('../cloudsync.mjs')
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'llcs-'))
 const tracks = []

@@ -34,6 +34,7 @@ const PUBV = JSON.parse(fs.readFileSync(path.join(OLDB, 'package.json'), 'utf8')
 fs.symlinkSync(path.join(HERE, 'node_modules'), path.join(OLDB, 'node_modules'))
 
 const x = await makeDb({ security: true })
+await x.run(SITE + 'supabase/migrations/2026-12-settings-sync.sql')   // settings between linked computers
 const cloud = await startCloud({ x, port: 8961 }), oldSite = startSite({ port: 8962, cloud: cloud.url, lockdown: false, root: OLDS.replace(/\/?$/, '/') }), newSite = startSite({ port: 8964, cloud: cloud.url })
 // One address for the website before and after the update, as in real life (livelobbi.com stays livelobbi.com), so a
 // browser keeps its storage across it: this front door hands each request to the public site or to this one.
@@ -174,6 +175,9 @@ try {
   await cc.click('#ccsPts summary'); await cc.click('#ccsDev summary'); t = await txt()
   ok(new RegExp(`Before the Bridge updated from ${BRIDGE_VERSION.replace(/\./g, '\\.')} to 9\\.9\\.9`).test(t) && /Bridge \d/.test(t), 'Backups: restore points are listed with the reason each was made')
   ok(/What stays on this computer/.test(t) && ['Window and monitor positions', 'Workspace layouts for this screen size', 'OBS address', 'Recording folder', 'Microphone choice'].every(w => t.includes(w)), 'Backups: what stays on this computer is listed')
+  ok(/Your other computers/.test(t) && /kept the same on every computer linked/.test(t) && (/Last matched/.test(t) || /Matching for the first time/.test(t)), 'Backups: the card for your other computers says where things stand')
+  ok(await until(async () => (await x.q(`select count(*)::int n from public.settings_sync where profile_id = $1`, [F]))[0].n >= 5, 12000, 400), 'and after the update the account-wide settings from the public version are on LiveLobbi\'s (test) server for the creator\'s other computers')
+  { const sent = JSON.stringify(await x.q(`select k, v from public.settings_sync where profile_id = $1`, [F])); ok(/Battle night/.test(sent) && /MILO WHEEL/.test(sent) && !/llTogether_dc|llv2:[a-z]+:tab/.test(sent), 'with the saved arrangement and the wheel\'s list, without interface state') }
   // one tool, one version
   await cc.click('#ccsTools summary'); await cc.click(`.ccs .tool[data-tool="lldc_${U}"]`); await cc.waitForSelector('.ccs [data-tv]', { timeout: 6000 }); t = await txt()
   ok(/Coin and Dice: earlier versions/.test(t) && /settings only/.test(t) && /whole tool/.test(t), 'Backups: choosing one tool shows its earlier versions (single changes and restore points)')
@@ -182,6 +186,12 @@ try {
   await cc.click(`.ccs [data-tv="lldc_${U}:opts"]`); await sleep(900)
   const whAfter = await getJ('/api/sync?k=llwh_' + U + ':opts')
   ok((await getJ('/api/sync?k=lldc_' + U + ':opts')).v.fade === 40 && same(whAfter, whBefore), 'Backups: bringing back one version of one tool changes that tool only')
+  // removing one tool's saved settings (two taps), then taking that back
+  await cc.click(`.ccs .tool[data-tool="llsb_${U}"]`); await cc.waitForSelector('.ccs #ccsForget', { timeout: 6000 }); await cc.click('.ccs #ccsForget'); await sleep(300); await cc.click('.ccs #ccsForget'); await cc.waitForSelector('.ccs #ccsDone', { timeout: 6000 })
+  ok(!(await getJ('/api/sync?k=llsb_' + U + ':data')).v && /saved settings removed/.test(await txt()), 'Backups: one tool\'s saved settings can be removed (tap twice)')
+  if (SHOTS) await cc.locator('.ccs').screenshot({ path: path.join(SHOTS, 'backups-4-other-computers-and-undo.png') })
+  await cc.click('.ccs #ccsUndo'); await sleep(900)
+  ok(/ZED/.test((await getJ('/api/sync?k=llsb_' + U + ':data')).v.llsb), 'Backups: and "Undo this" brings them back')
   // export, then import the same file
   const file = await getJ('/api/sync/export?scope=all'), acct = await getJ('/api/sync/export?scope=account')
   ok(file.app === 'livelobbi-settings' && Object.keys(file.store).length >= 6 && acct.scope === 'account', 'Backups: everything is saved to one file')

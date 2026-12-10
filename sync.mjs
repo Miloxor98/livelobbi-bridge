@@ -33,6 +33,8 @@ export const DEVICE_ONLY = [
   { id: 'obs', what: 'OBS address', where: 'The address and password this computer uses to reach OBS.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['obs', 'obsUrl', 'obsHost', 'obsPort', 'obsPass'], outside: true },
   { id: 'folder', what: 'Recording folder', where: 'The folder on this computer where your LIVE recordings are saved.', key: /^llmoments[A-Za-z0-9_.@-]*:(opts|data)$/, field: ['folder', 'recFolder'], outside: true },
   { id: 'interface', what: 'How each page was left open', where: 'Which tab and sections were open, the zoom and what was selected in control pages and the Control Center.', key: /:(ui|data)$/, item: /^(llv2:[^:]*:(tab|sx|keysOpen|u)$|llfold:|llTogether_|llSnap$|es\.|lv\.|llgs\.fold$|llfx\.|llcc\.(cur|folded|zoom|ui|recent)$)/ },
+  { id: 'voiceprint', what: 'Voice enrolment', where: 'The voice samples LobbiVoice learned on this computer.', key: /^$/, outside: true },
+  { id: 'media', what: 'Pictures and videos', where: 'Media files you added to the Bridge on this computer. Settings that use one say so when the file is not there.', key: /^$/, outside: true },
   { id: 'mic', what: 'Microphone choice', where: 'Which microphone LobbiVoice listens to on this computer.', key: /^llvoice_[A-Za-z0-9_.@-]*:data$/, field: ['mic', 'micName'] }
 ]
 const plain = v => !!v && typeof v === 'object' && !Array.isArray(v)
