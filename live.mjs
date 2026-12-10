@@ -131,8 +131,24 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     const m = /^set([1-9])$/.exec(what || ''); if (m) { const s = SETS.list[+m[1] - 1]; return s ? apply(s.id) : false }
     return false
   }
+  // Your own shortcuts: any shared action (a game's main button, an Essentials element, Save a moment, LobbiVoice) on
+  // Ctrl+Alt+Shift (Cmd+Option+Shift on a Mac) plus a letter, a number or F1 to F12, so they never clash with the 13 above.
+  const KEY_OK = /^([A-Z0-9]|F([1-9]|1[0-2]))$/
+  const customKeys = () => (Array.isArray(SETS.keys.custom) ? SETS.keys.custom : []).filter(c => c && KEY_OK.test(c.key) && typeof c.act === 'string')
+  function setCustom(list) {
+    const out = [], used = new Set()
+    for (const c of Array.isArray(list) ? list.slice(0, 40) : []) {
+      const key = String(c && c.key || '').toUpperCase(), id = String(c && c.act || '')
+      if (!KEY_OK.test(key) || used.has(key) || !/^[a-z]{2,10}\.[A-Za-z0-9.]{1,40}$/.test(id) || (act && !act.has(id))) continue
+      const args = {}; if (c.args && typeof c.args === 'object') for (const [k, v] of Object.entries(c.args).slice(0, 6)) if (/^[a-z]{1,12}$/.test(k)) args[k] = typeof v === 'boolean' ? v : String(v).slice(0, 200)
+      used.add(key); out.push({ key, act: id, args })
+    }
+    SETS.keys.custom = out; saveSets(); syncKeys(); return out
+  }
   function syncKeys() {
-    try { const L = globalThis.LLD; if (L && L.setKeyGroup) L.setKeyGroup('live', SETS.keys.on ? HOTKEYS.map(([id, k]) => ({ id, key: 'CommandOrControl+Alt+' + k })) : [], hotkey) } catch {}
+    const own = customKeys().map(c => ({ id: 'c:' + c.key, key: 'CommandOrControl+Alt+Shift+' + c.key }))
+    const run = id => { if (id.startsWith('c:')) { const c = customKeys().find(x => 'c:' + x.key === id); return c && act ? act.run(c.act, c.args || {}, { src: 'hotkey' }).ok : false } return hotkey(id) }
+    try { const L = globalThis.LLD; if (L && L.setKeyGroup) L.setKeyGroup('live', SETS.keys.on ? HOTKEYS.map(([id, k]) => ({ id, key: 'CommandOrControl+Alt+' + k })).concat(own) : [], run) } catch {}
   }
   setTimeout(syncKeys, 1500)
 
@@ -162,7 +178,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       if (p === '/api/live/reset') { reset(false); return ok({ ok: true, recap: recap() }) }
       if (p === '/api/live/hotkey') return ok({ ok: hotkey(String(j.do || '')) })
-      if (p === '/api/live/keys') { SETS.keys.on = !!j.on; saveSets(); syncKeys(); return ok({ ok: true, keys: SETS.keys }) }
+      if (p === '/api/live/keys') { if ('on' in j) SETS.keys.on = !!j.on; if ('custom' in j) setCustom(j.custom); else { saveSets(); syncKeys() } return ok({ ok: true, keys: SETS.keys }) }
       if (p === '/api/live/token') { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets(); return ok({ ok: true, token: SETS.token }) }
       if (p === '/api/live/sets/save') {
         const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
