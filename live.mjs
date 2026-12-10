@@ -41,8 +41,11 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
   function onEvent(ev) {
     if (!ev || !ev.type) return
     if (ev.type === 'liveTop?') return top(true)
-    if (ev.type === 'llwin') return win(ev)
+    // pretend activity never reaches the recap: a winner from Bridge Test mode or from pretend viewers, and moderation rows
+    // that came from a page's test buttons (real ones only ever come from TikTok itself, never relayed by a page)
+    if (ev.type === 'llwin') return (ev.test || isTest()) ? undefined : win(ev)
     if (ev.test || (isTest() && ev.type !== 'battleEnd')) return
+    if (ev.type === 'mod' && ev.sim) return
     // moderation activity (private to the creator): who a deleted message belonged to is looked up from the message id,
     // never guessed; `by` stays null when TikTok did not say who acted
     if (ev.type === 'chat' && ev.mid) { CHATS.set(ev.mid, { id: ev.user?.id || '', name: ev.user?.name || ev.user?.handle || '' }); if (CHATS.size > 600) CHATS.delete(CHATS.keys().next().value); if (ev.user?.id) NAMES.set(String(ev.user.id), ev.user.name || ev.user.handle || ''); if (NAMES.size > 3000) NAMES.delete(NAMES.keys().next().value) }
@@ -116,8 +119,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     act.register('set.next', { name: 'Next layout set', group: 'Layout sets' }, () => hotkeyRaw('setnext'))
     for (let n = 1; n <= 9; n++) act.register('set.' + n, { name: 'Layout set ' + n, group: 'Layout sets' }, () => hotkeyRaw('set' + n))
   }
-  function hotkey(what, src = 'hotkey') {
-    if (act) { const id = HK2ACT[what] || (/^set[1-9]$/.test(what) ? 'set.' + what.slice(3) : what); if (act.has(id)) return act.run(id, {}, { src }).ok }
+  function hotkey(what, src = 'hotkey', args = {}) {
+    if (act) { const id = HK2ACT[what] || (/^set[1-9]$/.test(what) ? 'set.' + what.slice(3) : what); if (act.has(id)) return act.run(id, args, { src }).ok }
     return hotkeyRaw(what)
   }
   function hotkeyRaw(what) {
@@ -139,8 +142,12 @@ export function makeLive({ HOME, send, isTest, songs, act = null }) {
     const p = url.pathname
     const ok = o => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
     // Stream Deck (Website action, "GET request in background") and other apps: /api/hotkey/clear?k=your-key
-    const hk = /^\/api\/hotkey\/([a-z0-9]{3,8})$/.exec(p)
-    if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true } ok({ ok: hotkey(hk[1], 'deck') }); return true }
+    // Any shared action has an address too (a dotted name: tool.trivia, es.hideall, moment.save, voice.mute). What it needs
+    // (an element's name, a preset) goes after the key: /api/hotkey/es.toggle?k=your-key&name=Webcam frame
+    const hk = /^\/api\/hotkey\/([a-z0-9]{3,8}|[a-z]{2,10}\.[A-Za-z0-9.]{1,40})$/.exec(p)
+    if (hk) { if (url.searchParams.get('k') !== SETS.token) { res.writeHead(403, cors); res.end('Wrong key. Copy the link again from the Control Center.'); return true }
+      const args = {}; for (const [k, v] of url.searchParams) if (k !== 'k' && /^[a-z]{1,12}$/.test(k)) args[k] = String(v).slice(0, 200)
+      ok({ ok: !!hotkey(hk[1], 'deck', args) }); return true }
     if (!p.startsWith('/api/live')) return false
     const origin = String(req.headers.origin || '')
     if (origin && !OK_ORIGIN.test(origin)) { res.writeHead(403, cors); res.end(); return true }

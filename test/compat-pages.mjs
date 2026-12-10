@@ -47,8 +47,7 @@ const LIST = [
   ['game overlay (Hang On)', S + '/play/hangon/?u=miloxor&theme=onyx'], ['game controls (Hang On)', S + '/play/hangon/control.html?u=miloxor'],
   ['game overlay (Trivia)', S + '/play/trivia/?u=miloxor'], ['Battle Tools', S + '/play/battle/?u=miloxor'], ['Battle Scoreboard', S + '/play/scoreboard/?u=miloxor'],
   ['Stream Overlays', S + '/play/overlays/?u=miloxor'], ['Song Requests', S + '/play/songs/?u=miloxor'], ['TextHooks', S + '/play/texthooks/?u=miloxor'], ['Chat Voices', S + '/play/tts/?u=miloxor'],
-  ['one-source LIVE page', S + '/play/live/?u=miloxor'], ['Overlay FX', S + '/play/fx/?u=miloxor'], ['Overlay FX phone buttons', S + '/play/fx/control.html?u=miloxor'],
-  ['LobbiArcade stream page', S + '/arcade/live/?u=miloxor'],
+  ['one-source LIVE page', S + '/play/live/?u=miloxor'], 
   ['Control Center (served by the Bridge)', B + '/control'],
 ]
 for (const [name, url] of LIST) await open(name, url)

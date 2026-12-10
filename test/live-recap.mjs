@@ -44,4 +44,19 @@ const H6 = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')); const L6 = makeLive({ 
 L6.onEvent({ type: 'gift', user: { id: 'g', name: 'G' }, coins: 50, count: 1 }); const sid6 = L6.recap().sid; L6.reset()
 L6.reset(); const hist = JSON.parse(fs.readFileSync(path.join(H6, 'live_history.json'), 'utf8'))
 ok(hist.length === 1 && hist[0].sid === sid6 && hist[0].total === 50, 'a finished LIVE goes into history once; an empty one does not')
+// pretend activity never reaches the recap (spec: simulated activity cannot affect real LIVE statistics)
+{ const H7 = fs.mkdtempSync(path.join(os.tmpdir(), 'llrecap7-')); let testing = false
+  const L7 = makeLive({ HOME: H7, send: () => {}, isTest: () => testing, songs: () => null })
+  L7.onEvent({ type: 'gift', user: { id: 'r', name: 'Real' }, coins: 10, count: 1 })
+  L7.onEvent({ type: 'llwin', game: 'Trivia', name: 'Real Winner', sim: true })                       // a real winner, reported by the game page
+  L7.onEvent({ type: 'llwin', game: 'Trivia', name: 'Pretend Winner', sim: true, test: true })       // a winner who was only a pretend viewer
+  testing = true; L7.onEvent({ type: 'llwin', game: 'Wheel', name: 'Test Mode Winner', sim: true }); testing = false
+  L7.onEvent({ type: 'mod', kind: 'delete', msgIds: ['q1'], userIds: [], by: null, sim: true })      // a page's test button
+  L7.onEvent({ type: 'gift', user: { id: 'p', name: 'Pretend' }, coins: 999, count: 1, sim: true })
+  L7.onEvent({ type: 'gift', user: { id: 'p2', name: 'Pretend2' }, coins: 999, count: 1, test: true })
+  L7.onEvent({ type: 'mod', kind: 'delete', msgIds: ['q2'], userIds: [], by: null })                 // a real one, from TikTok
+  const r7 = L7.recap(), wins = (r7.wins || []).map(w => w.name)
+  ok(wins.length === 1 && wins[0] === 'Real Winner', 'only the real winner is in the recap; pretend-viewer and Test mode winners are not (' + wins.join(', ') + ')')
+  ok((r7.mod || []).length === 1, 'a moderation row from a page test button is not recorded; the real one is (' + (r7.mod || []).length + ')')
+  ok(r7.total === 10, 'pretend gifts add no coins to the LIVE total (' + r7.total + ')') }
 T.done(); process.exit(T.fail ? 1 : 0)

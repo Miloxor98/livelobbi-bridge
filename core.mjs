@@ -267,6 +267,8 @@ const server = http.createServer((req, res) => {
     // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
     if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
     if (p.startsWith('/api/act') && !FEAT.can('essentials') && !FEAT.can('voice') && !FEAT.can('moments')) return off()
+    if ((p.startsWith('/api/media') || p.startsWith('/m/')) && !FEAT.can('essentials')) return off()   // the media library belongs to Essentials
+    if ((p.startsWith('/api/fx/') || p.startsWith('/ov/') || p === '/studio' || p === '/studio/') && !FEAT.can('fx')) return off()   // Overlay FX: playing, stopping and its files, not only editing
     if (p === '/api/live/census' && !FEAT.can('census')) return off() }
   if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
@@ -354,6 +356,7 @@ function account(url, req, res, cors) {
 
 // ---------- websocket for the games ----------
 const wss = new WebSocketServer({ server })
+let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0
 let testOn = false, testMid = 0
@@ -389,7 +392,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
     a => es('flash', { text: String(a.text || '').slice(0, 40), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: ['letters', 'celebrate', 'power', 'panel'].includes(a.style) ? a.style : 'power', size: Math.max(.4, Math.min(2, +a.size || 1)), sound: String(a.sound || '').replace(/[^a-z0-9]/g, '').slice(0, 20) }))
   // a saved Essentials effect (its own words, look, spot, size, length and sound), by id or by its name
   ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
-  ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
+  ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => MOMENTS.press('Moment'))   // remembered for later when the source cuts after the LIVE
   // replay a saved clip on stream through the Essentials Video element (it shows itself while the clip plays and takes
   // itself off when it ends, as that element is set up); needs Essentials as well as Moments
   ACT.register('moment.play', { name: 'Play a moment on stream', group: 'Moments', visual: true, cooldown: 1500, args: { id: 'clip' } }, a => { const it = FEAT.can('essentials') && MOMENTS.list().find(i => i.id === String(a.id || '')); if (!it) return false; es('replay', { src: it.url, name: String(it.label || 'Moment').slice(0, 60), dur: it.dur || it.sec || 0 }) })
@@ -512,7 +515,12 @@ wss.on('connection', (ws, req) => {
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
-      if (m.type === 'sim' && m.event?.type) send({ ...m.event, sim: true })
+      // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
+      // script is not the lock)
+      if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
+      // LiveLobbi is speaking (Chat Voices reads a message out): LobbiVoice ignores commands for as long as that takes, so
+      // the computer's own voice coming back through the microphone can never press anything
+      if (m.type === 'sim' && m.event?.type === 'ttsstate' && m.event.state?.now && VOICE) { const k = m.event.state.now.key; if (k !== lastSpoken) { lastSpoken = k; VOICE.hold(Math.min(15000, 1500 + 75 * String(m.event.state.now.text || '').length)) } }
       if (m.type === 'reconnect') startLive()
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
@@ -770,8 +778,9 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 // ---------- test mode: pretend viewers are chatting ----------
 const FAKE = ['skypops', 'halo_queen', 'zay', 'cloudrider', 'milofan99', 'nova', 'kai', 'ava']
 const WORDS = ['A', 'E', 'I', 'O', 'U', 'R', 'S', 'T', 'N', 'L', 'lets gooo', 'W stream', 'cat', 'pizza', 'guitar', 'angel', 'rocket', 'is it a dog', 'hello!']
+let testLikes = 0
 function setTest(on) {
-  testOn = on; clearInterval(testT)
+  testOn = on; clearInterval(testT); testLikes = 0
   if (!on) { say('   Test mode off.'); return }
   say('   Test mode on: pretend viewers are chatting.')
   testT = setInterval(() => {
@@ -784,7 +793,7 @@ function setTest(on) {
     else if (r < .12) send({ type: 'follow', user: u, test: true })
     else if (r < .14) send({ type: 'share', user: u, test: true })
     if (Math.random() < .03) send({ type: 'viewers', count: 120 + (Math.random() * 60 | 0), test: true })
-    if (Math.random() < .3) { likeTotal += 7; send({ type: 'like', user: u, count: 7, total: likeTotal, test: true }) }
+    if (Math.random() < .3) { testLikes += 7; send({ type: 'like', user: u, count: 7, total: likeTotal + testLikes, test: true }) }   // the real like total is never touched
   }, 1300)
 }
 

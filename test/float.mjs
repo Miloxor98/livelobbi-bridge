@@ -104,7 +104,14 @@ try {
   const pg = await ctx.newPage(), st = watch(pg, { ignore: [/\/api\/(voice|moments)$/] }), asked = []; pg.on('request', q => asked.push(new URL(q.url()).pathname))
   // a second connection to the real Bridge plays the stream source and the Essentials overlay answering Float
   const peer = new WS('ws://localhost:8787', { origin: B }); await new Promise(r => peer.on('open', r))
-  const tell = () => { peer.send(JSON.stringify({ type: 'livesrcstate', sid: 't1', app: 'OBS', size: '1080x1920', game: 'trivia' })); peer.send(JSON.stringify({ type: 'sim', event: { type: 'esstate', state: ES } })) }
+  // This Bridge is not linked, so it does not pass Essentials messages on (checked below). The page's own connection is
+  // wrapped so the test can hand it the Essentials state an entitled Bridge would have passed on.
+  let pageWs = null
+  await pg.routeWebSocket('ws://localhost:8787', ws => { const srv = ws.connectToServer(); pageWs = ws; ws.onMessage(m => srv.send(m)); srv.onMessage(m => ws.send(m)) })
+  const tell = () => { peer.send(JSON.stringify({ type: 'livesrcstate', sid: 't1', app: 'OBS', size: '1080x1920', game: 'trivia' })); if (pageWs) pageWs.send(JSON.stringify({ type: 'esstate', state: ES, sim: true })) }
+  { const ear = new WS('ws://localhost:8787', { origin: B }), heard = []; await new Promise(r => ear.on('open', r)); ear.on('message', d => { try { heard.push(JSON.parse(String(d)).type) } catch {} })
+    peer.send(JSON.stringify({ type: 'sim', event: { type: 'esstate', state: ES } })); peer.send(JSON.stringify({ type: 'sim', event: { type: 'tq', cmd: 'ping' } })); await sleep(700)
+    ok(heard.includes('tq') && !heard.includes('esstate'), 'local: a Bridge whose account lacks Essentials passes game messages on but not Essentials ones'); ear.close() }
   await pg.goto(B + '/float'); await sleep(1500); tell()
   ok(await until(async () => (await names(pg)).includes('Welcome banner'), 5000), 'sim: all features: the bar adds what is pinned in Essentials')
   let n = await names(pg)
@@ -153,7 +160,7 @@ try {
   prefs = await (await fetch(B + '/api/float/prefs')).json()
   ok(prefs.mode === 'expanded' && prefs.esBar === false && prefs.pins.includes('p:pr2') && !prefs.pins.includes('test') && fs.existsSync(path.join(HOME, '.livelobbi', 'float.json')), 'local: after a Bridge restart the preferences are the same (kept in a file on this computer)')
   const peer2 = new WS('ws://localhost:8787', { origin: B }); await new Promise(r => peer2.on('open', r))
-  await pg.reload(); await sleep(1500); peer2.send(JSON.stringify({ type: 'sim', event: { type: 'esstate', state: ES } })); await sleep(300)
+  await pg.reload(); await sleep(1500); if (pageWs) pageWs.send(JSON.stringify({ type: 'esstate', state: ES, sim: true })); await sleep(300)
   await pg.setViewportSize({ width: 92, height: 560 }); await pg.locator('#size').click(); await sleep(500)
   n = await names(pg); ok(n.includes('Chill') && !n.includes('Welcome banner') && !n.includes('x2'), 'sim: with that preference off, Essentials\' own pins stay off the bar but the one pinned in Float stays (' + n.join(', ') + ')')
   // the standard tools come back with one tap

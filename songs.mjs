@@ -154,8 +154,9 @@ export function makeSongs({ HOME, send, live }) {
   // ---------- chat and gifts ----------
   function onEvent(ev) {
     if (!ev || ev.type === 'songs' || !S.refresh) return
-    if (ev.type === 'gift' && ev.user && !ev.test) { const k = uid(ev.user); S.coins[k] = (S.coins[k] || 0) + (Number(ev.coins) || 0); S.coinsAt = Date.now(); order(); save(); emit(true) }
-    if (ev.type === 'gift' && ev.user) {
+    const pretend = !!(ev.test || ev.sim)   // Bridge Test mode and practice buttons: shown, never counted, never touching Spotify
+    if (ev.type === 'gift' && ev.user && !pretend) { const k = uid(ev.user); S.coins[k] = (S.coins[k] || 0) + (Number(ev.coins) || 0); S.coinsAt = Date.now(); order(); save(); emit(true) }
+    if (ev.type === 'gift' && ev.user && !pretend) {
       const g = String(ev.gift || '').toLowerCase(), o = S.opts
       if (o.who === 'gift' && (!o.gift || o.gift === 'any' || g === String(o.gift).toLowerCase())) { const k = uid(ev.user); S.credits[k] = (S.credits[k] || 0) + (Number(ev.count) || 1); save(); toast('credit', 'can request ' + S.credits[k] + ' song' + (S.credits[k] > 1 ? 's' : '') + '. Type ' + o.cmd + ' and a song', ev.user) }
       if (o.skipGift && g === String(o.skipGift).toLowerCase() && now) skip(ev.user.name + ' skipped with a ' + ev.gift)
@@ -164,7 +165,7 @@ export function makeSongs({ HOME, send, live }) {
     const text = String(ev.text || '').trim(), low = text.toLowerCase(), cmd = String(S.opts.cmd || '!sr').toLowerCase(), u = ev.user || {}
     if (low === cmd || low.startsWith(cmd + ' ')) return request(u, text.slice(cmd.length).trim(), ev.test)
     if (low === '!skip') {
-      if (!now) return
+      if (!now || pretend) return
       if ((u.mod || u.me) && S.opts.modSkip) return skip((u.name || 'A mod') + ' skipped')
       if (!(+S.opts.skipVotes)) return
       votes.add(uid(u)); const need = +S.opts.skipVotes

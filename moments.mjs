@@ -574,18 +574,23 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     for (const id of ids) { const it = items.find(i => i.id === id); if (!it) continue; let name = safeName(it.label) + '.mp4', k = 1; while (fs.existsSync(path.join(dir, name))) name = safeName(it.label) + ' ' + (++k) + '.mp4'; try { fs.copyFileSync(path.join(DIR, it.file), path.join(dir, name)); n++ } catch {} }
     return { ok: n > 0, n, folder: dir, why: n ? '' : 'Nothing could be copied there.' }
   }
-  function serve(id, req, res, draft) {
+  function serve(id, req, res, draft, cors) {
     const it = items.find(i => i.id === id); if (!it || (draft && !it.draft)) { res.writeHead(404); return res.end() }
     const f = path.join(DIR, draft ? it.draft.file : it.file); let st; try { st = fs.statSync(f) } catch { res.writeHead(404); return res.end() }
-    const h = { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Private-Network': 'true', 'X-Content-Type-Options': 'nosniff' }
+    const h = { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': (cors && cors['Access-Control-Allow-Origin']) || 'https://livelobbi.com', 'Vary': 'Origin', 'Access-Control-Allow-Private-Network': 'true', 'X-Content-Type-Options': 'nosniff' }
     const m = req.headers.range && req.headers.range.match(/bytes=(\d*)-(\d*)/)
     if (m) { const a = m[1] ? +m[1] : 0, b = m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1; res.writeHead(206, { ...h, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Content-Length': b - a + 1 }); return fs.createReadStream(f, { start: a, end: b }).pipe(res) }
     res.writeHead(200, { ...h, 'Content-Length': st.size }); fs.createReadStream(f).pipe(res)
   }
   // GET /api/moments, POST /api/moments/clip {label, sec}, POST /api/moments/config {...}, POST /api/moments/delete {id}, GET /mo/<id>.mp4
+  // No video is running to cut from right now, but this source cuts afterwards: the moment is remembered instead of lost.
+  // The same for the button, a hotkey, a shared action and a voice command (press()).
+  const later = () => !active() && C.on && (C.src === 'import' || (C.src === 'folder' && FOLD.state === 'later'))
+  const remember = (sec, label) => { const now = Date.now(); mark(now - sec * 1000, now, 'button', label, []) }
+  function press(label = 'Moment') { if (later()) { remember(C.sec, label); return true } clip(label); return active() }
   function route(url, req, res, cors) {
     const p = url.pathname
-    const m = p.match(/^\/mo\/([A-Za-z0-9_-]{8,400})\.mp4$/); if (m) { serve(m[1], req, res, url.searchParams.has('draft')); return true }
+    const m = p.match(/^\/mo\/([A-Za-z0-9_-]{8,400})\.mp4$/); if (m) { serve(m[1], req, res, url.searchParams.has('draft'), cors); return true }
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
     if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, source: C.src === 'folder' ? { kind: 'folder', state: FOLD.state, msg: FOLD.msg, file: FOLD.file ? path.basename(FOLD.file) : '' } : { kind: C.src }, canPick: !!(desk() && desk().pickRecording), working, lastClipAt: items[0] ? items[0].at : 0, storage: storage(), canCard: cardCan ? cardCan.ok : null, sessions: Object.values(SES).filter(S => S.marks.length || S.sid === sid || items.some(i => i.live === S.sid)).sort((a, b) => b.since - a.since).slice(0, 15).map(S => ({ sid: S.sid, rs: S.rs || '', since: S.liveStart || S.since, recs: (S.recs || []).map(r => ({ name: r.name, t0: r.t0, dur: r.dur, done: !!r.done, imp: !!r.imp })), spans: S.marks.map(m => ({ from: m.from, to: m.to, label: m.label, has: !!(m.clip && items.some(i => i.id === m.clip)) })), marks: S.marks.length, pending: pendingOf(S).length, clips: items.filter(i => i.live === S.sid).length, top: (S.sid === sid && Object.keys(coins).length ? topNow() : S.top || []).slice(0, 3).map(t => ({ name: t.name, coins: t.coins })) })), pending: pendingOf(SES[url.searchParams.get('live') || sid]).map(m => ({ id: m.id, from: m.from, to: m.to, why: m.why, label: m.label, who: (m.who || []).map(w => ({ id: w.id, name: w.name, coins: w.coins })) })), folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
     if (!p.startsWith('/api/moments/') || req.method !== 'POST') return false
@@ -593,7 +598,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     req.on('end', async () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
       if (p === '/api/moments/clip') { const sec = Math.max(5, Math.min(120, +j.sec || C.sec))
-        if (!active() && C.on && (C.src === 'import' || (C.src === 'folder' && FOLD.state === 'later'))) { const now = Date.now(); mark(now - sec * 1000, now, 'button', j.label || 'Moment', []); return json({ ok: true, pending: true, why: C.src === 'import' ? 'Remembered. Import your recording after the LIVE to get the clip.' : 'Remembered. The clip is cut when the recording stops.' }) }
+        if (later()) { remember(sec, j.label || 'Moment'); return json({ ok: true, pending: true, why: C.src === 'import' ? 'Remembered. Import your recording after the LIVE to get the clip.' : 'Remembered. The clip is cut when the recording stops.' }) }
         const it = await clip(j.label || 'Moment', sec, 'button'); return json({ ok: !!it, item: it, why: it ? '' : lastWhy || (proc ? 'Not enough recorded yet. Try again in a few seconds.' : obsWanted() ? (OBS.state().msg || 'OBS is not ready yet.') : 'Moments is off or you are not LIVE.') }) }
       if (p === '/api/moments/mvp') return json(await compileX(String(j.id || ''), j.live ? String(j.live) : '', { title: !!j.title, titleText: j.titleText, sub: j.sub }))
       if (p === '/api/moments/trim') return json(await trim(String(j.id || ''), j.from, j.to, { exact: !!j.exact, replace: !!j.replace }))
@@ -654,5 +659,5 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // stop every kind of recording and watching at once (used when the account loses access); resume puts back what the settings ask for
   const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); syncObs(); syncFold(); saveSes() }
   const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
-  return { suspend, resume, held: () => held, working: () => !held && !!C.on, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  return { suspend, resume, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }

@@ -42,10 +42,10 @@ export function makeMedia({ HOME }) {
     items.push(it); trim(); save(); return pub(it)
   }
   function del(id) { const i = items.findIndex(x => x.id === id); if (i < 0) return false; const [o] = items.splice(i, 1); try { fs.unlinkSync(path.join(DIR, o.id + '.' + o.ext)) } catch {} save(); return true }
-  function serve(id, ext, req, res) {
+  function serve(id, ext, req, res, cors) {
     const it = items.find(i => i.id === id && i.ext === ext); if (!it) { res.writeHead(404); return res.end() }
     const f = path.join(DIR, id + '.' + ext); let st; try { st = fs.statSync(f) } catch { res.writeHead(404); return res.end() }
-    const h = { 'Content-Type': MIME[ext], 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'max-age=86400', 'X-Content-Type-Options': 'nosniff' }
+    const h = { 'Content-Type': MIME[ext], 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': (cors && cors['Access-Control-Allow-Origin']) || 'https://livelobbi.com', 'Vary': 'Origin', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'max-age=86400', 'X-Content-Type-Options': 'nosniff' }
     const m = req.headers.range && req.headers.range.match(/bytes=(\d*)-(\d*)/)
     if (m) {
       const a = m[1] ? +m[1] : 0, b = m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1
@@ -58,7 +58,7 @@ export function makeMedia({ HOME }) {
   // GET /m/<id>.<ext>, GET /api/media, POST /api/media (raw body, ?name=), POST /api/media/delete {id}
   function route(url, req, res, cors) {
     const p = url.pathname
-    const m = p.match(/^\/m\/([a-f0-9]{16})\.(png|jpg|webp|gif|mp4|webm|mov)$/); if (m) { serve(m[1], m[2], req, res); return true }
+    const m = p.match(/^\/m\/([a-f0-9]{16})\.(png|jpg|webp|gif|mp4|webm|mov)$/); if (m) { serve(m[1], m[2], req, res, cors); return true }
     if (p === '/api/media' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ items: items.map(pub).reverse() })); return true }
     if (p === '/api/media' && req.method === 'POST') {
       const len = +req.headers['content-length'] || 0
