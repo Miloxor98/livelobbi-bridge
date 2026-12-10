@@ -4,10 +4,14 @@
 // crashed the bundled ffmpeg when read back) (a ring that overwrites
 // itself). A moment saves the last N seconds as an MP4: from a button, a hotkey, a big gift, an MVP gift, or a battle win.
 // Off by default: recording uses some CPU and disk, and the creator should choose it.
+// Two sources. 'obs' (the public one): OBS keeps its own replay buffer and the Bridge asks it to save, then cuts the
+// moment out of that file; nothing is recorded by the Bridge itself. 'tiktok': the direct playback recording above,
+// experimental and only for the dev controls.
 import fs from 'fs'
 import path from 'path'
 import { spawn } from 'child_process'
 import { createRequire } from 'module'
+import { makeObsReplay } from './obs-replay.mjs'
 const require = createRequire(import.meta.url)
 let FFMPEG = null
 try { FFMPEG = require('ffmpeg-static'); if (FFMPEG) FFMPEG = FFMPEG.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep) } catch {}
@@ -28,10 +32,18 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   try { fs.mkdirSync(RING, { recursive: true }) } catch {}
   // exp: the direct TikTok playback recording is experimental and only switched on from the dev controls, until TikTok's
   // permission for it is confirmed (see the PR). pre and post: seconds kept before the first and after the last qualifying gift.
-  let C = { on: false, exp: false, sec: 30, big: 1000, mvp: true, win: true, keep: 200, pre: 15, post: 15, max: 300 }, items = []
-  try { const j = JSON.parse(fs.readFileSync(CFG, 'utf8')); Object.assign(C, j.cfg || {}); items = (j.items || []).filter(i => fs.existsSync(path.join(DIR, i.file))) } catch {}
+  let C = { on: false, exp: false, src: 'obs', sec: 30, big: 1000, mvp: true, win: true, keep: 200, pre: 15, post: 15, max: 300 }, items = []
+  try { const j = JSON.parse(fs.readFileSync(CFG, 'utf8')); Object.assign(C, j.cfg || {}); if (j.cfg && !j.cfg.src && j.cfg.exp) C.src = 'tiktok'; items = (j.items || []).filter(i => fs.existsSync(path.join(DIR, i.file))) } catch {}
   const save = () => { try { fs.writeFileSync(CFG, JSON.stringify({ cfg: C, items })) } catch {} }
   let proc = null, input = null, startedAt = 0, lastClip = 0
+  // OBS: the address and password stay in their own file on this computer (never synced, never sent to a page)
+  const OBSF = path.join(DIR, 'obs.json')
+  const OBS = makeObsReplay({ onState: st => send({ type: 'momentsState', on: st.state === 'ready', obs: st }) })
+  try { OBS.configure(JSON.parse(fs.readFileSync(OBSF, 'utf8'))) } catch {}
+  const saveObs = o => { try { let cur = {}; try { cur = JSON.parse(fs.readFileSync(OBSF, 'utf8')) } catch {} const nx = { ...cur, ...o }; fs.writeFileSync(OBSF, JSON.stringify(nx), { mode: 0o600 }); try { fs.chmodSync(OBSF, 0o600) } catch {} } catch {} }
+  const obsWanted = () => C.on && C.src === 'obs'
+  const syncObs = () => { if (obsWanted()) OBS.start(); else OBS.stop() }
+  const active = () => !!proc || (obsWanted() && OBS.ready())
   const slots = () => Math.ceil((Math.max(C.sec, 60) + (C.max || 300) + (C.pre || 15)) / segSec) + 3
   function clean() { for (const f of fs.readdirSync(RING)) try { fs.unlinkSync(path.join(RING, f)) } catch {} }
   // input: a playback URL, or ffmpeg input arguments (tests)
@@ -54,6 +66,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // save the last `sec` seconds; resolves with the new item, or null when there is nothing recorded yet
   // range: { from, to } in ms (an event window); otherwise the last `sec` seconds. who: the supporters in it.
   function clip(label = 'Moment', sec = C.sec, why = 'button', range = null, who = null) {
+    if (!proc && obsWanted()) return clipObs(label, sec, why, range, who)
     return new Promise(resolve => {
       if (!ffmpeg) return resolve(null)
       if (!range && Date.now() - lastClip < 3000) return resolve(null)   // two button presses at once make one clip
@@ -76,6 +89,29 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
       q.on('error', () => resolve(null))
     })
   }
+  // a moment from OBS: save the replay buffer, then cut the wanted seconds out of the end of that file. OBS's own replay
+  // file is left where OBS put it; it belongs to the creator.
+  let lastWhy = ''
+  async function clipObs(label, sec, why, range, who) {
+    lastWhy = ''
+    if (!ffmpeg) { lastWhy = 'This computer cannot cut clips.'; return null }
+    if (!range && Date.now() - lastClip < 3000) return null
+    if (!OBS.ready()) { lastWhy = OBS.state().msg || 'OBS is not connected.'; return null }
+    lastClip = Date.now()
+    let rp; try { rp = await OBS.save() } catch (e) { lastWhy = 'OBS could not save the replay: ' + String(e.message || e).slice(0, 120); return null }
+    // OBS has finished the file when it reports it, but give a slow disk a moment
+    let src = rp.path; for (let i = 0; i < 10 && !fs.existsSync(src); i++) await new Promise(r => setTimeout(r, 300))
+    if (!fs.existsSync(src)) { lastWhy = 'OBS saved the replay, but not on this computer. Moments needs OBS and the Bridge on the same computer.'; return null }
+    const back = range ? Math.max(1, (rp.at - range.from) / 1000) : sec, dur = range ? Math.max(1, (Math.min(range.to, rp.at) - range.from) / 1000) : sec
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19), safe = String(label).replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'Moment'
+    const file = stamp + ' ' + safe + '.mp4', out = path.join(DIR, file)
+    const run = args => new Promise(res => { const q = spawn(ffmpeg, args); q.on('close', res); q.on('error', () => res(1)) })
+    const code = await run(['-hide_banner', '-loglevel', 'error', '-y', '-sseof', '-' + back.toFixed(2), '-i', src, '-t', dur.toFixed(2), '-c', 'copy', '-movflags', '+faststart', out])
+    if (code !== 0 || !fs.existsSync(out) || !fs.statSync(out).size) { try { fs.unlinkSync(out) } catch {} lastWhy = 'The replay file could not be cut.'; return null }
+    const it = { id: Buffer.from(file).toString('base64url'), file, label: safe, why, at: Date.now(), sec: Math.round(dur), size: fs.statSync(out).size, who: who || [], live: sid, src: 'obs' }
+    items.unshift(it); while (items.length > C.keep) { const o = items.pop(); try { fs.unlinkSync(path.join(DIR, o.file)) } catch {} }
+    save(); send({ type: 'moment', item: pub(it) }); return pub(it)
+  }
   const pub = i => ({ id: i.id, label: i.label, why: i.why, at: i.at, sec: i.sec, size: i.size, who: i.who || [], live: i.live || '', url: '/mo/' + i.id + '.mp4' })
   // automatic moments from LIVE events. A qualifying gift (a big gift, or a gift from this LIVE's MVP) opens a moment that
   // starts `pre` seconds before it; every further qualifying gift keeps it open until `post` seconds after the last one;
@@ -90,7 +126,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   }
   function onEvent(ev) {
     if (ev.type === 'liveReset') { mvp = { id: '', c: 0 }; coins = {}; sid = String(Date.now()); if (W) { clearTimeout(W.t); closeWindow() } return }
-    if (!proc) return
+    if (!active()) return
     if (ev.type === 'gift') {
       const u = ev.user || {}, id = String(u.id || u.handle || ''), c = Number(ev.coins || 0)
       coins[id] = (coins[id] || 0) + c
@@ -142,21 +178,28 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const p = url.pathname
     const m = p.match(/^\/mo\/([A-Za-z0-9_-]{8,400})\.mp4$/); if (m) { serve(m[1], req, res); return true }
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
-    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: !!proc, can: !!ffmpeg, folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
+    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
     if (!p.startsWith('/api/moments/') || req.method !== 'POST') return false
     let body = ''; req.on('data', d => { body += d; if (body.length > 4000) req.destroy() })
     req.on('end', async () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch {}
-      if (p === '/api/moments/clip') { const it = await clip(j.label || 'Moment', Math.max(5, Math.min(120, +j.sec || C.sec)), 'button'); return json({ ok: !!it, item: it, why: it ? '' : proc ? 'Not enough recorded yet. Try again in a few seconds.' : 'Moments is off or you are not LIVE.' }) }
+      if (p === '/api/moments/clip') { const it = await clip(j.label || 'Moment', Math.max(5, Math.min(120, +j.sec || C.sec)), 'button'); return json({ ok: !!it, item: it, why: it ? '' : lastWhy || (proc ? 'Not enough recorded yet. Try again in a few seconds.' : obsWanted() ? (OBS.state().msg || 'OBS is not ready yet.') : 'Moments is off or you are not LIVE.') }) }
       if (p === '/api/moments/mvp') { const it = await compile(String(j.id || ''), j.live ? String(j.live) : ''); return json({ ok: !!it, item: it }) }
       if (p === '/api/moments/config') {
         if ('on' in j) C.on = !!j.on
         if ('exp' in j) C.exp = !!j.exp
+        if (j.src === 'obs' || j.src === 'tiktok') C.src = j.src
+        if (j.obs && typeof j.obs === 'object') { const o = {}; if (typeof j.obs.host === 'string') o.host = j.obs.host.trim(); if ('port' in j.obs) o.port = +j.obs.port; if (typeof j.obs.password === 'string') o.password = j.obs.password; OBS.configure(o); const inf = OBS.info(); saveObs({ host: inf.host, port: inf.port, ...(typeof o.password === 'string' ? { password: o.password.slice(0, 200) } : {}) }) }
         for (const k of ['pre', 'post']) if (k in j) C[k] = Math.max(5, Math.min(60, +j[k] || 15))
         if ('sec' in j) C.sec = Math.max(10, Math.min(120, +j.sec || 30))
         if ('big' in j) C.big = Math.max(0, Math.min(100000, +j.big || 0))
         for (const k of ['mvp', 'win']) if (k in j) C[k] = !!j[k]
-        save(); if (!C.on) stop(); return json({ ok: true, cfg: C })
+        save(); if (!C.on || C.src !== 'tiktok') stop(); syncObs(); return json({ ok: true, cfg: C, obs: { ...OBS.info(), ...OBS.state() } })
+      }
+      if (p === '/api/moments/obs') {   // the creator's own buttons: try again, or turn the replay buffer on in OBS
+        if (j.do === 'retry') { OBS.retry(); return json({ ok: true }) }
+        if (j.do === 'startBuffer') { try { await OBS.startBuffer(); return json({ ok: true }) } catch (e) { return json({ ok: false, why: String(e.message || e).slice(0, 120) }) } }
+        return json({ error: 'unknown' }, 404)
       }
       if (p === '/api/moments/delete') { const i = items.findIndex(x => x.id === j.id); if (i >= 0) { const [o] = items.splice(i, 1); try { fs.unlinkSync(path.join(DIR, o.file)) } catch {} save() } return json({ ok: i >= 0 }) }
       json({ error: 'unknown' }, 404)
@@ -164,6 +207,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     return true
   }
   // called by the Bridge when the room connects (with TikTok's room info) and when the LIVE ends
-  function live(roomInfo) { if (!C.on || !C.exp) return false; const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
-  return { route, onEvent, live, start, stop, clip, mvps, compile, recording: () => !!proc, cfg: () => C, list: () => items.map(pub) }
+  function live(roomInfo) { syncObs(); if (!C.on || !C.exp || C.src !== 'tiktok') return false; const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
+  syncObs()
+  return { route, onEvent, live, start, stop, clip, mvps, compile, obs: OBS, syncObs, close: () => { stop(); OBS.stop() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }
