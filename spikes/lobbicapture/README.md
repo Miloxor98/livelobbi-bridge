@@ -31,3 +31,35 @@ The open requirement is the picture itself: a clean LIVE with TikTok's own gift 
   has a display setting that hides chat and counters, is unknown. This needs a two minute look by the creator.
 - Hiding TikTok's interface by changing its page, or pulling its gift animation files, is not something to do without
   TikTok's permission. No licensed source of the original animations was found.
+
+## How the recording half would be built (so this is not rediscovered)
+1. Viewer window: `new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false, partition: 'persist:capture' } })`
+   in its own session partition, sized to the stream (for example 720x1280 or 1080x1920). A hidden window kept rendering at
+   30 fps here; `offscreen: true` also works and cost about a third more CPU without a GPU.
+2. Sound without the creator hearing it: capture the frame's audio (below) and call `viewer.webContents.setAudioMuted(true)`
+   only if a test shows the capture still receives audio while muted; otherwise route the window to no output device.
+   This matters: the viewer must never play into the creator's stream or speakers (echo and doubled gift sounds).
+3. Capture: in a second hidden window owned by the Bridge, `navigator.mediaDevices.getDisplayMedia({ video: { frameRate }, audio: true })`,
+   answered in the main process by `session.setDisplayMediaRequestHandler((req, cb) => cb({ video: viewer.webContents.mainFrame, audio: viewer.webContents.mainFrame }))`.
+   Nothing is injected into the viewer's page.
+4. Encode: `MediaRecorder` with `video/webm;codecs=h264,opus` (hardware H.264 where the machine has it), `start(1000)` so a
+   chunk arrives every second.
+5. Ring: write the chunks into the same kind of rolling buffer Moments already has (`moments/.ring`), as a new source
+   `capture` beside `obs`, `folder`, `import` and `tiktok`. A window becomes a clip exactly as for the other sources, so the
+   session log, gift windows, MVPs, gallery and import stay one system. WebM chunks need the first (header) chunk kept
+   and re-muxing to MP4 with ffmpeg at cut time.
+6. Suspension: start only while LIVE and Moments is on; drop the frame rate or pause when CPU is tight; stop at stream end.
+7. Feature flag: `capture` in `features.mjs` (already team-only).
+
+## Targets once the picture question is settled
+Native source size, 60 fps where the source has it, hardware encoding, adaptive load, no audible playback, no extra
+installer, automatic suspension. None of these is claimed yet.
+
+## What decides whether this goes further (founder check during a real LIVE, when an animated gift is sent)
+- Desktop browser on tiktok.com: does the full gift animation play, with its sound? Is there a viewer setting that hides
+  chat, counters and banners while keeping gift effects?
+- Mobile browser: same two questions.
+- TikTok mobile app: same two questions, and whether its "clear" viewing option (if your version has one) keeps gift effects.
+If only the mobile app shows the complete effect, the route would be a creator-authorized phone capture (the phone's own
+screen mirroring or recording brought into the Bridge as a `folder` or live input), which still needs a clean view in the app.
+Authentic gift capture is NOT implemented and must not be described as such until real footage shows it.
