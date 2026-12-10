@@ -1,6 +1,6 @@
 // LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
 // updates itself, replaces any older Bridge, and tidies away old downloaded copies.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences, safeStorage } = require('electron')
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences, safeStorage, session } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
@@ -44,7 +44,7 @@ function create() {
   else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
 }
 
-let studio = null, LLKEYS = '', sound = null, soundUser = ''
+let studio = null, LLKEYS = '', sound = null, soundUser = '', ear = null
 // Control Center: every game's controls, Overlay FX and LobbiArcade in one window
 function openControl(tab) {
   const url = 'http://localhost:' + port + '/control' + (tab ? '#' + tab : '')
@@ -284,6 +284,27 @@ app.whenReady().then(async () => {
       sound.webContents.setAudioMuted(false)
       sound.loadURL('http://localhost:' + port + '/play/fx/?u=' + encodeURIComponent(user) + '&audio=1&relay=local')
       sound.on('closed', () => { sound = null })
+    },
+    // LobbiVoice microphone: a hidden page that reads only the microphone the creator picked and hands the sound to the
+    // Bridge on this computer. It exists only while LobbiVoice is on; closing it lets go of the microphone.
+    setEarWindow: on => {
+      if (!on) { if (ear && !ear.isDestroyed()) ear.destroy(); ear = null; return }
+      if (ear && !ear.isDestroyed()) return
+      const ses = session.fromPartition('persist:llvoice')
+      const mine = wc => { try { return new URL(wc.getURL()).origin === 'http://localhost:' + port } catch { return false } }
+      ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+        if (perm !== 'media' || !mine(wc) || (details && details.mediaTypes && details.mediaTypes.includes('video'))) return cb(false)
+        if (process.platform !== 'darwin') return cb(true)
+        if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return cb(true)
+        systemPreferences.askForMediaAccess('microphone').then(ok => cb(!!ok)).catch(() => cb(false))
+      })
+      ses.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && mine(wc))
+      ear = new BrowserWindow({ show: false, width: 320, height: 200, webPreferences: { session: ses, backgroundThrottling: false, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+      ear.webContents.setAudioMuted(true)
+      ear.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      ear.webContents.on('will-navigate', e => e.preventDefault())
+      ear.loadURL('http://localhost:' + port + '/voice-ear')
+      ear.on('closed', () => { ear = null })
     },
     open: url => shell.openExternal(url === 'update' ? (UPD.url || 'https://livelobbi.com/bridge/') : url),
     blocked: () => {
