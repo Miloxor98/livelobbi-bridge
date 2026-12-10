@@ -384,7 +384,7 @@ const send = ev => { fan(ev); cloudSend(ev) }
 let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
   for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
-    try { if (f === 'capture') { if (!now[f]) MOMENTS.stop() }   // the playback recording ends the moment its own permission does
+    try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
       else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
   featWas = now }
 setInterval(followAccess, Number(process.env.LL_FEATURE_TICK) || 3000).unref?.()

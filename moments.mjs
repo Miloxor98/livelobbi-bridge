@@ -339,6 +339,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // save the last `sec` seconds; resolves with the new item, or null when there is nothing recorded yet
   // range: { from, to } in ms (an event window); otherwise the last `sec` seconds. who: the supporters in it.
   function clip(label = 'Moment', sec = C.sec, why = 'button', range = null, who = null, parts = null) {
+    if (C.src === 'tiktok' && !canExp()) return Promise.resolve(null)   // never cut from playback pieces without the permission
     if (!proc && obsWanted()) return clipObs(label, sec, why, range, who, parts)
     if (!proc && !held && C.on && C.src === 'folder') return clipFolder(label, sec, why, range, who)
     return new Promise(resolve => {
@@ -657,7 +658,11 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
   syncObs(); syncFold()
   // stop every kind of recording and watching at once (used when the account loses access); resume puts back what the settings ask for
-  const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); syncObs(); syncFold(); saveSes() }
+  const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); try { clean() } catch {} syncObs(); syncFold(); saveSes() }
+  // The experimental playback recording's own permission ended: the recording stops, and the unsaved pieces it had buffered
+  // are deleted at once, so nothing more can be cut from them (saved clips stay; they are the creator's). The source
+  // setting falls back until the permission is back and the creator picks it again.
+  const capOff = () => { const was = C.src === 'tiktok'; stop(); try { clean() } catch {} if (was) { C.src = 'obs'; C.exp = false; save(); send({ type: 'momentsState', on: false, error: 'The experimental playback recording is off for this account. Pick another source.' }) } return was }
   const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
-  return { suspend, resume, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  return { suspend, resume, capOff, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }
