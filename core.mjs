@@ -23,6 +23,7 @@ import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
+import { makeCloudSync } from './cloudsync.mjs'
 import { makeActions, registerMain } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
@@ -52,7 +53,8 @@ const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferen
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
-const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
+let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync' && CLOUD) try { CLOUD.poke() } catch {} } })
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
@@ -285,6 +287,7 @@ const server = http.createServer((req, res) => {
   if (MEDIA.route(url, req, res, cors)) return
   if (SCHOOL.route(url, req, res, cors)) return
   if (MOMENTS.route(url, req, res, cors)) return
+  if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
@@ -401,6 +404,9 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 }
 try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
+// Account-wide settings travel between the computers linked to this account, through that same link. Only while the
+// account may use settings sync; device-only things never leave (see cloudsync.mjs).
+if (TRACK) try { CLOUD = makeCloudSync({ HOME, sync: SYNC, track: TRACK, can: () => FEAT.can('sync'), every: Number(process.env.LL_CLOUD_EVERY) || 5 * 60000, quiet: Number(process.env.LL_CLOUD_QUIET) || 4000, gap: Number(process.env.LL_CLOUD_GAP) || 6000 }) } catch { CLOUD = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
 const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = process.env.LL_SB_KEY || 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
@@ -461,7 +467,7 @@ const askServer = async () => {
 // Ask again a little before the answer runs out, so a linked computer always holds a recent answer (the playback
 // recording depends on that) and a change made on the website arrives without anyone opening a page.
 setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
-if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} RELAY.restart() })
+if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} RELAY.restart() })
 RELAY.start()
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {
