@@ -56,10 +56,13 @@ try {
   await gameWorks('founder linked')
 
   // ---------- 3. the entitlement is revoked while everything is on ----------
-  // (opening many pages quickly can make the server ask this computer to slow down for up to a minute; the revocation is
-  // learned at the next answer, so this waits up to two minutes)
-  await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'founder'`, [F])
-  ok(await until(async () => { const z = await state(); return Object.values(z.features).every(v => v === false) && z.active.moments === false }, 120000, 1500), 'local: revoked: every team-only feature goes off and Moments stops by itself')
+  // (every page and every feature check shares the Bridge's one answer, so the server never asks this computer to slow
+  // down and the revocation is learned at the next re-check: about 2.5 s in this run)
+  await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'founder'`, [F]); const tRev = Date.now()
+  const off = await until(async () => { const z = await state(); return Object.values(z.features).every(v => v === false) && z.active.moments === false }, 10000, 250)
+  ok(off, 'local: revoked: every team-only feature goes off and Moments stops by itself within 10 s (' + (Date.now() - tRev) + ' ms)')
+  const rate = await x.q(`select bucket, n from public.ll_rate`)
+  ok(!rate.some(r => /^bad:/.test(r.bucket)) && rate.every(r => r.n <= 60), 'local: the whole run registered no bad attempt and never reached the per-computer limit ' + JSON.stringify(rate.map(r => r.bucket.slice(0, 4) + r.n)))
   ok((await fetch(B + '/api/moments')).status === 404 && (await fetch(B + '/api/act', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ id: 'es.flash', args: { text: 'NO' } }) })).status === 404 && (await (await fetch(B + '/api/sync?k=qa_team:opts')).json()) === null, 'local: revoked: Moments, shared actions and settings sync no longer answer')
   await closedAll('revoked'); await gameWorks('revoked')
 } catch (e) { ok(false, 'the run finished without an exception: ' + String(e && e.stack || e).slice(0, 400)) }
