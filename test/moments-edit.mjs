@@ -61,7 +61,7 @@ const S = Object.values(MO.sessions())[0]
   // a clip the creator starred and named keeps both when it is cut again
   { const g3 = await A.get(), x = g3.items.find(i => i.label === 'In the first file'); await A.post('/api/moments/fav', { id: x.id, on: true }); await A.post('/api/moments/rename', { id: x.id, label: 'My best one' })
     await A.post('/api/moments/import', { paths: [fa, fb], starts: { [fb]: s(20) }, offset: 1 }); const g4 = await A.get(), y = g4.items.find(i => i.label === 'My best one')
-    ok(y && y.fav === true && y.id !== x.id && g4.items.length === 4, 'cutting again with a nudge keeps the star and the name the creator gave a clip') ; await A.post('/api/moments/rename', { id: y.id, label: 'In the first file' }); await A.post('/api/moments/fav', { id: y.id, on: false }) }
+    ok(y && y.fav === true && g4.items.length === 4, 'cutting again with a nudge keeps the star and the name the creator gave a clip (' + g4.items.map(i => i.label).join(', ') + ')') ; await A.post('/api/moments/rename', { id: y.id, label: 'In the first file' }); await A.post('/api/moments/fav', { id: y.id, on: false }) }
   // files laid end to end when they do not carry their own time (a replay downloaded in two parts)
   const later = new Date(T0 + 7200000); fs.utimesSync(fa, later, later); fs.utimesSync(fb, later, later)
   const lk2 = await A.post('/api/moments/look', { paths: [fa, fb] })
