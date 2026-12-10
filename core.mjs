@@ -55,18 +55,21 @@ const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
 let teamSeen = null; const TEAM_GRACE = Number(process.env.LL_TEAM_GRACE) || 15 * 60000
+const teamHas = (v, f) => v.founder === true || (Array.isArray(v.early) ? v.early : []).some(e => e === 'dev' || (!!f && e === f))
 const teamFor = f => {
   try {
-    const a = ACCESS.v
+    const a = ACCESS.v, fresh = !!(a && a.ok && !a.cached)
     if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
-    // A fresh answer from the server decides. If LiveLobbi cannot be asked for a moment (a network blip, or the server
-    // saying "slow down"), the last answer it gave during this run still counts for a short while, so a recording or
-    // listening session does not drop mid-LIVE. An answer kept on disk from an earlier run never counts.
-    const use = a && a.ok && !a.cached ? a : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null)
-    if (!use) return false
-    return use.founder === true || (Array.isArray(use.early) ? use.early : []).some(e => e === 'dev' || (!!f && e === f))
-    const early = Array.isArray(a.early) ? a.early : []
-    return a.founder === true || early.includes('dev') || (!!f && early.includes(f))
+    // The experimental TikTok playback recording is stricter than everything else: it runs only on an answer the server
+    // itself gave within the normal re-check time. A remembered answer never counts for it, not even for a minute, so if
+    // LiveLobbi cannot be asked it is off at once (the re-check below asks early, so a healthy link never lapses).
+    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && teamHas(a, f)
+    // A fresh answer from the server decides, and a fresh "no" always wins. Only if LiveLobbi cannot be asked for a
+    // moment (a network blip, or the server saying "slow down") does the last answer it gave during this run still count
+    // for a short while, so a recording or listening session does not drop mid-LIVE. An answer kept on disk from an
+    // earlier run never counts.
+    const use = fresh ? a : (a && a.ok === false && !a.offline ? null : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null))
+    return !!use && teamHas(use, f)
   } catch { return false }
 }
 const FEAT = makeFeatures({ isDev: teamFor })
@@ -173,7 +176,9 @@ const server = http.createServer((req, res) => {
     const u = clean(url.searchParams.get('u') || ''), f = u && path.join(HOME, 'backup', u + '.json')
     if (!u) { res.writeHead(400, cors); return res.end('{}') }
     let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
-    if (req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    // With settings sync open, the old backup hands out the sync store's copy of anything the store holds (never its own
+    // older one), and whatever the old backup alone knows is taken into the store first, so nothing is left behind in it.
+    if (req.method === 'GET') { if (FEAT.can('sync')) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all) } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
     if (req.method === 'POST') {
       let body = ''
       req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })
@@ -358,8 +363,9 @@ const send = ev => { fan(ev); cloudSend(ev) }
 // open to everyone are never touched.
 let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
-  for (const f of ['moments', 'voice', 'fx']) { if (now[f] === featWas[f]) continue
-    try { if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
+  for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
+    try { if (f === 'capture') { if (!now[f]) MOMENTS.stop() }   // the playback recording ends the moment its own permission does
+      else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
   featWas = now }
 setInterval(followAccess, Number(process.env.LL_FEATURE_TICK) || 3000).unref?.()
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx') })
@@ -408,21 +414,42 @@ const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = +process.env.LL_ACC
 let ACCESS = { at: 0, v: null }
 let accKept = (() => { try { const k = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); return k && k.v && k.v.ok && k.owner ? k : null } catch { return null } })()
 const forgetAccess = () => { teamSeen = null; ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
-const access = async () => {
-  if (Date.now() - ACCESS.at < ACC_TTL && ACCESS.v) return ACCESS.v
+// Every part of the Bridge and every page on this computer shares this one answer. While a question to LiveLobbi is on
+// its way, everybody who asks waits for that same question: before this, each feature check and each page asked on its
+// own whenever the answer had expired (hundreds of requests a minute with a few pages open), the server's per-computer
+// limit answered "slow down", and a revocation or a new grant was noticed late.
+let accAsking = null, accWait = 0, accGen = 0
+const access = () => {
+  if (Date.now() - ACCESS.at < ACC_TTL && ACCESS.v) return Promise.resolve(ACCESS.v)
+  return askAccess()
+}
+const askAccess = () => {
+  if (accAsking) return accAsking
+  if (Date.now() < accWait && ACCESS.v) return Promise.resolve(ACCESS.v)   // asked to slow down: keep what is known until then
+  accAsking = askServer().finally(() => { accAsking = null })
+  return accAsking
+}
+const askServer = async () => {
   const owner = TRACK ? (TRACK.status().linked ? TRACK.status().handle + '|' + TRACK.status().install : '') : ''
-  let v = null, reached = true
+  let v = null, reached = true; const g = accGen
   try { v = TRACK ? await TRACK.access() : null } catch { reached = false }
-  if (v && v.error === 'slow') reached = false
+  // the link changed while this was on its way: the answer is about the old link, so ask for the new one instead
+  if (g !== accGen) return askServer()
+  if (v && v.error === 'slow') { reached = false; accWait = Date.now() + Math.max(5000, ACC_TTL * 0.2) }
   if (reached) {
     if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { fs.writeFileSync(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
     ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }
     teamSeen = v && v.ok ? { at: Date.now(), v } : null   // what the server itself last said, this run only
   } else if (accKept && accKept.owner === owner && Date.now() - accKept.t < ACC_GRACE) ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ...accKept.v, cached: true } }   // try LiveLobbi again in a minute
   else ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ok: false, offline: true } }
+  // whatever was learned applies now: a removed entitlement stops its running parts this instant, not at the next tick
+  try { followAccess() } catch {}
   return ACCESS.v
 }
-if (TRACK) TRACK.onLink(() => { forgetAccess(); RELAY.restart() })
+// Ask again a little before the answer runs out, so a linked computer always holds a recent answer (the playback
+// recording depends on that) and a change made on the website arrives without anyone opening a page.
+setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
+if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} RELAY.restart() })
 RELAY.start()
 let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
 function joinRoom() {
