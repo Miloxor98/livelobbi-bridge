@@ -3,15 +3,21 @@
 // write down anything else that is said) and a speaker model that turns a short piece of speech into a voice print.
 // No audio is kept: the last few seconds live in memory only, to check whose voice said a command, then are overwritten.
 //   parent -> here: { t: 'init', kws, spk }  { t: 'kw', items: [{ label, phrase, thr, boost }] }  { t: 'pcm', b: Float32Array 16 kHz }
-//                   { t: 'enroll', on }  { t: 'stop' }
-//   here -> parent: { t: 'ready', spk }  { t: 'kwset', n, bad }  { t: 'hit', label, emb, secs }  { t: 'enrolled', emb, secs }
-//                   { t: 'level', v }  { t: 'err', msg }
+//                   { t: 'enroll', on, min }  { t: 'cal', on }  { t: 'reset', gen }  { t: 'ping', id }  { t: 'stop' }
+//   here -> parent: { t: 'ready', spk }  { t: 'kwset', n, bad }  { t: 'hit', label, emb, secs, utt, gen }
+//                   { t: 'enrolled', emb, secs, peak, clip }  { t: 'cal', embs, secs }  { t: 'level', v }  { t: 'pong', id, rss, recycled }  { t: 'err', msg }
+// utt names the breath a phrase was part of, so one sentence can never run a command twice. gen is the number the parent
+// gave with its last reset (emergency mute, unmute): anything heard before a reset carries the old number and is dropped.
 'use strict'
 const fs = require('fs'), path = require('path'), os = require('os')
 let S = null, kws = null, stream = null, ext = null, pieces = null, K = null
 const SR = 16000, RING = SR * 5
 const ring = new Float32Array(RING); let rp = 0, total = 0, quietRun = 0
-let enrolling = false, enr = [], enrN = 0, lvT = 0, lvMax = 0, pend = null, fed = false
+let enrolling = false, enr = [], enrN = 0, enrPk = 0, enrClip = 0, lvT = 0, lvMax = 0, pend = null, fed = false
+let gen = 0, calibrating = false, fedN = 0, recycled = 0, kwDir = ''
+// a listener that has heard this much sound without a pause is replaced at the next quiet moment, or at the hard limit,
+// so a long LIVE with music or constant talking cannot make it grow
+const RECYCLE = SR * 30, RECYCLE_HARD = SR * 60
 const out = m => { try { process.send(m) } catch {} }
 
 // ---- words to the pieces the model hears (SentencePiece unigram model: the split with the best total score) ----
@@ -45,7 +51,7 @@ function tokens(phrase) {
 }
 
 function init(m) {
-  S = require('sherpa-onnx-node'); K = m.kws
+  S = require('sherpa-onnx-node'); K = m.kws; kwDir = m.dir || ''
   pieces = loadPieces(path.join(K, 'bpe.model'))
   if (m.spk && fs.existsSync(m.spk)) ext = new S.SpeakerEmbeddingExtractor({ model: m.spk, numThreads: 1, debug: 0 })
   out({ t: 'ready', spk: !!ext })
@@ -59,11 +65,13 @@ function setKeywords(items) {
   }
   stream = null; kws = null
   if (lines.length) {
-    kwFile = path.join(os.tmpdir(), 'llvoice-' + process.pid + '.txt'); fs.writeFileSync(kwFile, lines.join('\n') + '\n')
+    // the list of command phrases the listener is given: one file in LobbiVoice's own folder, replaced each time (never speech)
+    kwFile = kwDir ? path.join(kwDir, 'keywords.txt') : path.join(os.tmpdir(), 'llvoice-' + process.pid + '.txt'); fs.writeFileSync(kwFile, lines.join('\n') + '\n')
     const f = n => path.join(K, n)
     kws = new S.KeywordSpotter({ featConfig: { sampleRate: SR, featureDim: 80 }, modelConfig: { transducer: { encoder: f('encoder.int8.onnx'), decoder: f('decoder.int8.onnx'), joiner: f('joiner.int8.onnx') }, tokens: f('tokens.txt'), numThreads: 1, provider: 'cpu', debug: 0 }, maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: 1.5, keywordsThreshold: 0.2, keywordsFile: kwFile })
-    stream = kws.createStream()
+    stream = kws.createStream(); fed = false; fedN = 0
   }
+  pend = null
   out({ t: 'kwset', n: lines.length, bad })
 }
 const embed = x => { if (!ext || x.length < SR * 0.5) return null; const es = ext.createStream(); es.acceptWaveform({ samples: x, sampleRate: SR }); es.inputFinished(); return ext.compute(es, false) }
@@ -75,7 +83,8 @@ function speech() {
   for (let i = 0; i < n; i++) o[i] = ring[(((rp - back - n + i) % RING) + RING) % RING]
   return o
 }
-function report(p) { const seg = speech(); let emb = null; try { emb = embed(seg) } catch {} out({ t: 'hit', label: p.label, emb, secs: +(seg.length / SR).toFixed(2), lag: +((total - spEnd) / SR).toFixed(2) }) }
+function report(p) { const seg = speech(); let emb = null; try { emb = embed(seg) } catch {} out({ t: 'hit', label: p.label, emb, secs: +(seg.length / SR).toFixed(2), lag: +((total - spEnd) / SR).toFixed(2), utt: p.utt, gen }) }
+const fresh = () => { if (kws) { stream = kws.createStream(); recycled++ } fed = false; fedN = 0 }
 function pcm(b) {
   const x = b instanceof Float32Array ? b : new Float32Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 4))
   let sum = 0, pk = 0
@@ -84,32 +93,51 @@ function pcm(b) {
   const rms = Math.sqrt(sum / Math.max(1, x.length)), quiet = rms < 0.008
   if (quiet) { quietRun += x.length
     // after a real pause the listener starts fresh, which is when this small model hears best
-    if (kws && fed && !pend && quietRun >= SR * 1.0) { stream = kws.createStream(); fed = false } }
+    if (kws && fed && !pend && (quietRun >= SR * 1.0 || (fedN >= RECYCLE && quietRun >= SR * 0.3))) fresh() }
   else { if (spStart < 0 || quietRun >= SR * 0.3) spStart = before; quietRun = 0; spEnd = total }
   if (pk > lvMax) lvMax = pk
   if (total - lvT >= SR * 0.2) { lvT = total; out({ t: 'level', v: Math.min(1, lvMax) }); lvMax = 0 }
-  if (enrolling) { if (!quiet && enrN < SR * 40) { enr.push(Float32Array.from(x)); enrN += x.length } return }
+  if (enrolling || calibrating) { if (!quiet && enrN < SR * 40) { enr.push(Float32Array.from(x)); enrN += x.length; if (pk > enrPk) enrPk = pk; for (let i = 0; i < x.length; i++) if (x[i] > 0.985 || x[i] < -0.985) enrClip++ } return }
   if (!kws) return
   // a phrase was just heard: wait for the end of that breath (or a quarter second), then check whose voice it was
   if (pend && (total >= pend.until || quietRun >= SR * 0.1)) { const p = pend; pend = null; report(p) }
   if (!quiet) fed = true
+  if (fedN >= RECYCLE_HARD && !pend) fresh()
+  fedN += x.length
   stream.acceptWaveform({ samples: x, sampleRate: SR })
   while (kws.isReady(stream)) {
     kws.decode(stream)
     const r = kws.getResult(stream)
     if (r && r.keyword) {
       if (pend) { const p = pend; pend = null; report(p) }
-      if (quietRun >= SR * 0.1) report({ label: r.keyword }); else pend = { label: r.keyword, until: total + SR * 0.25 }
+      if (quietRun >= SR * 0.1) report({ label: r.keyword, utt: spStart }); else pend = { label: r.keyword, utt: spStart, until: total + SR * 0.25 }
       kws.reset(stream)
     }
   }
 }
-function enroll(on) {
-  if (on) { enrolling = true; enr = []; enrN = 0; return }
-  enrolling = false
-  const n = enrN, all = new Float32Array(n); let o = 0; for (const c of enr) { all.set(c, o); o += c.length } enr = []; enrN = 0
-  let emb = null; try { if (n >= SR * 3) emb = embed(all) } catch {}
-  out({ t: 'enrolled', emb, secs: +(n / SR).toFixed(1) })
+const taken = () => { const n = enrN, all = new Float32Array(n); let o = 0; for (const c of enr) { all.set(c, o); o += c.length } enr = []; enrN = 0; return all }
+// one reading for enrolment: only the speech is kept, in memory, until its voice print is made
+function enroll(on, min) {
+  if (on) { enrolling = true; calibrating = false; enr = []; enrN = 0; enrPk = 0; enrClip = 0; return }
+  enrolling = false; spStart = -1   // what is said next is its own sentence, not part of the reading
+  const all = taken(), n = all.length
+  let emb = null; try { if (n >= SR * (min > 0 ? min : 3)) emb = embed(all) } catch {}
+  out({ t: 'enrolled', emb, secs: +(n / SR).toFixed(1), peak: +enrPk.toFixed(3), clip: n ? +(enrClip / n).toFixed(4) : 0 })
+}
+// calibration: other voices played into the microphone (an opponent, a guest) become a handful of voice prints, used once
+// to measure how close they come to the creator, then dropped. No sound and no words are kept.
+function calibrate(on, win) {
+  if (on) { calibrating = true; enrolling = false; enr = []; enrN = 0; enrPk = 0; enrClip = 0; return }
+  calibrating = false; spStart = -1
+  const all = taken(), W = Math.round(SR * (win > 0.5 ? win : 1.5)), embs = []
+  for (let i = 0; i + W <= all.length && embs.length < 20; i += W) { try { const e = embed(all.subarray(i, i + W)); if (e) embs.push(e) } catch {} }
+  out({ t: 'cal', embs, secs: +(all.length / SR).toFixed(1), peak: +enrPk.toFixed(3) })
+}
+// emergency mute and unmute: forget everything half heard, so nothing said before can run afterwards
+function reset(g) {
+  gen = +g || 0; pend = null; enrolling = false; calibrating = false; enr = []; enrN = 0
+  ring.fill(0); spStart = -1; spEnd = total; quietRun = 0; lvMax = 0
+  if (kws) { stream = kws.createStream(); fed = false; fedN = 0 }
 }
 if (process.send) {
 process.on('message', m => {
@@ -117,13 +145,16 @@ process.on('message', m => {
     if (m.t === 'pcm') pcm(m.b)
     else if (m.t === 'init') init(m)
     else if (m.t === 'kw') setKeywords(m.items)
-    else if (m.t === 'enroll') enroll(!!m.on)
+    else if (m.t === 'enroll') enroll(!!m.on, +m.min)
+    else if (m.t === 'cal') calibrate(!!m.on, +m.win)
+    else if (m.t === 'reset') reset(m.gen)
     else if (m.t === 'embed') out({ t: 'embedded', id: m.id, emb: embed(m.b instanceof Float32Array ? m.b : new Float32Array(m.b.buffer, m.b.byteOffset, Math.floor(m.b.byteLength / 4))) })
-    else if (m.t === 'ping') out({ t: 'pong', id: m.id })
+    else if (m.t === 'ping') out({ t: 'pong', id: m.id, rss: process.memoryUsage().rss, recycled })
     else if (m.t === 'stop') process.exit(0)
   } catch (e) { out({ t: 'err', msg: String(e && e.message || e).slice(0, 200) }) }
 })
 process.on('disconnect', () => process.exit(0))
 process.on('exit', () => { try { if (kwFile) fs.unlinkSync(kwFile) } catch {} })
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => process.exit(0))
 }
 module.exports = { say, loadPieces, tokensWith: (m, phrase) => { pieces = m; return tokens(phrase) } }
