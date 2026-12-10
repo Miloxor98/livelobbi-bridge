@@ -1,0 +1,44 @@
+# Test builds for the founder's hardware session. NOT a release:
+#   - nothing is published (no GitHub Release, no update feed), the installers are kept as private-run artifacts for 14 days
+#   - no signing or notarizing secrets are read here; the Mac app is ad-hoc signed, the Windows installer unsigned
+# Runs only when a branch named qa/testbuild-... is pushed, or from the Actions tab.
+name: Test build (not a release)
+on:
+  push:
+    branches: ['qa/testbuild-**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the packaged file list
+        run: node test/package-files.mjs
+      - name: Add the Apple Silicon voice engine library
+        if: runner.os == 'macOS'
+        run: npm install --no-save --force sherpa-onnx-darwin-arm64@2.0.3 sherpa-onnx-darwin-x64@2.0.3
+      - name: Build Mac (ad-hoc signed, never published)
+        if: runner.os == 'macOS'
+        run: npx electron-builder --mac --publish never -c.mac.identity=- -c.mac.notarize=false
+      - name: Build Windows (unsigned, never published)
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveLobbi-Bridge-test-${{ runner.os }}-${{ github.sha }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
