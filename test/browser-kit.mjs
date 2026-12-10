@@ -31,13 +31,14 @@ export function tmpDir(prefix) { const d = fs.mkdtempSync(path.join(os.tmpdir(),
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css', json: 'application/json', webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', mp3: 'audio/mpeg', mp4: 'video/mp4', webm: 'video/webm', svg: 'image/svg+xml', txt: 'text/plain', woff2: 'font/woff2', ico: 'image/x-icon', glb: 'model/gltf-binary', wav: 'audio/wav', ogg: 'audio/ogg' }
 const BLOCK = /^\/(QA|ops|scripts|supabase|\.git)(\/|$)/
 // lockdown: true serves the site in its after-lockdown state (old public rooms closed), as compat-pages does
-export function startSite({ port, cloud, lockdown = true }) {
+// root: another copy of the site to serve (the upgrade test serves the public version from a second folder)
+export function startSite({ port, cloud, lockdown = true, root = SITE }) {
   const served = []
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html'
     served.push(p)
-    const f = path.join(SITE, p)
-    if (BLOCK.test(p) || !f.startsWith(SITE) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('Not found') }
+    const f = path.join(root, p)
+    if (BLOCK.test(p) || !f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('Not found') }
     const ext = p.split('.').pop(); let body = fs.readFileSync(f)
     if (['html', 'js', 'json', 'css'].includes(ext)) {
       let text = body.toString()
