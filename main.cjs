@@ -275,6 +275,7 @@ app.whenReady().then(async () => {
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
     reveal: f => shell.showItemInFolder(f),
     // Moments: choose a recording to cut clips from, or the folder a recorder saves into (the creator's own choice each time)
+    pickRecordings: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose your LIVE recording (several files if the recording was split)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'flv', 'ts', 'm4v'] }] }); return r.canceled ? [] : r.filePaths || [] },
     pickRecording: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose your LIVE recording', properties: ['openFile'], filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'flv', 'ts', 'm4v'] }] }); return r.canceled ? '' : r.filePaths[0] || '' },
     pickFolder: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose the folder your recordings are saved in', properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0] || '' },
     // the linked-account key, encrypted by the operating system (Windows: your login, Mac: the Keychain).
