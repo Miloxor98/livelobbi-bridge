@@ -75,7 +75,7 @@ function speech() {
   for (let i = 0; i < n; i++) o[i] = ring[(((rp - back - n + i) % RING) + RING) % RING]
   return o
 }
-function report(p) { const seg = speech(); let emb = null; try { emb = embed(seg) } catch {} out({ t: 'hit', label: p.label, emb, secs: +(seg.length / SR).toFixed(2) }) }
+function report(p) { const seg = speech(); let emb = null; try { emb = embed(seg) } catch {} out({ t: 'hit', label: p.label, emb, secs: +(seg.length / SR).toFixed(2), lag: +((total - spEnd) / SR).toFixed(2) }) }
 function pcm(b) {
   const x = b instanceof Float32Array ? b : new Float32Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 4))
   let sum = 0, pk = 0

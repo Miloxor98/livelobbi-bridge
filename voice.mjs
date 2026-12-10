@@ -128,7 +128,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     if (m.t === 'ready') { ready = true; hasSpk = !!m.spk; push(); send({ type: 'llvoice', status: status() }) }
     else if (m.t === 'kwset') { bad = m.bad || [] }
     else if (m.t === 'level') { level = +m.v || 0; lastPcm = now() }
-    else if (m.t === 'hit') heard(labelOf.get(m.label), m.emb, m.secs)
+    else if (m.t === 'hit') heard(labelOf.get(m.label), m.emb, m.secs, { lag: m.lag })
     else if (m.t === 'enrolled') { const cb = enrollCb; enrollCb = null; cb && cb(m) }
     else if (m.t === 'pong') { const f = pongs.get(m.id); pongs.delete(m.id); f && f() }
     else if (m.t === 'err') { err = String(m.msg || '').slice(0, 160); note({ kind: 'engine', ok: false, why: 'engine: ' + err }) }
@@ -139,7 +139,7 @@ export function makeVoice({ HOME, act, send = () => {}, sync = null, kwsDir = pa
     if (!hit) return null
     const c = C.commands.find(x => x.id === hit.cmd); if (!c) return null
     const t = now(), who = voiceOf(emb ? Array.from(emb) : null), score = +who.score.toFixed(2)
-    const e = { kind: 'command', cmd: c.id, name: c.name, phrase: hit.phrase.toLowerCase(), speaker: who.name || '', score, secs: +secs || 0, verified: null, ok: false, why: '', cooldown: 0, practice: !!(practice || opt.practice) }
+    const e = { kind: 'command', cmd: c.id, name: c.name, phrase: hit.phrase.toLowerCase(), speaker: who.name || '', score, secs: +secs || 0, lag: +opt.lag || 0, verified: null, ok: false, why: '', cooldown: 0, practice: !!(practice || opt.practice) }
     const no = why => note(Object.assign(e, { ok: false, why }))
     if (muted) return no('LobbiVoice is muted')
     if (paused) return no('listening is paused')

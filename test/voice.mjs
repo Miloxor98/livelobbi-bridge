@@ -128,6 +128,7 @@ if (!native || !fs.existsSync(model)) { console.log('  (skipped: engine tests ne
   // speed: how much processor listening takes
   const t0 = Date.now(); let secs = 0; for (const k of ['amy_chat', 'ryan_chat', 'alan_chat', 'amy_chat']) { secs += S.readWave(FX + k + '.wav').samples.length / 16000 + 1.5; await play(k) }
   const pct = (Date.now() - t0) / 10 / secs; ok(pct < 25, 'listening uses a small share of one processor core (' + pct.toFixed(1) + '% here)')
+  const lags = V.state().diag.filter(e => e.lag > 0).map(e => e.lag); console.log('  measured: decision made ' + (lags.reduce((a, b) => a + b, 0) / Math.max(1, lags.length)).toFixed(2) + 's after the last word on average (longest ' + Math.max(0, ...lags).toFixed(2) + 's), over ' + lags.length + ' commands')
   console.log('  measured: phrases caught ' + heardN + '/' + saidN + (missed.length ? ' (missed: ' + missed.join(', ') + ')' : '') + ', false triggers ' + falseN + ', listening cost ' + pct.toFixed(1) + '% of one core')
   V.setConfig({ on: false }); await new Promise(r => setTimeout(r, 1200)); ok(!V._engine(), 'switched off: the engine process is gone')
 }
