@@ -84,6 +84,7 @@ try {
   await sleep(16000)   // (past the per-person cooldown of 15 seconds, so only the mute can stop the next line)
   g0 = google.calls.length; await P.send({ type: 'chat', user: { id: 'nova.kid', handle: 'nova.kid', name: 'Nova' }, text: '!tts am i muted' }); await sleep(2500)
   ok(!google.calls.slice(g0).some(c => /am i muted/.test(c.body)), 'local: a muted viewer is not read (nothing sent to the voice service)')
+  await ctl.click('[data-tab=look]')   // the muted list and the chat command live on the Customize tab now
   await ctl.click('#muted [data-um="nova.kid"]')
   ok(await until(async () => !((await optsNow())?.opts?.muted || []).includes('nova.kid'), 4000), 'local: Unmute takes them off the list')
   // ---------- the chat command setting ----------
@@ -96,7 +97,7 @@ try {
   await ctl.fill('[data-o=cmd]', '!tts'); await ctl.dispatchEvent('[data-o=cmd]', 'change')
   await ctl.screenshot({ path: SHOTS + '/tts-controls.png' })
   ok(so.clean() && sc.clean(), 'local: the overlay and the controls ran with no script errors, console errors or failed requests' + (so.clean() && sc.clean() ? '' : ': ' + (so.why() || sc.why())))
-  await ov.close()
+  await ov.close(); await ctl.click('[data-tab=live]')   // the reason shows on the Live tab
 
   // ---------- an overlays link (no voice permission): nothing is made, the controls say why ----------
   const ov2 = await ctx.newPage(); await ov2.goto(ovUrl(K.view), { waitUntil: 'load' }); await sleep(1500)
