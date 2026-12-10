@@ -1,0 +1,21 @@
+// Feature access. Every feature that is new or not yet proven on real LIVEs is listed here with one of two states:
+//   'dev'     only the LiveLobbi team account can use it (the same developer check the Bridge already uses)
+//   'public'  everyone
+// Promoting a feature is changing one word in this table, in a reviewed release, after the founder approves it.
+// The Bridge enforces this itself: routes, actions, recording and events check it here. Hiding a button is never the lock.
+export const FEATURES = {
+  voice: 'dev',        // LobbiVoice: microphone, commands, enrolment
+  moments: 'dev',      // Lobbi Moments: session log, OBS, recording folder, import, clips
+  capture: 'dev',      // experimental recording sources (TikTok playback, LobbiCapture)
+  essentials: 'dev',   // Essentials and the shared actions that drive it
+  lobbiview: 'dev',    // new LobbiView functions, recognition banners, level-up events
+  moderation: 'dev',   // Moderation Activity
+  playground: 'dev',   // Playground practice room
+  school: 'dev',       // LobbiSchool lessons and onboarding walkthrough
+  sync: 'dev',         // LobbiSync settings store
+  census: 'dev'        // message census for verification
+}
+export function makeFeatures({ isDev = () => false, table = FEATURES } = {}) {
+  const can = f => table[f] === 'public' || (table[f] === 'dev' && !!isDev())
+  return { can, map: () => Object.fromEntries(Object.keys(table).map(f => [f, can(f)])), table }
+}
