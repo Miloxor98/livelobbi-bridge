@@ -143,6 +143,13 @@ try {
     else if (await arc.page.evaluate(() => !!window.LL_NO3D)) console.log('  skipped: LobbiArcade: 3D drawing (this headless Chrome has no WebGL; the page said so instead of showing nothing)')
     else ok(gl === 'ok', 'local: LobbiArcade: the Uphill game draws into its canvas (' + gl + ')')
     ok(!!fr, 'local: LobbiArcade: the picked game\'s page is loaded inside the stream page')
+    // this run is an account without the arcade: the game page inside the stream page stays locked and does nothing with a gift
+    if (fr) {
+      const playing = () => fr.evaluate(() => { try { return st.playing === true } catch { return false } })
+      ok(await fr.evaluate(() => window.LL_LOCKED === true && getComputedStyle(document.getElementById('llgate')).display !== 'none'), 'local: LobbiArcade without the entitlement: the game inside the stream page stays locked (its closed notice shows)')
+      await P.send({ type: 'gift', user: { id: 'u5', handle: 'gifter5', name: 'Gifter' }, gift: 'Rose', count: 1, coins: 1 }); await sleep(900)
+      ok(await fr.evaluate(() => window.LL_LOCKED === true) && !(await playing()), 'local: LobbiArcade without the entitlement: a viewer gift starts nothing in the locked game')
+    }
     await shot(arc.page, 'arcade_uphill'); await arc.page.close()
   }
   // LobbiArcade's controls are team-only: for this unlinked account they show the closed notice and open no connection
@@ -151,6 +158,16 @@ try {
     await pg.goto(`${S}/arcade/?u=miloxor`).catch(() => {}); await sleep(1500)
     ok(await pg.evaluate(() => getComputedStyle(document.getElementById('gate')).display !== 'none') && !socks.length && !errs.length, 'local: LobbiArcade controls: team-only, closed notice without the entitlement' + (errs[0] ? ': ' + errs[0] : ''))
     await pg.close() }
+  // each arcade game opened on its own (the hub's "Play here" link): locked, its closed notice showing, and no connection
+  // to the Bridge or anywhere else is opened
+  for (const g of ['chase', 'uphill', 'lastlight']) {
+    const pg = await ctx.newPage(), socks = [], errs = []; pg.on('websocket', w => socks.push(w.url())); pg.on('pageerror', e => errs.push(String(e).slice(0, 120)))
+    await pg.goto(`${S}/arcade/${g}/?u=miloxor`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(1500)
+    const lock = await pg.evaluate(() => ({ locked: window.LL_LOCKED === true, gate: getComputedStyle(document.getElementById('llgate')).display !== 'none', playing: (() => { try { return st.playing === true } catch { return false } })() })).catch(() => ({}))
+    const bad = errs.filter(e => !/THREE is not defined|GLTFLoader|DRACOLoader/.test(e))
+    ok(lock.locked && lock.gate && !lock.playing && !socks.length && !bad.length, `local: LobbiArcade without the entitlement: ${g} opened directly stays locked, shows its closed notice and opens no connection` + (socks[0] ? ' (opened ' + socks[0] + ')' : '') + (bad[0] ? ': ' + bad[0] : ''))
+    await pg.close()
+  }
 } catch (e) { ok(false, 'local: the suite stopped early: ' + String(e.message).split('\n')[0] + ' (' + (String(e.stack).match(/browser-games.mjs:(\d+)/) || [])[1] + ')') }
 ok(!ctx.blocked.some(u => /towipxebbouslkhygfvb/.test(u)), 'local: nothing tried to reach the production server (' + ctx.blocked.length + ' outside requests were refused: ' + [...new Set(ctx.blocked.map(u => new URL(u).host))].join(', ') + ')')
 const { fail } = T.done(); await browser.close().catch(() => {}); await x.close().catch(() => {}); cleanup(); process.exit(fail ? 1 : 0)

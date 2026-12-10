@@ -25,6 +25,7 @@ import { makeFeatures } from './features.mjs'
 import { makeSync } from './sync.mjs'
 import { makeActions } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
+import { makeFloat } from './float.mjs'
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
@@ -47,6 +48,7 @@ if (STAGING) {
 }
 // LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
+const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture') })
@@ -223,7 +225,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
-      if (url.pathname === '/api/float' && DESK.float) DESK.float(!!j.on)
+      // Float: on or off, which size, and whether it stays above other windows
+      if (url.pathname === '/api/float' && DESK.float) { if (typeof j.on === 'boolean') DESK.float(j.on); if (typeof j.mode === 'string' && DESK.floatMode) DESK.floatMode(j.mode); if (typeof j.top === 'boolean' && DESK.floatTop) DESK.floatTop(j.top) }
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
       else if (url.pathname === '/api/open' && /^control(#[a-z]+)?$/.test(j.url || '')) DESK.openControl((j.url.split('#')[1]) || '')
       else if (url.pathname === '/api/open' && j.url === 'lobbiview' && DESK.openLobbiView) DESK.openLobbiView(username)
@@ -240,7 +243,7 @@ const server = http.createServer((req, res) => {
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
   if (url.pathname === '/studio' || url.pathname === '/studio/') return sitePage('/bridge-ui/fx.html', FX.STUDIO, res)
-  if (url.pathname === '/float') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(here(FLOAT_HTML)) }
+  if (FLOAT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) })) return
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
     return res.end(here(page()))
@@ -790,43 +793,6 @@ server.on('listening', () => {
 server.listen(PORT, '127.0.0.1')
 
 // ---------- the setup page (shown in the browser) ----------
-const FLOAT_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LiveLobbi</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800&display=swap" rel="stylesheet">
-<style>
-html,body{margin:0;background:transparent;overflow:hidden;font-family:Inter,system-ui,sans-serif;user-select:none}
-.bar{position:fixed;inset:4px;border-radius:26px;background:linear-gradient(180deg,rgba(40,26,78,.96),rgba(16,10,34,.96));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0}
-.grip{-webkit-app-region:drag;width:100%;display:flex;flex-direction:column;align-items:center;gap:6px;padding-bottom:4px;cursor:grab}
-.grip img{width:34px;height:34px;border-radius:9px}
-.dot{width:9px;height:9px;border-radius:50%;background:#ff5a6e;box-shadow:0 0 8px #ff5a6e}.dot.live{background:#3ee98a;box-shadow:0 0 8px #3ee98a}.dot.wait{background:#ffd36b;box-shadow:0 0 8px #ffd36b}
-button{-webkit-app-region:no-drag;width:64px;border:0;border-radius:16px;padding:8px 0 6px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font:800 10px Inter,system-ui,sans-serif;letter-spacing:.01em}
-button:hover{background:rgba(255,255,255,.16)}
-button img{width:30px;height:30px;object-fit:contain}
-button.gold{background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1800}
-button.on{box-shadow:inset 0 0 0 2px #3ee98a}
-button[hidden]{display:none}
-</style></head><body><div class="bar">
-<div class="grip" title="Drag to move"><img src="/ui/mark.webp" alt=""><i class="dot" id="dot"></i></div>
-<button class="gold" id="cc" title="Control Center"><img src="/ui/i_pad.webp" alt="">Controls</button>
-<button id="test" title="Try a test"><img src="/ui/e_sparkle.webp" alt=""><span>Test</span></button>
-<button id="lv" title="LobbiView" hidden><img src="/ui/eye.webp" alt="">LobbiView</button>
-<button id="games" title="Your games"><img src="/ui/e_laptop.webp" alt="">Games</button>
-<button id="upd" title="A new Bridge is out" hidden><img src="/ui/e_download.webp" alt="">Update</button>
-<button id="full" title="Back to the full Bridge window"><img src="/ui/e_desktop.webp" alt="">Full</button>
-</div><script>
-const $=s=>document.querySelector(s),post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).catch(()=>{})
-let S={}
-async function poll(){try{S=await (await fetch('/api/state',{cache:'no-store'})).json()}catch{return}
-  $('#dot').className='dot'+(S.state==='live'?' live':S.state==='connecting'?' wait':'');$('#dot').title=S.state==='live'?'LIVE and connected':'Not LIVE right now'
-  $('#test').classList.toggle('on',!!S.test);$('#test span').textContent=S.test?'Stop':'Test'
-  $('#lv').hidden=!(S.fxDev&&S.username);const u=S.desk&&S.desk.update;$('#upd').hidden=!(u&&(u.state==='ready'||u.state==='manual'))}
-$('#cc').onclick=()=>post('/api/open',{url:'control'})
-$('#test').onclick=async()=>{await post('/api/test');poll()}
-$('#games').onclick=()=>post('/api/open',{url:'https://livelobbi.com/app/'})
-$('#lv').onclick=()=>post('/api/open',{url:'lobbiview'})
-$('#upd').onclick=()=>S.desk&&S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')
-$('#full').onclick=()=>post('/api/float',{on:false})
-poll();setInterval(poll,3000)
-</script></body></html>`
 const PAGE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LiveLobbi Bridge</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Fredoka:wght@600;700&display=swap">

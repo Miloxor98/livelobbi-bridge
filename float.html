@@ -1,0 +1,236 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LiveLobbi Float</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Float: the small always-on-top window for the things you reach for during a LIVE. Two sizes: the bar (compact) and the
+   panel (expanded). It shows only what this account's features allow, and everything in it is one click. */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:Inter,system-ui,sans-serif;user-select:none;color:#f6f2ff}
+.fl{position:fixed;inset:4px;border-radius:24px;background:radial-gradient(120% 60% at 50% 0%,rgba(166,140,255,.28),transparent 60%),linear-gradient(180deg,#2c1f66,#150d36 70%,#0f0926);box-shadow:inset 0 0 0 1px rgba(196,176,255,.38),inset 0 1px 0 rgba(255,255,255,.22),0 12px 30px rgba(0,0,0,.5);display:flex;flex-direction:column;overflow:hidden}
+.grip{-webkit-app-region:drag;flex:none;display:flex;align-items:center;gap:8px;padding:10px 10px 6px;cursor:grab}
+.grip img{width:30px;height:30px;border-radius:9px;flex:none;filter:drop-shadow(0 2px 6px rgba(166,140,255,.6))}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:#ff7a93;box-shadow:0 0 8px #ff7a93}.dot.live{background:#57f09a;box-shadow:0 0 10px #57f09a}.dot.wait{background:#f4d488;box-shadow:0 0 10px #f4d488}
+.grip .t{flex:1;min-width:0}.grip .t b{display:block;font:800 13px Inter;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.grip .t small{display:block;font:700 11px Inter;color:#cbbff2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{-webkit-app-region:no-drag;font-family:inherit;cursor:pointer;border:0;color:#fff}
+button:focus-visible{outline:2px solid #f4d488;outline-offset:1px}
+.body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 8px 8px;scrollbar-width:none}.body::-webkit-scrollbar{display:none}
+.foot{flex:none;display:flex;gap:6px;padding:6px 8px 9px}
+/* a tool: picture, name, and a state light */
+.tool{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;border-radius:15px;padding:8px 2px 6px;background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.05));box-shadow:inset 0 0 0 1px rgba(196,176,255,.22),inset 0 1px 0 rgba(255,255,255,.16);font:800 10px Inter;letter-spacing:.01em;line-height:1.15;text-align:center}
+.tool:hover{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.09))}.tool:active{transform:translateY(1px)}
+.tool img,.tool .ic{width:28px;height:28px;object-fit:contain;flex:none}
+.tool.gold{background:linear-gradient(180deg,#fff0c4,#f4d488 45%,#dca94a);color:#2a1700;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 4px 12px rgba(244,212,136,.3)}
+.tool.on{box-shadow:inset 0 0 0 2px #57f09a,0 0 14px rgba(87,240,154,.3)}
+.tool.warn{box-shadow:inset 0 0 0 2px #f4d488}
+.tool.red{background:linear-gradient(180deg,#ff8ea3,#e23a5c);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 14px rgba(226,58,92,.4)}
+.tool.red.on{background:linear-gradient(180deg,#3b2a78,#24184f);box-shadow:inset 0 0 0 2px #ff7a93,0 0 14px rgba(255,122,147,.4)}
+.tool[disabled]{opacity:.45;cursor:default}
+.tool .say{position:absolute;inset:0;border-radius:15px;display:grid;place-items:center;padding:4px;background:#160f38;color:#fff;font:800 10px/1.2 Inter;box-shadow:inset 0 0 0 2px #f4d488}.tool .say.ok{box-shadow:inset 0 0 0 2px #57f09a;color:#d7ffe9}.tool .say.no{box-shadow:inset 0 0 0 2px #ff7a93;color:#ffd0d8}
+/* pictures drawn with CSS, for tools that have no generated icon in the app */
+.ic{position:relative;display:block}
+.ic.mic::before{content:"";position:absolute;left:9px;top:2px;width:10px;height:16px;border-radius:6px;background:currentColor}.ic.mic::after{content:"";position:absolute;left:5px;top:10px;width:18px;height:12px;border:2.5px solid currentColor;border-top:0;border-radius:0 0 11px 11px;box-shadow:0 4px 0 -1px currentColor}
+.ic.stop::before{content:"";position:absolute;inset:3px;border-radius:50%;border:3px solid currentColor}.ic.stop::after{content:"";position:absolute;left:12.5px;top:4px;width:3px;height:20px;background:currentColor;transform:rotate(45deg);border-radius:2px}
+.ic.pause::before,.ic.pause::after{content:"";position:absolute;top:5px;width:6px;height:18px;border-radius:2px;background:currentColor}.ic.pause::before{left:6px}.ic.pause::after{right:6px}
+.ic.play::before{content:"";position:absolute;left:8px;top:4px;border-left:15px solid currentColor;border-top:10px solid transparent;border-bottom:10px solid transparent}
+.ic.rec::before{content:"";position:absolute;inset:4px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd0d8,#ff5a78 55%,#b3123a);box-shadow:0 0 10px rgba(255,90,120,.7)}
+.ic.hide::before{content:"";position:absolute;left:3px;top:8px;width:22px;height:12px;border-radius:12px/7px;border:2.5px solid currentColor}.ic.hide::after{content:"";position:absolute;left:12.5px;top:2px;width:3px;height:24px;background:currentColor;transform:rotate(50deg);border-radius:2px}
+.ic.sq::before{content:"";position:absolute;inset:4px;border-radius:7px;background:linear-gradient(135deg,#a68cff,#f4d488)}
+.mini{flex:1;border-radius:12px;padding:8px 2px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(196,176,255,.2);font:800 10px Inter;color:#e4dcff}.mini:hover{background:rgba(255,255,255,.16)}
+/* ---- compact: one narrow column ---- */
+.compact .grip{flex-direction:column;gap:5px;padding:10px 0 4px}.compact .grip .t{display:none}
+.compact .body{display:flex;flex-direction:column;gap:6px;padding:2px 8px 6px}
+.compact .only-x{display:none}.compact .foot{flex-direction:column;padding:4px 8px 9px}
+.rdy{-webkit-app-region:no-drag;flex:none;align-self:center;min-width:44px;padding:4px 8px;border-radius:10px;font:800 11px Inter;background:rgba(255,122,147,.2);color:#ffd0d8;box-shadow:inset 0 0 0 1px rgba(255,122,147,.6)}
+.rdy.ok{background:rgba(87,240,154,.18);color:#d7ffe9;box-shadow:inset 0 0 0 1px rgba(87,240,154,.6)}
+/* ---- expanded: the panel ---- */
+.expanded .only-c{display:none}
+.expanded .body{padding:2px 10px 10px}
+h4{margin:12px 2px 6px;font:800 10px Inter;letter-spacing:.14em;text-transform:uppercase;color:#f4d488;display:flex;align-items:center;gap:8px}h4 span{flex:1}
+h4 button{padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.1);font:800 10px Inter;color:#e4dcff;letter-spacing:0;text-transform:none}h4 button[aria-pressed=true]{background:linear-gradient(180deg,#fff0c4,#dca94a);color:#2a1700}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.cell{position:relative}.cell .pin{position:absolute;right:-3px;top:-3px;width:20px;height:20px;border-radius:50%;background:#160f38;box-shadow:inset 0 0 0 1.5px rgba(196,176,255,.6);display:none;place-items:center;padding:0}
+.cell .pin::before{content:"";width:8px;height:8px;border-radius:50%;background:rgba(196,176,255,.5)}.cell .pin[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px #f4d488}.cell .pin[aria-pressed=true]::before{background:#f4d488;box-shadow:0 0 6px #f4d488}
+.pinning .cell .pin{display:grid}
+.chk{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:11px;background:rgba(255,255,255,.05);margin-bottom:4px;font:700 12px/1.25 Inter}
+.chk i{flex:none;width:10px;height:10px;border-radius:50%;background:#ff7a93;box-shadow:0 0 7px #ff7a93}.chk.ok i{background:#57f09a;box-shadow:0 0 7px #57f09a}.chk.wait i{background:#f4d488;box-shadow:0 0 7px #f4d488}
+.chk b{flex:none;min-width:62px;font:800 12px Inter}.chk span{flex:1;min-width:0;color:#e4dcff}
+.voice{padding:9px;border-radius:14px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(196,176,255,.18)}.voice.live{box-shadow:inset 0 0 0 1.5px rgba(87,240,154,.7)}.voice.mut{box-shadow:inset 0 0 0 1.5px rgba(255,122,147,.8)}
+.voice .ln{font:700 12px/1.3 Inter;color:#fff}.voice .ln small{display:block;color:#cbbff2;font:600 11px Inter;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meter{height:6px;border-radius:4px;background:#0f0926;overflow:hidden;margin:7px 0;box-shadow:inset 0 0 0 1px rgba(196,176,255,.25)}.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#57f09a,#f4d488 70%,#ff7a93);transition:width .12s linear}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:6px}.two .tool{flex-direction:row;justify-content:center;gap:7px;padding:8px 4px;font-size:11px}.two .tool .ic{width:20px;height:20px;transform:scale(.72);transform-origin:center}
+.rowb{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 9px;border-radius:11px;background:rgba(255,255,255,.05);margin-bottom:4px}
+.rowb.on{box-shadow:inset 3px 0 0 #57f09a}.rowb b{flex:1;min-width:0;font:700 12px Inter;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowb .go{flex:none;padding:6px 11px;border-radius:9px;background:linear-gradient(180deg,#b9a3ff,#7b5cf0);font:800 11px Inter;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}.rowb .go.off{background:rgba(255,255,255,.12)}
+.rowb .pin{flex:none;width:22px;height:22px;border-radius:50%;background:transparent;box-shadow:inset 0 0 0 1.5px rgba(196,176,255,.5);display:grid;place-items:center;padding:0}.rowb .pin::before{content:"";width:8px;height:8px;border-radius:50%;background:rgba(196,176,255,.45)}.rowb .pin[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px #f4d488}.rowb .pin[aria-pressed=true]::before{background:#f4d488;box-shadow:0 0 6px #f4d488}
+.empty{padding:9px;border-radius:11px;border:1px dashed rgba(196,176,255,.3);color:#cbbff2;font:600 11px/1.35 Inter;text-align:center}
+label.pf{display:flex;align-items:center;gap:8px;padding:6px 4px;font:700 12px Inter;color:#e4dcff;cursor:pointer}label.pf input{width:16px;height:16px;accent-color:#f4d488}
+[hidden]{display:none!important}
+</style></head><body>
+<div class="fl compact" id="fl">
+  <div class="grip" title="Drag to move"><img src="/ui/mark.webp" alt=""><i class="dot" id="dot"></i><div class="t"><b id="who">LiveLobbi</b><small id="sub">Starting...</small></div>
+    <button class="rdy only-x" id="rdyX" title="Ready to go LIVE?"></button></div>
+  <div class="body" id="body">
+    <button class="rdy only-c" id="rdyC" title="Ready to go LIVE? Tap for the list"></button>
+    <div id="bar" class="only-c" style="display:contents"></div>
+    <div class="only-x" id="panel"></div>
+  </div>
+  <div class="foot"><button class="mini" id="size" title="Bigger or smaller"></button><button class="mini" id="full" title="Back to the full Bridge window">Full</button></div>
+</div>
+<script>
+'use strict'
+// Everything here goes through the Bridge on this computer: its state (which features this account has), the shared
+// actions (the same ones buttons, hotkeys, Stream Deck and LobbiVoice run), LobbiVoice's quick controls and Moments.
+// The page also runs in an ordinary browser at /float, which is how it is tested; the window itself (size, always on
+// top, remembering its place) belongs to the desktop app.
+var $ = function (s) { return document.querySelector(s) }
+var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] }) }
+var get = function (u) { return fetch(u, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null }).catch(function () { return null }) }
+var post = function (u, b) { return fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) }).then(function (r) { return r.json().catch(function () { return { ok: r.ok } }) }).catch(function () { return { ok: false, why: 'The Bridge is not answering' } }) }
+var act = function (id, args) { return post('/api/act', { id: id, args: args || {}, src: 'button' }) }
+// things only the desktop app can do (move the window, open its other windows). In an ordinary browser tab the same
+// buttons open the page in a new tab instead, and the window requests are simply not made.
+var DESKTOP = /LiveLobbiBridge/.test(navigator.userAgent)
+var desk = function (u, b) { return DESKTOP ? post(u, b) : Promise.resolve({ ok: false }) }
+var openIt = function (what) { if (DESKTOP) return post('/api/open', { url: what }); try { window.open(what === 'control' ? '/control' : what === 'lobbiview' ? '/lobbiview/?u=' + encodeURIComponent(S.username || '') : what, '_blank', 'noopener') } catch (e) {} return Promise.resolve({ ok: true }) }
+var S = {}, V = null, M = null, ES = null, esAt = 0, SRC = {}, up = false, pinning = false, says = {}
+// preferences: kept by the Bridge on this computer, so they are the same after a restart and in every size
+var P = { v: 1, mode: 'compact', pins: ['cc', 'moment', 'vmute', 'vpause', 'hideall', 'test'], esBar: true, top: true }
+var saveT = 0
+function save() { clearTimeout(saveT); saveT = setTimeout(function () { post('/api/float/prefs', P) }, 150) }
+var F = function (f) { return !!(S.features && S.features[f]) }
+var VS = function () { return (V && V.status) || {} }
+
+// ---------- the tools. Each one: who may see it, what it looks like right now, what one click does ----------
+var img = function (src) { return '<img alt="" src="' + src + '" onerror="this.outerHTML=\'<i class=&quot;ic sq&quot;></i>\'">' }
+var TOOLS = [
+  { id: 'cc', name: 'Controls', cls: 'gold', pic: function () { return img('/ui/i_pad.webp') }, go: function () { return openIt('control') } },
+  { id: 'moment', name: 'Save Moment', can: function () { return F('moments') }, pic: function () { return '<i class="ic rec"></i>' },
+    state: function () { return M && M.cfg && M.cfg.on ? (M.recording ? '' : 'warn') : 'warn' },
+    go: function () { return post('/api/moments/clip', { label: 'Moment' }).then(function (r) { return r && r.ok ? { ok: true, say: 'Saved' } : { ok: false, say: (r && r.why) || 'Moments is off' } }) } },
+  { id: 'vmute', name: function () { return VS().muted ? 'Unmute voice' : 'Emergency mute' }, cls: 'red', can: function () { return F('voice') }, pic: function () { return '<i class="ic ' + (VS().muted ? 'mic' : 'stop') + '"></i>' },
+    state: function () { return VS().muted ? 'on' : '' }, go: function () { return post('/api/voice/quick', { muted: !VS().muted }).then(function (r) { if (r && r.status && V) V.status = r.status; return { ok: true } }) } },
+  { id: 'vpause', name: function () { return VS().paused ? 'Resume voice' : 'Pause voice' }, can: function () { return F('voice') }, pic: function () { return '<i class="ic ' + (VS().paused ? 'play' : 'pause') + '"></i>' },
+    state: function () { return !VS().on ? 'off' : VS().paused ? 'warn' : VS().listening ? 'on' : '' }, dis: function () { return !VS().on },
+    go: function () { return post('/api/voice/quick', { paused: !VS().paused }).then(function (r) { if (r && r.status && V) V.status = r.status; return { ok: true } }) } },
+  { id: 'ptt', name: 'Push to talk', can: function () { return F('voice') && VS().mode === 'ptt' }, pic: function () { return '<i class="ic mic"></i>' }, state: function () { return VS().ptt ? 'on' : '' },
+    go: function () { return act('voice.ptt', { ms: 6000 }).then(function () { return { ok: true, say: 'Speak now' } }) } },
+  { id: 'hideall', name: function () { return ES && ES.hideAll ? 'Restore all' : 'Hide all' }, can: function () { return F('essentials') }, pic: function () { return '<i class="ic hide"></i>' },
+    state: function () { return ES && ES.hideAll ? 'warn' : '' }, go: function () { return act('es.hideall', ES ? { on: !ES.hideAll } : {}).then(function (r) { return r.ok ? { ok: true } : { ok: false, say: 'Open Essentials on stream first' } }) } },
+  { id: 'test', name: function () { return S.test ? 'Stop test' : 'Test' }, pic: function () { return img('/ui/e_sparkle.webp') }, state: function () { return S.test ? 'on' : '' }, go: function () { return post('/api/test').then(poll) } },
+  { id: 'lv', name: 'LobbiView', can: function () { return F('lobbiview') && !!S.username }, pic: function () { return img('/ui/eye.webp') }, go: function () { return openIt('lobbiview') } },
+  { id: 'games', name: 'Games', pic: function () { return img('/ui/e_laptop.webp') }, go: function () { return openIt('https://livelobbi.com/app/') } },
+  { id: 'upd', name: 'Update', can: function () { var u = S.desk && S.desk.update; return !!(u && (u.state === 'ready' || u.state === 'manual')) }, pic: function () { return img('/ui/e_download.webp') }, always: true,
+    go: function () { return S.desk.update.state === 'manual' ? desk('/api/open', { url: 'update' }) : desk('/api/install') } }
+]
+// Essentials elements, presets and effects become tools too (their ids start with e: p: f:), fired through shared actions
+function esTool(k) {
+  if (!ES || !F('essentials')) return null
+  var t = k.charAt(0), id = k.slice(2), list = t === 'e' ? ES.els : t === 'p' ? ES.presets : ES.fx, o = (list || []).filter(function (x) { return x.id === id })[0]
+  if (!o) return null
+  var on = t === 'e' ? !!(o.on && !ES.hideAll) : t === 'f' ? (ES.fxOn || []).indexOf(id) >= 0 : false
+  return { id: k, es: t, name: o.name || 'Untitled', on: on, pic: function () { return img('/assets/icons/' + (t === 'f' ? 'es-effect' : t === 'p' ? 'essentials' : o.kind === 'image' ? 'es-picture' : o.kind === 'video' ? 'es-video' : 'es-text') + '.webp') },
+    state: function () { return on ? 'on' : '' }, go: function () { return act(t === 'e' ? 'es.toggle' : t === 'p' ? 'es.preset' : 'es.fx', { id: id }).then(function (r) { return r.ok ? { ok: true } : { ok: false, say: r.why === 'cooldown' ? 'Just fired' : 'Did not run' } }) } }
+}
+var tool = function (id) { if (/^[epf]:/.test(id)) return esTool(id); var t = TOOLS.filter(function (x) { return x.id === id })[0]; return t && (!t.can || t.can()) ? t : null }
+var val = function (v) { return typeof v === 'function' ? v() : v }
+function btn(t) {
+  var st = t.state ? t.state() : '', s = says[t.id]
+  return '<button class="tool ' + (t.cls || '') + ' ' + (st === 'off' ? '' : st) + '" data-t="' + esc(t.id) + '" title="' + esc(val(t.name)) + '"' + (t.dis && t.dis() ? ' disabled' : '') + '>' + t.pic() + '<span>' + esc(val(t.name)) + '</span>' + (s ? '<span class="say ' + (s.ok ? 'ok' : 'no') + '" role="status">' + esc(s.t) + '</span>' : '') + '</button>'
+}
+function run(id) {
+  var t = tool(id); if (!t || (t.dis && t.dis())) return
+  Promise.resolve(t.go()).then(function (r) { if (r && r.say) { says[id] = { t: r.say, ok: r.ok }; setTimeout(function () { delete says[id]; paint() }, 2200) } paint(); if (/^v/.test(id)) pollVoice(); if (id === 'moment') pollMoments() })
+}
+
+// ---------- ready to go LIVE? ----------
+function checks() {
+  var c = [], st = S.state
+  c.push(S.test ? { k: 'tiktok', n: 'TikTok', s: 'wait', t: 'Test mode is on (pretend viewers)' } : st === 'live' ? { k: 'tiktok', n: 'TikTok', s: 'ok', t: 'Connected to your LIVE' } : st === 'connecting' ? { k: 'tiktok', n: 'TikTok', s: 'wait', t: 'Looking for your LIVE...' } : { k: 'tiktok', n: 'TikTok', s: 'bad', t: S.username ? 'Not connected. Go LIVE and the Bridge connects by itself.' : 'Type your @ in the Bridge first' })
+  var now = Date.now(), src = Object.keys(SRC).filter(function (k) { return now - SRC[k].t < 40000 }), esOn = now - esAt < 40000
+  c.push(src.length ? { k: 'source', n: 'Source', s: 'ok', t: 'Open in ' + (SRC[src[0]].app || 'your streaming app') + (SRC[src[0]].size ? ' at ' + SRC[src[0]].size : '') + (src.length > 1 ? ' (' + src.length + ' copies)' : '') } : esOn ? { k: 'source', n: 'Source', s: 'ok', t: 'An Essentials overlay is open' } : { k: 'source', n: 'Source', s: 'bad', t: 'No LiveLobbi source seen. Add your link in OBS or LIVE Studio.' })
+  if (F('moments') && M && M.cfg && M.cfg.on) {
+    var k = (M.source && M.source.kind) || M.cfg.src, o = M.obs || {}
+    c.push(M.recording ? { k: 'rec', n: 'Recording', s: 'ok', t: k === 'obs' ? 'OBS replay buffer is running' : k === 'folder' ? 'Recording file is growing' : 'Recording your LIVE' }
+      : k === 'obs' ? { k: 'rec', n: 'Recording', s: o.state === 'connecting' ? 'wait' : 'bad', t: o.msg || 'OBS is not connected' }
+      : k === 'folder' ? { k: 'rec', n: 'Recording', s: 'bad', t: (M.source && M.source.msg) || 'No recording is being written yet' }
+      : k === 'import' ? { k: 'rec', n: 'Recording', s: 'wait', t: 'Moments are marked now and cut from your recording later' }
+      : { k: 'rec', n: 'Recording', s: st === 'live' ? 'bad' : 'wait', t: st === 'live' ? 'Not recording yet' : 'Starts when you go LIVE' })
+  }
+  if (F('voice') && VS().on) {
+    var v = VS()
+    c.push(v.muted ? { k: 'mic', n: 'Microphone', s: 'wait', t: 'Muted. Tap Unmute voice to listen again.' } : v.engine === 'error' ? { k: 'mic', n: 'Microphone', s: 'bad', t: v.error || 'The voice engine has a problem' } : v.micLive && v.listening ? { k: 'mic', n: 'Microphone', s: 'ok', t: 'Live: ' + (v.micName || 'your microphone') + (v.paused ? ' (paused)' : '') } : { k: 'mic', n: 'Microphone', s: v.micWhy ? 'bad' : 'wait', t: v.micWhy || 'Opening ' + (v.micName || 'your microphone') + '...' })
+  }
+  return c
+}
+
+// ---------- painting ----------
+function pinsNow() { var out = P.pins.map(tool).filter(Boolean); TOOLS.forEach(function (t) { if (t.always && (!t.can || t.can()) && out.indexOf(t) < 0) out.push(t) }); return out }
+function paint() {
+  var fl = $('#fl'), cs = checks(), okN = cs.filter(function (c) { return c.s === 'ok' }).length, all = okN === cs.length
+  fl.className = 'fl ' + (P.mode === 'expanded' ? 'expanded' : 'compact') + (pinning ? ' pinning' : '')
+  $('#dot').className = 'dot' + (S.state === 'live' ? ' live' : S.state === 'connecting' || S.test ? ' wait' : ''); $('#dot').title = S.state === 'live' ? 'LIVE and connected' : 'Not LIVE right now'
+  $('#who').textContent = S.username ? '@' + S.username : 'LiveLobbi'; $('#sub').textContent = !up ? 'The Bridge is not answering' : S.test ? 'Test mode' : S.state === 'live' ? 'LIVE and connected' : S.state === 'connecting' ? 'Looking for your LIVE' : 'Not LIVE right now'
+  ;[$('#rdyC'), $('#rdyX')].forEach(function (b) { b.className = 'rdy ' + (b.id === 'rdyC' ? 'only-c' : 'only-x') + (all ? ' ok' : ''); b.textContent = all ? 'Ready' : okN + ' of ' + cs.length; b.title = cs.map(function (c) { return c.n + ': ' + c.t }).join('\n') })
+  $('#size').textContent = P.mode === 'expanded' ? 'Smaller' : 'More'
+  var html
+  if (P.mode !== 'expanded') {
+    var list = pinsNow(); if (P.esBar && ES && F('essentials')) (ES.pins || []).forEach(function (k) { var t = esTool(k); if (t && !list.some(function (x) { return x.id === k })) list.push(t) })
+    html = list.map(btn).join(''); var bar = $('#bar'); if (bar._h !== html) { bar._h = html; bar.innerHTML = html }
+    return
+  }
+  var v = VS(), d = V && (V.diag || []).filter(function (e) { return e.kind === 'command' })[0], pinned = function (id) { return P.pins.indexOf(id) >= 0 }
+  var cell = function (t) { return '<div class="cell">' + btn(t) + (t.always ? '' : '<button class="pin" data-pin="' + esc(t.id) + '" aria-pressed="' + pinned(t.id) + '" title="' + (pinned(t.id) ? 'On the small bar. Tap to take it off.' : 'Put it on the small bar') + '"></button>') + '</div>' }
+  var row = function (t) { return '<div class="rowb' + (t.on ? ' on' : '') + '"><b>' + esc(t.name) + '</b><button class="pin" data-pin="' + esc(t.id) + '" aria-pressed="' + pinned(t.id) + '" title="' + (pinned(t.id) ? 'On the small bar. Tap to take it off.' : 'Put it on the small bar') + '"></button><button class="go' + (t.es === 'e' && t.on ? ' off' : '') + '" data-t="' + esc(t.id) + '">' + (says[t.id] ? esc(says[t.id].t) : t.es === 'e' ? (t.on ? 'Hide' : 'Show') : t.es === 'p' ? 'Show' : 'Fire') + '</button></div>' }
+  var avail = TOOLS.filter(function (t) { return !t.can || t.can() })
+  html = '<h4><span>Ready to go LIVE?</span></h4>' + cs.map(function (c) { return '<div class="chk ' + c.s + '" data-chk="' + c.k + '"><i></i><b>' + c.n + '</b><span>' + esc(c.t) + '</span></div>' }).join('')
+  if (F('voice')) html += '<h4><span>LobbiVoice</span></h4><div class="voice ' + (v.muted ? 'mut' : v.listening ? 'live' : '') + '" id="vbox"><div class="ln">' + (!v.on ? 'Off' : v.muted ? 'Muted: the microphone is let go' : v.paused ? 'Paused: hears, runs nothing' : v.listening ? 'Listening' : (v.micWhy ? 'Not listening' : 'Getting ready...')) + '<small>' + esc(!v.on ? 'Switch it on in Control Center' : v.listening || v.paused ? 'Live microphone: ' + (v.micName || 'your microphone') : v.micWhy || '') + '</small></div><div class="meter"><i style="width:' + Math.round(Math.min(1, (v.level || 0) * 1.6) * 100) + '%"></i></div>'
+    + '<div class="ln"><small>' + (d ? esc(d.name) + ': ' + esc(d.ok ? (d.practice ? 'accepted (practice)' : 'done') : d.why) : 'No command heard yet') + (v.waiting ? ' (' + v.waiting + ' waiting to run)' : '') + '</small></div><div class="two" style="margin-top:7px">' + btn(tool('vpause')) + btn(tool('vmute')) + '</div></div>'
+  html += '<h4><span>Tools</span><button id="pinB" aria-pressed="' + pinning + '">' + (pinning ? 'Done' : 'Choose pins') + '</button></h4><div class="grid">' + avail.filter(function (t) { return !(F('voice') && (t.id === 'vpause' || t.id === 'vmute')) || pinning }).map(cell).join('') + '</div>'
+  if (F('essentials')) {
+    var ks = function (t, arr) { return (arr || []).map(function (o) { return esTool(t + ':' + o.id) }).filter(Boolean) }
+    if (!ES) html += '<h4><span>Essentials</span></h4><div class="empty">Open Essentials once (it is part of your one LiveLobbi source) to control it from here.</div>'
+    else { var ep = (ES.pins || []).map(esTool).filter(Boolean), ps = ks('p', ES.presets), fx = ks('f', ES.fx)
+      html += '<h4><span>Essentials pins</span></h4>' + (ep.length ? ep.map(row).join('') : '<div class="empty">Nothing pinned in Essentials yet.</div>')
+      html += '<h4><span>Presets</span></h4>' + (ps.length ? ps.map(row).join('') : '<div class="empty">No presets yet.</div>')
+      html += '<h4><span>Effects</span></h4>' + (fx.length ? fx.map(row).join('') : '<div class="empty">No effects yet.</div>') }
+  }
+  html += '<h4><span>Preferences</span></h4>' + (F('essentials') ? '<label class="pf"><input type="checkbox" id="pfEs"' + (P.esBar ? ' checked' : '') + '> Show Essentials pins on the small bar</label>' : '') + '' + (DESKTOP ? '<label class="pf"><input type="checkbox" id="pfTop"' + (P.top ? ' checked' : '') + '> Keep Float above other windows</label>' : '') + '<div class="rowb"><b>Put the standard tools back</b><button class="go off" id="pfReset">Reset</button></div>'
+  var p = $('#panel'); if (p._h === html) return
+  if (p.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return
+  var y = $('#body').scrollTop; p._h = html; p.innerHTML = html; $('#body').scrollTop = y
+}
+// one listener for every tool and pin, so repainting never loses a click
+$('#fl').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-pin]'); if (b) { var id = b.dataset.pin, i = P.pins.indexOf(id); if (i >= 0) P.pins.splice(i, 1); else P.pins.push(id); save(); paint(); return }
+  b = e.target.closest('[data-t]'); if (b) return run(b.dataset.t)
+  if (e.target.id === 'pinB') { pinning = !pinning; paint() }
+  if (e.target.id === 'pfReset') { P.pins = ['cc', 'moment', 'vmute', 'vpause', 'hideall', 'test']; P.esBar = true; save(); paint() }
+  if (e.target.id === 'rdyC' || e.target.id === 'rdyX') mode(P.mode === 'expanded' && e.target.id === 'rdyX' ? 'compact' : 'expanded')
+})
+$('#fl').addEventListener('change', function (e) {
+  if (e.target.id === 'pfEs') { P.esBar = e.target.checked; save() }
+  if (e.target.id === 'pfTop') { P.top = e.target.checked; save(); desk('/api/float', { top: P.top }) }
+  $('#panel')._h = ''; paint()
+})
+function mode(m) { P.mode = m === 'expanded' ? 'expanded' : 'compact'; pinning = false; save(); desk('/api/float', { mode: P.mode }); $('#panel')._h = ''; $('#bar')._h = ''; paint() }
+$('#size').onclick = function () { mode(P.mode === 'expanded' ? 'compact' : 'expanded') }
+$('#full').onclick = function () { desk('/api/float', { on: false }) }
+$('#full').hidden = !DESKTOP
+
+// ---------- keeping up with the Bridge ----------
+function poll() { return get('/api/state').then(function (s) { up = !!s; if (s) S = s; else S = { features: {} }; if (!F('voice')) V = null; if (!F('moments')) M = null; if (!F('essentials')) ES = null; paint() }) }
+function pollVoice() { if (!F('voice')) return; get('/api/voice').then(function (v) { if (v && v.status) { V = v; paint() } }) }
+function pollMoments() { if (!F('moments')) return; get('/api/moments').then(function (m) { if (m && m.cfg) { M = m; paint() } }) }
+var ws = null
+function hello() { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'livesrc', cmd: 'hello' })); if (F('essentials')) ws.send(JSON.stringify({ type: 'sim', event: { type: 'eshello' } })) } } catch (e) {} }
+function connect() {
+  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host) } catch (e) { return setTimeout(connect, 4000) }
+  ws.onopen = hello; ws.onclose = function () { setTimeout(connect, 3000) }
+  ws.onmessage = function (e) { var m; try { m = JSON.parse(e.data) } catch (x) { return }
+    if (m.type === 'livesrcstate' && m.sid) { SRC[m.sid] = { t: Date.now(), app: m.app || '', size: m.size || '' }; paint() }
+    else if (m.type === 'esstate' && m.state && F('essentials')) { ES = m.state; esAt = Date.now(); paint() }
+    else if (m.type === 'llvoice' && V) { if (m.status) V.status = m.status; if (m.ev) V.diag = [m.ev].concat(V.diag || []).slice(0, 10); paint() } }
+}
+get('/api/float/prefs').then(function (p) { if (p && p.v) { for (var k in P) if (k in p) P[k] = p[k]; if (!Array.isArray(P.pins)) P.pins = [] } desk('/api/float', { mode: P.mode, top: P.top }); paint(); poll().then(function () { pollVoice(); pollMoments(); connect() }) })
+setInterval(poll, 2500); setInterval(pollVoice, 1500); setInterval(pollMoments, 5000); setInterval(hello, 15000)
+window.FLOAT = { prefs: function () { return P }, checks: checks }
+</script></body></html>

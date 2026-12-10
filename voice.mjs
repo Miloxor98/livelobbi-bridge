@@ -89,7 +89,7 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
   delete C.mic; delete C.micName
   if (!C.level) C.level = C.strict === 0.45 ? 'normal' : 'custom'   // a number someone set by hand before stays theirs
   const saveDev = () => { try { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(DF + '.tmp', JSON.stringify(D), { mode: 0o600 }); fs.renameSync(DF + '.tmp', DF) } catch {} }
-  let NEG = []; try { NEG = JSON.parse(fs.readFileSync(path.join(REAL, 'voice-negatives.json'), 'utf8')).voices || [] } catch {}
+  let NEG = []; try { NEG = JSON.parse(fs.readFileSync(path.join(HERE, 'voice-negatives.json'), 'utf8')).voices || [] } catch {}
   let SP = read(SF) || { speakers: [] }
   if (!Array.isArray(SP.speakers)) SP = { speakers: [] }
   const cmdClean = (c, old = {}) => {
