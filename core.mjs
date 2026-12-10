@@ -49,7 +49,7 @@ if (STAGING) {
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
-const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture') })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 const SYNC = makeSync({ HOME, version: VERSION, send: ev => send(ev) })
 // Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
 // entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
@@ -380,6 +380,10 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   // a saved Essentials effect (its own words, look, spot, size, length and sound), by id or by its name
   ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
   ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => { MOMENTS.clip('Moment'); return MOMENTS.recording() })
+  // replay a saved clip on stream through the Essentials Video element (it shows itself while the clip plays and takes
+  // itself off when it ends, as that element is set up); needs Essentials as well as Moments
+  ACT.register('moment.play', { name: 'Play a moment on stream', group: 'Moments', visual: true, cooldown: 1500, args: { id: 'clip' } }, a => { const it = FEAT.can('essentials') && MOMENTS.list().find(i => i.id === String(a.id || '')); if (!it) return false; es('replay', { src: it.url, name: String(it.label || 'Moment').slice(0, 60), dur: it.dur || it.sec || 0 }) })
+  ACT.register('moment.stop', { name: 'Stop the moment playing on stream', group: 'Moments', visual: true, cooldown: 300 }, () => es('replayStop'))
 }
 try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
