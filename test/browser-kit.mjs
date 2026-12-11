@@ -4,6 +4,7 @@
 // the real Bridge started as its own process, and headless Chrome with every request outside this computer refused.
 // Production is never contacted: the site server refuses to serve any file that still names it, and the browser blocks
 // every address that is not localhost.
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'
 import { SITE } from './pg.mjs'

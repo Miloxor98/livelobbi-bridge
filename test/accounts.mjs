@@ -1,4 +1,5 @@
 // ll accounts: fixed test accounts A and B on staging, against the local PostgreSQL stand-in (local, never hosted).
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import fs from 'fs'; import os from 'os'; import path from 'path'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'llacc-'))
 process.env.LL_SECRETS_FILE = path.join(tmp, 'secrets.json'); process.env.LL_TEST = '1'

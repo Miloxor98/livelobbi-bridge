@@ -1,4 +1,5 @@
-// Preload for a Bridge started by a test (node --import ./test/no-net.mjs core.mjs): every connection to anything other than this
+// Loaded by every test (through tally.mjs, pg.mjs and browser-kit.mjs) and preloaded into every Node process a test starts
+// (node --import ./test/no-net.mjs core.mjs): every connection to anything other than this
 // computer is refused before it is made (no DNS lookup, no packet), so a test Bridge can never reach livelobbi.com, Supabase,
 // TikTok or any other real service. Each refused host is appended to LL_NONET_LOG (one per line) so the test can report it.
 import net from 'net'; import fs from 'fs'; import os from 'os'
@@ -19,3 +20,10 @@ net.Socket.prototype.connect = function (...args) {
   process.nextTick(() => { this.destroy(err) })
   return this
 }
+// every Node process a test starts (a Bridge, a helper) gets this same guard: default deny, nothing to remember per test
+{ const me = '--import ' + import.meta.url, cur = process.env.NODE_OPTIONS || ''
+  if (!cur.includes(import.meta.url)) process.env.NODE_OPTIONS = (cur + ' ' + me).trim() }
+
+// no proxy either: a proxy on this computer (127.0.0.1) would carry a request to any host, so the proxy settings are removed
+// from this process and from every process it starts (browsers, Python, Node, curl)
+for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'NODE_USE_ENV_PROXY']) delete process.env[k]

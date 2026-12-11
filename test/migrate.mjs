@@ -1,5 +1,6 @@
 // ll migrate: ordered, recorded, idempotent staging migrations, against the local PostgreSQL stand-in (local, never hosted).
 // The harness normally runs supabase.sql itself; here it is pointed at an empty base so ll migrate applies every file.
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { fileURLToPath } from 'url'
 const REAL_SITE = (process.env.LL_SITE_REPO || fileURLToPath(new URL('../../ll-repo/', import.meta.url))).replace(/\/?$/, '/')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'llmig-'))

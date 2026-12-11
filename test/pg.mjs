@@ -6,6 +6,7 @@
 //  - auth.uid() / auth.role() read request.jwt.claims (JSON) exactly as Supabase's versions do
 //  - pg_cron is loaded, so the nightly cleanup schedule can be checked
 // Needs pg_ctl / initdb (set LL_PG_BIN to their folder). Runs as the "postgres" OS user when started as root.
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import { fileURLToPath } from 'url'
 import { execSync } from 'child_process'
 import fs from 'fs'; import os from 'os'; import path from 'path'

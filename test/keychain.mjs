@@ -1,5 +1,6 @@
 // The macOS Keychain path of scripts/ll/secrets.mjs, run on Linux through test/fake-security/security (local only: the fake
 // emulates macOS's `security` commands, exit codes and hex output; it is not the real Keychain).
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { fileURLToPath } from 'url'; import { spawnSync } from 'child_process'
 const FAKE_DIR = fileURLToPath(new URL('./fake-security/', import.meta.url)), FAKE = path.join(FAKE_DIR, 'security')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'llkc-'))

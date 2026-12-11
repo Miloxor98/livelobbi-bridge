@@ -64,7 +64,7 @@ relay.stop(); client.realtime.disconnect(); link.realtime.disconnect()
 // ---------- 3. the site's relay.js, with the site's own copy of the library, in a real browser ----------
 { const port = 8095, site = spawn(process.execPath, [SITE + 'scripts/staging-site.mjs'], { env: { ...process.env, LL_STAGING_URL: H.url, LL_STAGING_KEY: H.publishable, LL_STAGING_PORT: String(port) }, stdio: 'ignore' }); process.on('exit', () => site.kill('SIGKILL'))
   let up = false; for (let i = 0; i < 40 && !up; i++) { await sleep(150); try { up = (await fetch('http://localhost:' + port + '/assets/config.js')).ok } catch {} }
-  const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] }), ctx = await browser.newContext()
+  const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'] }), ctx = await browser.newContext()
   await ctx.route(u => !/^(http|ws)s?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), r => r.abort())
   from = H.joins.length; const sentFrom = H.sent.length, refFrom = H.refreshes.length
   const page = await ctx.newPage(); await page.goto('http://localhost:' + port + '/play/hangon/control.html?u=wiretest#k=' + PAGEKEY, { waitUntil: 'domcontentloaded' }).catch(() => {})
