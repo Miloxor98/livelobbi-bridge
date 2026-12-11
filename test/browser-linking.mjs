@@ -4,6 +4,7 @@
 // away again. The server is the local stand-in (browser-kit.mjs) over the Supabase-like test database (makeDb( in pg.mjs)
 // with the real migrations. bridge-access.mjs covers the Bridge side without a browser (offline memory, restarts).
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-linking.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import fs from 'fs'; import path from 'path'
 import { tally, makeDb } from './pg.mjs'

@@ -3,6 +3,7 @@
 // LobbiArcade and settings sync; the same pages are refused before the link and again after the entitlement is revoked,
 // while an ordinary game keeps working throughout. Real Bridge, real migrations, headless Chrome.
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-team.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import { tally, makeDb } from './pg.mjs'
 import { hasChrome, notRun, startCloud, startSite, startBridge, bridgeFree, launch, localContext, probe, until, sleep, B, cleanup } from './browser-kit.mjs'

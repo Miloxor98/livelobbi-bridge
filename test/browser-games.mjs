@@ -7,6 +7,7 @@
 // stand-in over the Supabase-like test database (makeDb( in pg.mjs).
 // Not covered: OBS, TikTok LIVE Studio, real TikTok events, sound output.
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-games.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import fs from 'fs'
 import { tally, makeDb, SITE } from './pg.mjs'

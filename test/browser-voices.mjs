@@ -6,6 +6,7 @@
 // a short silent sound and records what it was asked. The private links come from the dashboard's own Create private links.
 // Not covered: real Google voices and how they sound, Supabase's function hosting (manual check M15).
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-voices.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import fs from 'fs'; import path from 'path'
