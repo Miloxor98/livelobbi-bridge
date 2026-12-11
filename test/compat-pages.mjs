@@ -8,6 +8,7 @@ import { spawn } from 'child_process'; import http from 'http'; import fs from '
 import WebSocket from 'ws'
 import { chromium } from 'playwright-core'
 import { tally, SITE as REPO } from './pg.mjs'
+import { until } from './browser-kit.mjs'
 process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('compat-pages'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', png: 'image/png', mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain', woff2: 'font/woff2' }
@@ -73,8 +74,9 @@ await fetch(B + '/api/test', { method: 'POST', headers: { Origin: S } })
 // hotkey links (Stream Deck "open website in background"): a plain GET with the streamer's key, no browser Origin
 const live = await (await fetch(B + '/api/live')).json()
 ok((await fetch(B + '/api/hotkey/clear?k=' + live.token)).status === 200 && (await fetch(B + '/api/hotkey/clear?k=wrong')).status === 403, 'Stream Deck hotkey links still work with their key, and only with it')
-const before = pages['one-source LIVE page'].st.frames.length; await fetch(B + '/api/hotkey/clear?k=' + live.token); await sleep(500)
-ok(pages['one-source LIVE page'].st.frames.slice(before).some(f => f.type === 'livesrc'), 'a hotkey reaches the stream page (Clear screen)')
+await sleep(1600)   // past the Clear screen cooldown, so the second press is not refused as a double press
+const before = pages['one-source LIVE page'].st.frames.length; await fetch(B + '/api/hotkey/clear?k=' + live.token)
+ok(await until(() => pages['one-source LIVE page'].st.frames.slice(before).some(f => f.type === 'livesrc'), 3000), 'a hotkey reaches the stream page (Clear screen)')
 // ---------- a private link in the browser engine OBS and LIVE Studio are built on ----------
 {
   const page = await ctx.newPage(), urls = []
