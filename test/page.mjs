@@ -22,7 +22,7 @@ export function openPage({ url, broker, clock, rpc, bridge, config = {}, net, st
     Date: class extends Date { static now() { return clock.t } },
     setTimeout: (f, ms) => clock.set(f, ms), clearTimeout: id => clock.clear(id), setInterval: (f, ms) => { const again = () => { clock.set(again, ms); f() }; return clock.set(again, ms) },
     location: { search: u.search, hash: u.hash, hostname: u.hostname, host: u.host, pathname: u.pathname },
-    document: {},
+    document: {}, addEventListener() {}, removeEventListener() {},   // (relay.js loads LobbiSync, which listens for the page closing)
     // a browser's storage for this site (shared between page loads when the test passes the same object)
     localStorage: storage ? { getItem: k => k in storage ? storage[k] : null, setItem: (k, v) => { storage[k] = String(v) }, removeItem: k => { delete storage[k] } } : undefined,
     Storage: { prototype: { setItem() {} } }, XMLHttpRequest: class { open() {} send() { throw new Error('no Bridge') } },

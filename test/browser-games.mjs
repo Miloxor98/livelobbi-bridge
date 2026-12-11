@@ -102,16 +102,12 @@ try {
     const m = await P.mark(); await P.send({ type: 'sb', cmd: 'hello' })
     return !!(await P.wait(f => f.type === 'sbstate' && f.state && f.state.S, 4000, m)) || 'no sbstate'
   }).then(r => r.page.close())
-  await check('Overlay FX', `${B}/play/fx/?u=miloxor`, async () => {
-    const m = await P.mark(); await P.send({ type: 'fxhello' })
-    return !!(await P.wait(f => /^fx/.test(f.type) && f.type !== 'fxhello', 4000, m)) || 'no answer to fxhello'
-  }, { wait: 1500, skipDraw: 'it shows nothing until an animation from the streamer\'s own library plays; that library lives in the Bridge app' }).then(r => r.page.close())
   // LobbiView opens in the Bridge's own window from http://localhost:8787/lobbiview/ (main.cjs). Its new-Bridge check asks for
   // /downloads/latest.json on the same address, which the Bridge does not pass through, so that one request gets a 404 there
   // (reported; the page carries on without it). It is the only request not counted here.
   // LobbiView and Essentials are team-only: with the team's @ in the link and no founder-linked computer they stay closed,
   // open no connection and raise no error (the working pages are covered by the founder-linked checks in test/features.mjs)
-  for (const [name, url] of [['LobbiView', `${B}/lobbiview/?u=miloxor`], ['Essentials overlay', `${B}/play/essentials/?u=miloxor`], ['Essentials controls', `${B}/play/essentials/control.html?u=miloxor`]]) {
+  for (const [name, url] of [['Overlay FX', `${B}/play/fx/?u=miloxor`], ['LobbiArcade stream page', `${S}/arcade/live/?u=miloxor`], ['LobbiView', `${B}/lobbiview/?u=miloxor`], ['Essentials overlay', `${B}/play/essentials/?u=miloxor`], ['Essentials controls', `${B}/play/essentials/control.html?u=miloxor`]]) {
     const pg = await ctx.newPage(), errs = [], socks = []; pg.on('pageerror', e => errs.push(String(e))); pg.on('websocket', w => socks.push(w.url()))
     await pg.goto(url).catch(() => {}); await sleep(1500)
     ok(/\/dev-only\.html/.test(pg.url()) && !socks.length && !errs.length, `local: ${name}: team-only, stays closed without the founder entitlement` + (errs.length ? ': ' + errs[0] : socks.length ? ': opened ' + socks[0] : /dev-only/.test(pg.url()) ? '' : ': stayed on ' + pg.url()))
@@ -122,36 +118,8 @@ try {
     const fr = await until(async () => page.evaluate(() => [...document.querySelectorAll('iframe')].some(f => /\/play\/trivia\//.test(f.src))), 5000)
     return !!fr || 'no trivia frame on the page'
   }, { after: true, wait: 1500 }).then(async r => { await P.send({ type: 'livesrc', cmd: 'game', game: '' }); await r.page.close() })
-  // The LobbiArcade games load three.js from outside sites (cdnjs.cloudflare.com, cdn.jsdelivr.net), which nothing here may
-  // reach, so inside the game frame THREE is missing: that error is not counted, and the 3D drawing check is skipped (reported).
-  // LobbiArcade runs from the site itself, not through the Bridge (core.mjs TOOLS: ctl and src are site links); the stream page
-  // shows the picked game and the game itself draws with WebGL
-  const arc = await check('LobbiArcade stream page', `${S}/arcade/live/?u=miloxor`, async page => {
-    let m = await P.mark(); await P.send({ type: 'arcade', cmd: 'game', game: 'uphill' }); await sleep(300); await P.send({ type: 'arcade', cmd: 'hello' })
-    if (!(await P.wait(f => f.type === 'arcadestate' && f.game === 'uphill', 4000, m))) return 'no arcadestate for the picked game'
-    m = await P.mark(); await P.send({ type: 'arcade', cmd: 'pause', on: true })
-    if (!(await P.wait(f => f.type === 'arcadestate' && f.paused === true, 4000, m))) return 'Pause not reported'
-    await P.send({ type: 'arcade', cmd: 'pause', on: false })
-    return !!(await until(async () => page.evaluate(() => [...document.querySelectorAll('iframe')].some(f => /\/arcade\/uphill\//.test(f.src))), 4000)) || 'the game frame did not load'
-  }, { wait: 2000, ignore: [/THREE is not defined/] })
-  {
-    await sleep(3000)
-    const fr = arc.page.frames().find(f => /\/arcade\/uphill\//.test(f.url()))
-    const gl = fr ? await fr.evaluate(() => { const c = document.querySelector('canvas'); if (!c) return 'no canvas'; return c.width > 0 && c.height > 0 ? 'ok' : 'empty canvas' }).catch(e => 'error ' + e.message.slice(0, 60)) : 'no frame'
-    const three = fr ? await fr.evaluate(() => typeof window.THREE !== 'undefined').catch(() => false) : false
-    if (!three) console.log('  skipped: LobbiArcade: the Uphill game\'s 3D drawing (three.js comes from cdnjs.cloudflare.com and cdn.jsdelivr.net, outside this computer)')
-    else if (await arc.page.evaluate(() => !!window.LL_NO3D)) console.log('  skipped: LobbiArcade: 3D drawing (this headless Chrome has no WebGL; the page said so instead of showing nothing)')
-    else ok(gl === 'ok', 'local: LobbiArcade: the Uphill game draws into its canvas (' + gl + ')')
-    ok(!!fr, 'local: LobbiArcade: the picked game\'s page is loaded inside the stream page')
-    // this run is an account without the arcade: the game page inside the stream page stays locked and does nothing with a gift
-    if (fr) {
-      const playing = () => fr.evaluate(() => { try { return st.playing === true } catch { return false } })
-      ok(await fr.evaluate(() => window.LL_LOCKED === true && getComputedStyle(document.getElementById('llgate')).display !== 'none'), 'local: LobbiArcade without the entitlement: the game inside the stream page stays locked (its closed notice shows)')
-      await P.send({ type: 'gift', user: { id: 'u5', handle: 'gifter5', name: 'Gifter' }, gift: 'Rose', count: 1, coins: 1 }); await sleep(900)
-      ok(await fr.evaluate(() => window.LL_LOCKED === true) && !(await playing()), 'local: LobbiArcade without the entitlement: a viewer gift starts nothing in the locked game')
-    }
-    await shot(arc.page, 'arcade_uphill'); await arc.page.close()
-  }
+  // Overlay FX and the LobbiArcade stream page are team-only too (checked as closed above); they are opened and driven as the
+  // founder in test/browser-together.mjs
   // LobbiArcade's controls are team-only: for this unlinked account they show the closed notice and open no connection
   // (they are opened as the founder in test/browser-team.mjs)
   { const pg = await ctx.newPage(), socks = [], errs = []; pg.on('websocket', w => socks.push(w.url())); pg.on('pageerror', e => errs.push(String(e)))

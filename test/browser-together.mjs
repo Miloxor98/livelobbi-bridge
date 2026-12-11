@@ -55,10 +55,21 @@ try {
   pages.learn = await open(`${S}/learn/?u=miloxor`)
   pages.playground = await open(`${S}/playground/?u=miloxor`)
   pages.float = await open(`${B}/float`)
+  pages.fx = await open(`${B}/play/fx/?u=miloxor`)
+  pages.arcade = await open(`${S}/arcade/live/?u=miloxor`)
   await sleep(6000)
   const stayed = Object.entries(pages).filter(([, p]) => /dev-only/.test(p.pg.url())).map(([k]) => k)
   ok(!stayed.length, 'local: ' + Object.keys(pages).length + ' pages are open together and none was refused' + (stayed.length ? ' (refused: ' + stayed.join(', ') + ')' : ''))
   const st = await J('/api/state'); ok(!!st && !!st.features, 'local: the Bridge answers with everything open')
+
+  // ---------- Overlay FX and the LobbiArcade stream page, open as the founder ----------
+  { let m = await P.mark(); await P.send({ type: 'fxhello' })
+    ok(!!(await P.wait(f => /^fx/.test(f.type) && f.type !== 'fxhello', 5000, m)), 'local: founder: the Overlay FX overlay answers through the Bridge')
+    m = await P.mark(); await P.send({ type: 'arcade', cmd: 'game', game: 'uphill' }); await sleep(300); await P.send({ type: 'arcade', cmd: 'hello' })
+    ok(!!(await P.wait(f => f.type === 'arcadestate' && f.game === 'uphill', 5000, m)), 'local: founder: the LobbiArcade stream page picks a game and reports it')
+    m = await P.mark(); await P.send({ type: 'arcade', cmd: 'pause', on: true })
+    ok(!!(await P.wait(f => f.type === 'arcadestate' && f.paused === true, 5000, m)), 'local: founder: Pause reaches the arcade game and is reported'); await P.send({ type: 'arcade', cmd: 'pause', on: false })
+    ok(await until(async () => pages.arcade.pg.evaluate(() => [...document.querySelectorAll('iframe')].some(f => /\/arcade\/uphill\//.test(f.src))), 5000), 'local: founder: the picked game is loaded inside the stream page') }
 
   // ---------- 2. each tool action reaches its overlay ----------
   // every overlay listens on the same socket, so the probe hears exactly what the overlays hear
@@ -96,6 +107,7 @@ try {
     if (i % 40 === 0) await P.send({ type: 'follow', user: u })
   }
   await sleep(5000)
+  for (const p of Object.values(pages)) p.errs = p.errs.filter(e => !/THREE is not defined/.test(e))   // three.js comes from an outside site no test may reach
   const bad = Object.entries(pages).filter(([, p]) => p.errs.length).map(([k, p]) => k + ': ' + p.errs[0])
   ok(!bad.length, 'local: after 120 chat lines with gifts, likes and follows, no open page has a script error' + (bad.length ? ' (' + bad.slice(0, 6).join(' | ') + ')' : ''))
   ok(!!(await J('/api/state')).features && (await fetch(B + '/api/live')).status < 500, 'local: the Bridge still answers after the burst')

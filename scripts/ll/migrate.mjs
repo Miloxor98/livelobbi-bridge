@@ -31,6 +31,8 @@ export const MANIFEST = {
       probe: `select to_regclass('public.devices') is not null and to_regprocedure('public.core_premium(uuid)') is not null as present` },
     { file: 'supabase/migrations/2026-12-security.sql', rerunSafe: true, reopensLockdown: false, preflight: 'supabase/preflight-security.sql',
       probe: `select to_regclass('public.access_keys') is not null and to_regprocedure('public.relay_token(text)') is not null as present` },
+    { file: 'supabase/migrations/2026-12-settings-sync.sql', rerunSafe: true, reopensLockdown: false,
+      probe: `select to_regclass('public.settings_sync') is not null and to_regprocedure('public.bridge_settings_pull(uuid,text,bigint)') is not null as present` },
   ],
   recovery: [
     'supabase/migrations/2026-12-phase1-disable.sql',
