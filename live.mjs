@@ -114,7 +114,12 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   const HK2ACT = { clear: 'screen.clear', skip: 'song.skip', hook: 'hook.next', setnext: 'set.next' }
   if (act) {
     act.register('screen.clear', { name: 'Clear screen (again brings it back)', group: 'Stream', visual: true }, () => send({ type: 'livesrc', cmd: 'clear' }))
-    act.register('song.skip', { name: 'Skip song', group: 'Song Requests' }, () => songs() ? (songs().act({ do: 'skip' }), true) : false)
+    act.register('song.skip', { name: 'Skip song', group: 'Song Requests' }, (args, { src } = {}) => {
+      const s = songs(); if (!s) return false
+      // the action stays for every source; the music provider decides whether a voice may use it (Spotify: no, policy III.3)
+      if (src === 'voice' && s.allows && !s.allows('voice')) throw new Error('Spotify does not allow skipping by voice. Use a button or hotkey.')
+      s.act({ do: 'skip' }); return true
+    })
     act.register('hook.next', { name: 'Next hook', group: 'TextHooks', visual: true }, () => send({ type: 'texthooks', cmd: 'next' }))
     act.register('set.next', { name: 'Next layout set', group: 'Layout sets' }, () => hotkeyRaw('setnext'))
     for (let n = 1; n <= 9; n++) act.register('set.' + n, { name: 'Layout set ' + n, group: 'Layout sets' }, () => hotkeyRaw('set' + n))

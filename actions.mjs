@@ -25,9 +25,11 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
     if (key) { if (last.get('k:' + key)) return log(false, 'duplicate'); last.set('k:' + key, t); if (last.size > 500) for (const [k, v] of last) if (t - v > 600000) last.delete(k) }
     const ck = id + '|' + JSON.stringify(args || {})
     if (a.cooldown && last.has(ck) && t - last.get(ck) < a.cooldown) return log(false, 'cooldown')
-    last.set(ck, t)
-    let r; try { r = a.fn(args || {}, { src }) } catch (e) { return log(false, 'failed: ' + String(e && e.message || e).slice(0, 80)) }
-    if (r === false) return log(false, 'nothing to do')
+    const prev = last.get(ck); last.set(ck, t)
+    // a run that was refused or did nothing does not start the cooldown (a refused voice command must not block the button)
+    const undo = () => { if (prev === undefined) last.delete(ck); else last.set(ck, prev) }
+    let r; try { r = a.fn(args || {}, { src }) } catch (e) { undo(); return log(false, 'failed: ' + String(e && e.message || e).slice(0, 80)) }
+    if (r === false) { undo(); return log(false, 'nothing to do') }
     send({ type: 'llaction', id, src, at: t })
     return log(true)
   }
