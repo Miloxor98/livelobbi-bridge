@@ -121,6 +121,14 @@ try {
     ok(v === last - first + 5, 'local: Stream Overlays counts every tap from the room total (' + (last - first + 5) + ' since its first tap), not just the 205 TikTok named, and a late message is not counted twice (got ' + v + ')')
     await ov.close() }
 
+  // Overlay FX 'every N likes' fires on the room total: once per step crossed, never early from a late message
+  { const fx = await ctx.newPage(); await fx.goto(`${B}/play/fx/?u=miloxor`); await sleep(2500)
+    await fx.evaluate(() => { window.__fired = []; likeTotal = 0; ITEMS.push({ id: 'likeTest', rules: [{ on: 'likes', every: 1000 }] }); fire = (id, why) => { if (id === 'likeTest') window.__fired.push(why) } })
+    for (const [n, t] of [[5, 990], [5, 1990], [3, 1500], [2, 1999], [4, 1999], [5, 2004], [1, 0]]) await P.send({ type: 'like', user: { id: 'f1', name: 'F' }, count: n, total: t })
+    await sleep(900); const r = await fx.evaluate(() => ({ fired: window.__fired.length, total: likeTotal }))
+    ok(r.fired === 2 && r.total === 2005, 'local: Overlay FX fires an every-1,000-likes effect twice for a room total of 2,004, then adds a message with no total (' + JSON.stringify(r) + ')')
+    await fx.close() }
+
   // the control page shows the like check to the founder
   if (process.env.LL_SHOT) {   // a busy-room round for the picture: TikTok names about four taps in ten
     await P.send({ type: 'tug', cmd: 'newGame' }); await sleep(300)
