@@ -44,6 +44,7 @@ export const MANIFEST = {
     'supabase/migrations/2026-12-security-lockdown.sql',
     'supabase/fixes/2026-12-profiles-grants.sql',
     'supabase/admin-grant.sql',
+    'supabase/founder-grant.sql',
   ],
   // every .sql file directly in these folders must be classified above
   watch: ['supabase/migrations', 'supabase/fixes'],
