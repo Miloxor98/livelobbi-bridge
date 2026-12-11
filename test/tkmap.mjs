@@ -10,4 +10,8 @@ let V = viewersOf({ total: '812', totalUser: '3344' }); ok(V.now === 812 && V.ca
 V = viewersOf({ viewerCount: 40 }); ok(V.now === 40 && V.came === 0, 'old v1 viewerCount still read')
 V = viewersOf({ total: '50', ranks: [{ score: '120', rank: '1', user: { userId: '7', nickname: 'Nando' } }, { score: '5', user: null }] })
 ok(V.top.length === 1 && V.top[0].name === 'Nando' && V.top[0].coins === 120, 'top viewers in the room right now come with their coins')
+// seats (the short list in the room header) and anonymous viewers are passed on too; ranks keep up to 50
+V = viewersOf({ total: '900', ranks: Array.from({ length: 60 }, (_, i) => ({ score: String(100 - i), rank: String(i + 1), user: { userId: 'r' + i, nickname: 'R' + i } })), seats: [{ score: '0', user: { userId: 's1', nickname: 'Seat' } }], anonymous: '37' })
+ok(V.top.length === 50 && V.top[0].rank === 1, 'up to 50 of TikTok\'s ranked viewers are kept')
+ok(V.seats.length === 1 && V.seats[0].id === 's1' && V.anon === 37, 'seats and the anonymous viewer count are read')
 T.done(); process.exit(T.fail ? 1 : 0)

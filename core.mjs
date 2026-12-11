@@ -14,6 +14,7 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 import { makeFx } from './fx.mjs'
 import { makeSongs } from './songs.mjs'
 import { makeLive } from './live.mjs'
+import { makeOpp } from './opp.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import net from 'net'
@@ -549,6 +550,8 @@ wss.on('connection', (ws, req) => {
       // the computer's own voice coming back through the microphone can never press anything
       if (m.type === 'sim' && m.event?.type === 'ttsstate' && m.event.state?.now && VOICE) { const k = m.event.state.now.key; if (k !== lastSpoken) { lastSpoken = k; VOICE.hold(Math.min(15000, 1500 + 75 * String(m.event.state.now.text || '').length)) } }
       if (m.type === 'reconnect') startLive()
+      // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
+      if (m.type === 'oppWant') OPP.want(!!m.on)
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
@@ -626,6 +629,9 @@ const who = u => ({
   avatar: pic(u),
   ...badgesOf(u)
 })
+// opponent chat rooms for LobbiView (see opp.mjs)
+const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: WebcastEvent, can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
+setInterval(() => OPP.tick(), 15000).unref?.()
 // profile picture: a size browsers can show (TikTok sometimes lists a .heic first, which most browsers can't)
 function pic(u) {
   const lists = [u.profilePictureMedium?.url, u.profilePicture?.url, u.profilePictureLarge?.url, u.avatarThumb?.urlList, u.avatarThumb?.url_list].filter(Array.isArray)
@@ -764,7 +770,7 @@ function startLive() {
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
-  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top }) })
+  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}
@@ -772,8 +778,12 @@ function startLive() {
     Object.assign(anchorsSeen, anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }) }
-    else if (!results.length && Object.keys(anchors).length) send({ type: 'battleStart', battleId: id, anchors: Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })) })
+    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }); OPP.ended() }
+    else if (!results.length && Object.keys(anchors).length) {
+      const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
+      // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out
+      OPP.battle(list.map(a => ({ ...a, me: mine(a.userId) || (!!a.handle && a.handle.toLowerCase() === String(username || '').toLowerCase()) })))
+    }
   })
   // live battle points: each host's score and their top supporters
   on(WebcastEvent.LINK_MIC_ARMIES, d => {
@@ -787,7 +797,7 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
