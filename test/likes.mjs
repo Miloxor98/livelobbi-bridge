@@ -49,10 +49,11 @@ for (const [taps, viewers] of [[100, 5], [500, 50], [1000, 300], [10000, 1500]])
   let sent = 0, last = 0, k = 0; const seen = new Set()
   while (sent < taps) { const i = k++ % viewers; seen.add(i); const n = Math.min(taps - sent, 1 + (k % 15)); sent += n; last += n; B.add({ type: 'like', user: { id: 'v' + i, name: 'V' + i }, count: n, total: 90000 + last }) }
   tick(2000)
-  const b = out[0], named = b.by.reduce((a, x) => a + x.count, 0), others = b.others ? b.others.count : 0
-  ok(out.length === 1 && b.count === taps && named + others === taps && b.total === 90000 + last, `${taps} taps from ${viewers} viewers: one bundle, every tap accounted for (named ${named} + others ${others}), the newest room total`)
-  ok(seen.size <= 500 ? !b.others && b.by.length === seen.size : b.by.length === 500 && b.others.viewers === seen.size - 500, `${taps} taps, ${seen.size} viewers tapping: ${seen.size <= 500 ? 'every viewer is listed' : 'the 500 busiest viewers are listed, the rest summed as others, not dropped'}`)
-  ok(b.by.every((x, i, a) => i === 0 || a[i - 1].count >= x.count), `${taps} taps: viewers with the most taps come first`)
+  const by = out.flatMap(b => b.by), named = by.reduce((a, x) => a + x.count, 0), sum = out.reduce((a, b) => a + b.count, 0), b = out[0]
+  ok(sum === taps && named === taps && out.every(b => b.total === 90000 + last && !b.others) && out.every(b => JSON.stringify(b).length < 60000), `${taps} taps from ${viewers} viewers: ${out.length} part(s) under the relay limit, every tap named to its viewer (${named}), the newest room total`)
+  ok(by.length === seen.size && new Set(by.map(x => x.id)).size === seen.size, `${taps} taps, ${seen.size} viewers tapping: every viewer is listed exactly once, none summed away`)
+  ok(by.every(x => x.m.reduce((a, p) => a + p[1], 0) === x.count) && out.every(b => typeof b.t0 === 'number' && typeof b.sent === 'number'), `${taps} taps: each viewer carries their message times, adding up to their taps, and the bundle its start and send time`)
+  ok(by.every((x, i, a) => i === 0 || a[i - 1].count >= x.count), `${taps} taps: viewers with the most taps come first`)
 }
 { const out = []; let up = false
   const B = makeLikeBundler({ emit: b => out.push(b), ready: () => up, now: () => clock.t, timers })
@@ -65,14 +66,25 @@ for (const [taps, viewers] of [[100, 5], [500, 50], [1000, 300], [10000, 1500]])
   up = true; B.add({ type: 'like', user: {}, count: 4, total: 22 }); tick(2000)
   ok(out.length === 2 && out[1].others && out[1].others.count === 4 && out[1].by.length === 0, 'taps with no viewer name travel as unnamed others') }
 
-// a big room: 500 listed viewers with long names and pictures still goes through the relay, in parts under its 60,000 limit
+// a big room: 900 viewers with long names and pictures all go through the relay by name, in parts under its 60,000 limit
 { const out = []; const B = makeLikeBundler({ emit: b => out.push(b), now: () => clock.t, timers }); let taps = 0, total = 70000
   for (let i = 0; i < 900; i++) { const n = 1 + (i % 15); taps += n; total += n
     B.add({ type: 'like', user: { id: String(7000000000000000000n + BigInt(i)), handle: 'a.really.long.handle_' + i, name: 'A Very Long Display Name Number ' + i + ' xxxxxxxxxxxxxxxxxxxx', avatar: 'https://p16-sign-va.tiktokcdn.com/' + 'x'.repeat(220) }, count: n, total }) }
   tick(2000)
   const big = Math.max(...out.map(b => JSON.stringify(b).length)), sum = out.reduce((a, b) => a + b.count, 0), listed = out.reduce((a, b) => a + b.by.length, 0)
   ok(out.length > 1 && big < 60000, `a 900-viewer bundle goes out in ${out.length} parts, the largest ${big} characters (relay limit 60,000)`)
-  ok(sum === taps && listed === 500 && out[out.length - 1].others.viewers === 400 && out.every(b => b.total === total), 'the parts add up to every tap, list the top 500 viewers, the rest as others, each with the room total')
+  ok(sum === taps && listed === 900 && !out.some(b => b.others) && out.every(b => b.total === total), 'the parts add up to every tap and list all 900 viewers by name, none summed as others, each part with the room total')
   ok(out.every(b => b.by.every(v => !('avatar' in v))), 'bundle entries carry id, @ and name only (no pictures)') }
+
+// past the 5,000 cap, taps are summed as unnamed others (never handed to anyone); zero and negative counts add nothing
+{ const out = []; const B = makeLikeBundler({ emit: b => out.push(b), now: () => clock.t, timers, maxBy: 3 })
+  for (let i = 0; i < 5; i++) B.add({ type: 'like', user: { id: 'c' + i, name: 'C' + i }, count: 10 - i, total: 100 + i })
+  B.add({ type: 'like', user: { id: 'z', name: 'Zero' }, count: 0, total: 200 }); B.add({ type: 'like', user: { id: 'n', name: 'Neg' }, count: -40, total: 201 })
+  tick(2000); const by = out.flatMap(b => b.by)
+  ok(by.length === 3 && out[out.length - 1].others.viewers === 2 && out[out.length - 1].others.count === 13 && !by.some(x => x.id === 'z' || x.id === 'n') && out[0].total === 201, 'over the cap: the busiest are named, the rest are unnamed others; zero and negative counts list no one but keep the room total') }
+// an empty part names no one: a bundle of only unnamed taps has an empty user and an empty list
+{ const out = []; const B = makeLikeBundler({ emit: b => out.push(b), now: () => clock.t, timers })
+  B.add({ type: 'like', user: {}, count: 9, total: 50 }); tick(2000)
+  ok(out.length === 1 && out[0].by.length === 0 && !out[0].user.id && !out[0].user.handle && out[0].others.count === 9, 'only unnamed taps: empty list, no user named, taps as others') }
 
 T.done(); process.exit(T.fail ? 1 : 0)

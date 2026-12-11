@@ -54,26 +54,31 @@ export function makeLikeLedger({ now = () => Date.now(), keepSeen = 4000 } = {})
 }
 
 // The cloud relay sends likes in bundles every `ms` (two seconds by default) so a busy room does not flood it. A bundle
-// keeps who tapped (games such as Tug of War score by viewer). Up to `maxBy` viewers are listed, the ones with the
-// most taps first; any more are summed in `others` (taps that stay unnamed for the game, never handed to a viewer).
-// While the relay is down, likes wait (up to `holdMs`) and go out when it is back, instead of being lost.
+// keeps who tapped (games such as Tug of War score by viewer): every named viewer is listed, up to `maxBy` (5,000, far
+// above what TikTok names in two seconds); only past that are taps summed in `others`, which stay unnamed and are never
+// handed to a viewer. Each viewer carries when their taps came, `m: [[ms after t0, taps], ...]` on the Bridge's clock,
+// and the bundle carries `t0` and `sent` (the Bridge's clock when it went out), so a game can tell which round a tap
+// belongs to even when the bundle arrives late. While the relay is down, likes wait (up to `holdMs`) and go out when it
+// is back, instead of being lost. Bundles go out in parts under the relay's 60,000-character limit.
 // what a game needs to know who tapped: the viewer's id, @ and name (pictures come from their chat; a bundle stays small)
 const lean = u => ({ id: String((u && u.id) || '').slice(0, 40), handle: String((u && u.handle) || '').slice(0, 40), name: String((u && u.name) || '').slice(0, 40) })
-export function makeLikeBundler({ emit, ready = () => true, ms = 2000, maxBy = 500, holdMs = 30000, partChars = 40000, now = () => Date.now(), timers = { set: setTimeout, clear: clearTimeout } } = {}) {
+const MSGS = 20   // a viewer's message times kept per bundle; any more fold into the last, as [first ms, taps, last ms]
+export function makeLikeBundler({ emit, ready = () => true, ms = 2000, maxBy = 5000, holdMs = 30000, partChars = 40000, now = () => Date.now(), timers = { set: setTimeout, clear: clearTimeout } } = {}) {
   let buf = null, t = 0
   const flush = () => {
     t = 0; if (!buf) return
     if (!ready()) { if (now() - buf.started > holdMs) { buf.lost = (buf.lost || 0) + buf.count; buf = null } else t = timers.set(flush, ms); return }
     const all = Object.values(buf.by).sort((a, b) => b.count - a.count), by = all.slice(0, maxBy), rest = all.slice(maxBy)
     const others = (rest.length || buf.unnamed) ? { viewers: rest.length, count: rest.reduce((a, b) => a + b.count, 0) + buf.unnamed } : null
-    // the relay refuses any message over 60,000 characters, so a bundle goes out in parts well under that
-    // (each part's count is its own taps, so adding the parts up gives the bundle's taps exactly; only the last part has the others)
+    // each part's count is its own taps, so adding the parts up gives the bundle's taps exactly; only the last part has the others
     const parts = []; let cur = [], size = 0
     for (const b of by) { const n = JSON.stringify(b).length + 1; if (cur.length && size + n > partChars) { parts.push(cur); cur = []; size = 0 } cur.push(b); size += n }
     if (cur.length || !parts.length) parts.push(cur)
-    const test = buf.test, total = buf.total, time = buf.time, first = buf.user; buf = null
+    const test = buf.test, total = buf.total, time = buf.time, t0 = buf.t0, sent = now(); buf = null
     parts.forEach((p, i) => {
-      const last = i === parts.length - 1, out = { type: 'like', user: p[0] || lean(first), count: p.reduce((a, b) => a + b.count, 0) + (last && others ? others.count : 0), total, by: p, time }
+      const last = i === parts.length - 1
+      // `user` is only who to show; a game scores from `by` alone, and an empty `by` names no one
+      const out = { type: 'like', user: p[0] ? { id: p[0].id, handle: p[0].handle, name: p[0].name } : {}, count: p.reduce((a, b) => a + b.count, 0) + (last && others ? others.count : 0), total, by: p, t0, sent, time }
       if (parts.length > 1) { out.part = i + 1; out.parts = parts.length }
       if (last && others) out.others = others
       if (test) out.test = true
@@ -81,11 +86,18 @@ export function makeLikeBundler({ emit, ready = () => true, ms = 2000, maxBy = 5
     })
   }
   function add(ev) {
-    if (!buf) buf = { user: ev.user || {}, count: 0, total: 0, by: {}, unnamed: 0, started: now(), time: ev.time, test: !!ev.test }
-    const n = Number(ev.count) || 0; buf.count += n; buf.total = Math.max(buf.total, Number(ev.total) || 0); buf.time = ev.time || buf.time
+    const at = Number(ev.time) || now()
+    if (!buf) buf = { count: 0, total: 0, by: {}, unnamed: 0, started: now(), t0: at, time: ev.time, test: !!ev.test }
+    buf.total = Math.max(buf.total, Number(ev.total) || 0); buf.time = ev.time || buf.time
+    const n = Math.floor(Number(ev.count) || 0); if (!(n > 0)) return   // a message with no taps adds nothing (its room total still counts)
+    buf.count += n
     const u = ev.user || {}, k = String(u.id || u.handle || '')
-    if (k) { const b = buf.by[k] || (buf.by[k] = { ...lean(u), count: 0 }); b.count += n }
-    else buf.unnamed += n
+    if (k) {
+      const b = buf.by[k] || (buf.by[k] = { ...lean(u), count: 0, m: [] }), dt = Math.max(0, at - buf.t0)
+      b.count += n
+      if (b.m.length < MSGS) b.m.push([dt, n])
+      else { const l = b.m[b.m.length - 1]; l[1] += n; l[2] = dt }
+    } else buf.unnamed += n
     if (!t) t = timers.set(flush, ms)
   }
   return { add, flush, pending: () => (buf ? buf.count : 0) }
