@@ -62,7 +62,7 @@ export const MAIN = {
   puzzle: ['pz', 'next', 'Next puzzle'], zoom: ['zm', 'next', 'Next picture'], scramble: ['ws', 'next', 'Next word'], wordchain: ['wc', 'start', 'Start a chain'], wordrace: ['wr', 'next', 'Next round'],
   wheel: ['wh', 'spin', 'Spin the wheel'], tug: ['tug', 'start', 'Start pulling'], feud: ['fb', 'go', 'Next step of Chat Feud'], draw: ['dw', 'go', 'Start or end the drawing round'], battle: ['bt', 'spinWheel', 'Spin the punishment wheel'],
   battlegames: ['bg', 'toggle', 'Hide or show the battle rule'], overlays: ['ov', 'toggle', 'Pause or resume pop-up alerts'], texthooks: ['texthooks', 'next', 'Next hook'], tts: ['tts', 'skip', 'Skip the voice'],
-  sounds: ['gs', 'mute', 'Mute or unmute gift sounds'], trivia: ['tq', 'next', 'Next question'], hangon: ['hh', 'newRound', 'New word'], scoreboard: ['sb', 'roundUp', 'Next round']
+  sounds: ['gs', 'mute', 'Mute or unmute gift sounds'], trivia: ['tq', 'next', 'Next question'], hangon: ['hh', 'newRound', 'New word'], scoreboard: ['sb', 'roundUp', 'Next round'], gamenight: ['gn', 'next', 'Next in Game Night']
 }
 // registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
 // keeps a double press, or a phrase heard twice, from skipping two questions.

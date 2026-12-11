@@ -19,7 +19,7 @@ ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says whic
 {
   const { MAIN, registerMain } = await import('../actions.mjs'), fs = await import('fs')
   let t2 = 5000; const out = [], B2 = makeActions({ send: e => out.push(e), now: () => t2 }), ids = registerMain(B2, e => out.push(e))
-  ok(ids.length === 22 && ids.every(id => B2.has(id)) && B2.list().filter(a => a.group === 'Games and tools').length === 22, 'every tool\'s main press is registered as a shared action (' + ids.length + ')')
+  ok(ids.length === 23 && ids.every(id => B2.has(id)) && B2.list().filter(a => a.group === 'Games and tools').length === 23, 'every tool\'s main press is registered as a shared action (' + ids.length + ')')
   let r = B2.run('tool.trivia', {}, { src: 'voice' }); ok(r.ok && JSON.stringify(out[0]) === JSON.stringify({ type: 'tq', cmd: 'next' }) && out[1].type === 'llaction' && out[1].id === 'tool.trivia', 'tool.trivia sends the overlay the same message its control page sends: ' + JSON.stringify(out[0]))
   r = B2.run('tool.trivia', {}, { src: 'deck' }); ok(!r.ok && r.why === 'cooldown' && out.length === 2, 'pressed twice at once: one question is skipped, not two')
   t2 += 1300; ok(B2.run('tool.trivia', {}, { src: 'hotkey' }).ok && out.filter(e => e.type === 'tq').length === 2, 'after the short wait it runs again')
