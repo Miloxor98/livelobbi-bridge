@@ -27,6 +27,15 @@ relay.send({ type: 'gift', coins: 30, user: { handle: 'fan' } }); await sleep(30
 ok(view.got.some(m => m.type === 'gift' && m.coins === 30 && m.sim === undefined), 'a real gift from the Bridge reaches a phone or second computer as a real gift')
 relay.send({ type: 'hangon', cmd: 'start', sim: true }); relay.send({ type: 'hangonstate', round: 2, sim: true }); await sleep(30)
 ok(view.got.some(m => m.cmd === 'start' && m.sim === true) && ctl.got.some(m => m.type === 'hangonstate'), 'commands and state from pages on the streaming computer are passed on as commands and state, never as real events')
+// likes over the relay: 10,000 taps from 1,500 viewers in one two-second bundle reach a phone whole, in parts the relay accepts
+{ const { makeLikeBundler } = await import('../likes.mjs'); const before = view.got.length
+  const LB = makeLikeBundler({ emit: b => relay.send(b), now: () => clock.t, timers: { set: (f, ms) => clock.set(f, ms), clear: id => clock.clear(id) } })
+  let taps = 0, total = 40000, k = 0
+  while (taps < 10000) { const i = k++ % 1500, n = Math.min(10000 - taps, 1 + (k % 15)); taps += n; total += n
+    LB.add({ type: 'like', user: { id: String(6900000000000000000n + BigInt(i)), handle: 'viewer.handle_' + i, name: 'Viewer With A Longer Name ' + i, avatar: 'https://p16.tiktokcdn.com/' + 'y'.repeat(200) }, count: n, total }) }
+  await clock.advance(2100); await sleep(60)
+  const got = view.got.slice(before).filter(m => m.type === 'like'), sum = got.reduce((a, b) => a + b.count, 0), named = got.reduce((a, b) => a + b.by.reduce((x, y) => x + y.count, 0), 0)
+  ok(got.length >= 2 && sum === 10000 && named + got[got.length - 1].others.count === 10000 && got.every(m => m.total === total), `10,000 taps from 1,500 viewers arrive over the relay in ${got.length} parts: every tap accounted for, named or as others, with the room total`) }
 cws.send(JSON.stringify({ type: 'sim', event: { type: 'songs', cmd: 'skip' } })); await sleep(30)
 ok(heard.some(m => m.type === 'songs' && m.cmd === 'skip' && m.sim === true && m.ch === 'cmd'), 'a command from a phone reaches the Bridge (and from there the pages and tools on the streaming computer)')
 vws.send(JSON.stringify({ type: 'sim', event: { type: 'llwin', name: 'Fake', game: 'hangon' } })); vws.send(JSON.stringify({ type: 'sim', event: { type: 'livesrcstate', game: 'x' } })); vws.send(JSON.stringify({ type: 'sim', event: { type: 'reconnect' } })); await sleep(30)

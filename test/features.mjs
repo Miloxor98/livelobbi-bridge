@@ -10,7 +10,7 @@ import { makeActions } from '../actions.mjs'
 process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 const T = tally('features'), ok = T.ok
 ok(Object.values(FEATURES).every(v => v === 'dev' || v === 'public'), 'every feature is dev or public')
-for (const f of ['voice', 'moments', 'capture', 'essentials', 'lobbiview', 'moderation', 'playground', 'school', 'sync', 'fx', 'arcade']) ok(FEATURES[f] === 'dev', f + ' is team-only')
+for (const f of ['voice', 'moments', 'capture', 'essentials', 'lobbiview', 'moderation', 'playground', 'school', 'sync', 'fx', 'arcade', 'diag']) ok(FEATURES[f] === 'dev', f + ' is team-only')
 ok(makeFeatures({ isDev: f => f === 'moments' }).can('moments') === true && makeFeatures({ isDev: f => f === 'moments' }).can('voice') === false && makeFeatures({ isDev: () => true }).can('nope') === false, 'access is asked per feature; an unknown feature is never allowed')
 ok(makeFeatures({ isDev: () => false, table: { moments: 'public' } }).can('moments') === true, 'a promoted feature is open to everyone')
 let ran = 0; const A0 = makeActions({ can: f => f !== 'essentials' }); A0.register('es.flash', { name: 'x' }, () => { ran++; return true }); A0.register('moment.save', { name: 'y' }, () => true)

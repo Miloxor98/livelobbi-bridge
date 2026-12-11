@@ -64,7 +64,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
       p.c += Number(ev.coins) || 0; if (ev.user.avatar) p.avatar = ev.user.avatar; p.name = ev.user.name || p.name
       S.total += Number(ev.coins) || 0; S.gifts += Number(ev.count) || 1; save(); top()
     }
-    else if (ev.type === 'like') { touch(); S.likeN = (S.likeN || 0) + 1; S.likes = Math.max(S.likes + (Number(ev.count) || 0), 0); save() }
+    else if (ev.type === 'like') { touch(); S.likeN = (S.likeN || 0) + 1; const n = Number(ev.count) || 0, tot = Number(ev.total) || 0; S.likeSum = (S.likeSum ?? S.likes ?? 0) + n; if (tot > 0) { if (S.likeBase === undefined) S.likeBase = Math.max(0, tot - n); S.likeGain = Math.max(S.likeGain || 0, tot - S.likeBase) } S.likes = Math.max(S.likeSum, S.likeGain || 0); save() }   // TikTok's room total counts every tap; named likes alone undercount
     else if (ev.type === 'follow') { touch(); S.follows++; save() }
     else if (ev.type === 'share') { touch(); S.shares++; save() }
     else if (ev.type === 'viewers') { const n = Number(ev.count) || 0, c = Number(ev.came) || 0; S.peak = Math.max(S.peak, n); if (c) S.came = Math.max(S.came || 0, c); if (n) { S.viewN = (S.viewN || 0) + 1; S.viewSum = (S.viewSum || 0) + n } save() }

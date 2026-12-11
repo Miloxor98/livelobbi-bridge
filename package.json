@@ -53,6 +53,7 @@
       "core.mjs",
       "relay.mjs",
       "tkmap.mjs",
+      "likes.mjs",
       "media.mjs",
       "school.mjs",
       "moments.mjs",

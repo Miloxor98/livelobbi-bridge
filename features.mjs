@@ -17,7 +17,8 @@ export const FEATURES = {
   sync: 'dev',         // LobbiSync settings store
   census: 'dev',       // message census for verification
   fx: 'dev',           // Overlay FX studio and playback (was unlocked by the typed @ before)
-  arcade: 'dev'        // LobbiArcade (was unlocked by the typed @ before)
+  arcade: 'dev',       // LobbiArcade (was unlocked by the typed @ before)
+  diag: 'dev'          // developer diagnostics (the like check): never for ordinary accounts
 }
 export function makeFeatures({ isDev = () => false, table = FEATURES } = {}) {
   const can = f => table[f] === 'public' || (table[f] === 'dev' && !!isDev(f))

@@ -23,6 +23,13 @@ ok(R.mod[1].all === true && R.mod[1].target.id === 'v1' && R.mod[1].target.name 
 ok(R.mod[2].target === null && R.mod[2].by === null, 'a deleted message nobody saw arrive: no viewer and no moderator are invented')
 ok(R.mod[3].kind === 'pin' && R.mod[3].by.name === 'Zay' && R.mod[3].by.mod === true && R.mod[3].target.name === 'Bo', 'a pin names the moderator TikTok named')
 ok(R.likes === 20 && R.seen.likes === true, 'taps add up from like events (20) and are marked available')
+// TikTok skips some viewers' like messages in a busy room; its room total still counts every tap, from this recap's first tap on
+{ const L6 = makeLive({ HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'lv-')), send: () => {}, isTest: () => false, songs: () => null })
+  L6.onEvent({ type: 'like', user: { id: 'a' }, count: 10, total: 5010 })          // 5,000 taps happened before this recap started
+  L6.onEvent({ type: 'like', user: { id: 'b' }, count: 5, total: 5400 })           // 385 taps in messages TikTok never sent
+  L6.onEvent({ type: 'like', user: { id: 'c' }, count: 3, total: 5300 })           // a late message with an older total
+  L6.onEvent({ type: 'like', user: { id: 'd' }, count: 2 })                        // a message with no total
+  ok(L6.recap().likes === 400, 'recap taps follow the room total gained from its first tap (400): skipped messages count, late ones are not counted twice, 5,000 earlier taps are left out (got ' + L6.recap().likes + ')') }
 ok(R.peak === 300 && R.avgViewers === 200, 'peak viewers is the highest count at one moment (300), average 200')
 ok(R.came === 950, 'everyone who came in over the LIVE (950) is kept apart from peak viewers')
 ok(R.battles.w + R.battles.l === 6, 'a repeated battle end is counted once (6 battles, not 7)')

@@ -1,6 +1,7 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
-import { likeOf, viewersOf } from './tkmap.mjs'
+import { viewersOf } from './tkmap.mjs'
+import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
 import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -281,7 +282,11 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/act') && !FEAT.can('essentials') && !FEAT.can('voice') && !FEAT.can('moments')) return off()
     if ((p.startsWith('/api/media') || p.startsWith('/m/')) && !FEAT.can('essentials')) return off()   // the media library belongs to Essentials
     if ((p.startsWith('/api/fx/') || p.startsWith('/ov/') || p === '/studio' || p === '/studio/') && !FEAT.can('fx')) return off()   // Overlay FX: playing, stopping and its files, not only editing
-    if (p === '/api/live/census' && !FEAT.can('census')) return off() }
+    if (p === '/api/live/census' && !FEAT.can('census')) return off()
+    if (p.startsWith('/api/likes/') && !FEAT.can('diag')) return off() }
+  // the like check (team only): what TikTok sent, what could be named, what the room total says, and the relay's bundles
+  if (url.pathname === '/api/likes/diag' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...LIKES.report(), relayWaiting: LIKE_BUNDLE.pending(), room: likeRoom ? likeRoom.slice(-4) : '' })) }
+  if (url.pathname === '/api/likes/reset' && req.method === 'POST') { LIKES.reset(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true}') }
   if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
@@ -371,7 +376,7 @@ function account(url, req, res, cors) {
 const wss = new WebSocketServer({ server })
 let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
-let likeTotal = 0
+let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
 let testOn = false, testMid = 0
 const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
@@ -490,7 +495,7 @@ const askServer = async () => {
 setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
 if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} RELAY.restart() })
 RELAY.start()
-let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
+let room = null, roomName = '', roomOk = false
 function joinRoom() {
   if (roomName === username) return
   if (room) { try { sbc.removeChannel(room) } catch {} room = null; roomOk = false }
@@ -510,19 +515,13 @@ function joinRoom() {
 }
 function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }) }
 const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
+const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => !!((room && roomOk) || RELAY.ready()) })
 function cloudSend(ev) {
+  if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // likes wait through a short relay outage (likes.mjs)
   if (!(room && roomOk) && !RELAY.ready()) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
   if (ev.type === 'mod') return                          // moderation activity is private: it never leaves this computer
-  if (ev.type === 'like') {                              // likes are bundled every 2 seconds
-    // keep who tapped: games that split likes by viewer (Tug of War) read the 'by' list
-    if (!likeBuf) likeBuf = { ...ev, count: 0, by: {} }
-    likeBuf.count += ev.count
-    const u = ev.user || {}, k = String(u.id || u.handle || '')
-    if (k) { const b = likeBuf.by[k] || (likeBuf.by[k] = { ...u, count: 0 }); b.count += ev.count }
-    if (!likeT) likeT = setTimeout(() => { const b = likeBuf; b.by = Object.values(b.by).slice(0, 200); likeBuf = null; likeT = null; emit(JSON.parse(JSON.stringify(b, safe))) }, 2000)
-    return
-  }
+  if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // bundled every 2 seconds, every viewer kept (likes.mjs)
   emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
@@ -717,7 +716,8 @@ function startLive() {
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
     send({ type: 'gift', ...base, count, coins: each * count })
   })
-  on(WebcastEvent.LIKE, d => { const L = likeOf(d, likeTotal), n = L.count; likeTotal = L.total; send({ type: 'like', user: who(d.user ?? d), count: n, total: likeTotal }) })
+  // likes go through the ledger (likes.mjs): repeats dropped, the room total never steps back, every message counted
+  on(WebcastEvent.LIKE, d => { const ev = LIKES.take(d, who); if (!ev) return; likeTotal = ev.total; send(ev) })
   // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
   const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
   on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
@@ -791,7 +791,7 @@ function startLive() {
   c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
-    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++

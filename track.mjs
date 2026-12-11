@@ -170,10 +170,12 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   })
   timers.push(setInterval(safe(() => { if (!S || S.paused) return; S.last = Date.now(); push('sess_beat', { ...base(), n: counts(), tools }); keepS(); flush() }), BEAT))
   const event = safe(ev => {
-    if (!S || !ev || ev.sim) return
+    if (!S || !ev || ev.sim || ev.test) return   // practice and Bridge Test mode never count in the account's numbers
     const t = ev.type
     if (t === 'gift') { S.gifts += Number(ev.count) || 1; S.coins += Number(ev.coins) || 0 }
-    else if (t === 'like') S.likes += Number(ev.count) || 0
+    else if (t === 'like') {   // the room total counts every tap; counted from the first tap this session saw, so a session started mid-LIVE never takes earlier taps
+      const n = Number(ev.count) || 0, tot = Number(ev.total) || 0; S.likeSum = (S.likeSum ?? S.likes ?? 0) + n; if (tot > 0) { if (S.likeBase === undefined) S.likeBase = Math.max(0, tot - n); S.likeGain = Math.max(S.likeGain || 0, tot - S.likeBase) } S.likes = Math.max(S.likeSum, S.likeGain || 0)
+    }
     else if (t === 'chat') { S.chats++; const u = ev.user || {}; const k = String(u.id || u.handle || ''); if (k && chatters.size < 50000) chatters.add(crypto.createHash('sha1').update(k).digest('hex').slice(0, 12)) }
     else if (t === 'viewers') S.peak = Math.max(S.peak, Number(ev.count) || 0)
     else if (t === 'battleEnd') S.battles++
