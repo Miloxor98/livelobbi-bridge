@@ -102,7 +102,9 @@ const core = fs.readFileSync(path.join(ROOT, 'core.mjs'), 'utf8')
 const keysOf = s => [...s.matchAll(/(?:^|[{,]\s*)([a-zA-Z]+)(?=\s*[:,}])/g)].map(m => m[1]).filter(k => k !== 'type')
 const liveKeys = t => { const m = core.match(new RegExp("on\\(WebcastEvent\\.[A-Z_]+, d => (?:\\{[^\\n]*?)?send\\(\\{ type: '" + t + "',([^\\n]*?)\\}\\)")); return m ? keysOf(m[1]) : null }
 const giftBase = (core.match(/const base = \{([^\n]*)\}/) || [])[1] || ''
-const live = { chat: liveKeys('chat'), like: liveKeys('like'), follow: liveKeys('follow'), share: liveKeys('share'), join: liveKeys('join'), gift: [...keysOf(giftBase.replace(/\([^)]*\)/g, '')), 'count', 'coins'] }
+// TikTok likes go through likes.mjs (the like ledger) since 3.4.0: their fields are the ones its take() returns
+const likesSrc = fs.readFileSync(path.join(ROOT, 'likes.mjs'), 'utf8'), likeLive = (likesSrc.match(/return \{ type: 'like', ([^\n]*?) \}/) || [])[1]
+const live = { chat: liveKeys('chat'), like: core.includes('LIKES.take(d, who)') && likeLive ? keysOf(likeLive) : liveKeys('like'), follow: liveKeys('follow'), share: liveKeys('share'), join: liveKeys('join'), gift: [...keysOf(giftBase.replace(/\([^)]*\)/g, '')), 'count', 'coins'] }
 const testKeys = [...core.matchAll(/send\(\{ type: '([a-z]+)', ([^\n]*?), test: true \}\)/g)].reduce((o, m) => { (o[m[1]] ||= new Set()); for (const k of keysOf(m[2])) o[m[1]].add(k); return o }, {})
 const gaps = Object.entries(live).filter(([t, ks]) => ks && testKeys[t]).map(([t, ks]) => [t, ks.filter(k => !testKeys[t].has(k))]).filter(([, g]) => g.length)
 ok(Object.values(live).every(Boolean) && Object.keys(testKeys).length >= 6 && gaps.length === 0, 'every field of a live TikTok event is also in its Test mode version (chat, like, gift, join, follow, share)' + (gaps.length ? ': missing ' + gaps.map(([t, g]) => t + '.' + g.join('/')).join(', ') : ''))
