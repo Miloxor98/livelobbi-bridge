@@ -10,6 +10,7 @@ const { makeDb, tally, RELAY_SECRET } = await import('./pg.mjs')
 const M = await import('../scripts/ll/migrate.mjs')
 const { PROD_REF } = await import('../scripts/ll/guard.mjs')
 const T = tally('migrate (local)'), ok = T.ok
+const N = M.MANIFEST.apply.length   // the files ll migrate applies, in order
 const R = { stagingRef: 'local' }
 const wrap = x => ({ query: async sql => { const r = await x.admin.query(sql); return Array.isArray(r) ? r : [r] } })
 const fresh = async () => { const x = await makeDb({ migration: false }); await x.admin.query(`insert into vault.secrets values ('ll_relay_jwt_secret', $1) on conflict (name) do nothing`, [RELAY_SECRET]); return { x, db: wrap(x) } }
@@ -46,10 +47,10 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
   const p0 = await M.plan(db, REAL_SITE, R)
   ok(p0.ok && p0.pending.join() === M.MANIFEST.apply.map(e => e.file).join() && p0.where === 'local', 'a fresh database: plan lists every apply file as pending, in order, labelled local')
   const d = await M.apply(db, REAL_SITE, { ...R, dryRun: true })
-  ok(d.ok && d.steps.length === 3 && d.steps.every(s => /would apply/.test(s.action)), 'dry run reports what it would do')
+  ok(d.ok && d.steps.length === N && d.steps.every(s => /would apply/.test(s.action)), 'dry run reports what it would do')
   ok(!(await reg(x, 'll_ops.applied_sql')) && !(await reg(x, 'public.profiles')) && !(await reg(x, 'll_ops.target')), 'dry run changes nothing (no record schema, no tables)')
   const a = await M.apply(db, REAL_SITE, R)
-  ok(a.ok && a.steps.filter(s => s.action === 'applied').length === 3, 'apply runs all three files: ' + (a.stopped || ''))
+  ok(a.ok && a.steps.filter(s => s.action === 'applied').length === N, 'apply runs every file in order: ' + (a.stopped || ''))
   const r = await recs(x)
   ok(r.map(z => z.file).join() === M.MANIFEST.apply.map(e => e.file).join() && r.every(z => z.outcome === 'applied'), 'the record lists each file once, in order, as applied')
   ok(r[0].mode === 'wrapped' && r[1].mode === 'stripped' && r[2].mode === 'stripped', 'each file ran inside our own transaction together with its record row')
@@ -60,9 +61,9 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
   const priv = await x.q(`select has_schema_privilege('anon', 'll_ops', 'usage') a, has_schema_privilege('authenticated', 'll_ops', 'usage') b, has_table_privilege('service_role', 'll_ops.applied_sql', 'select') c`)
   ok(!priv[0].a && !priv[0].b && !priv[0].c, 'the API roles cannot read the migration record')
   const b = await M.apply(db, REAL_SITE, R)
-  ok(b.ok && b.steps.length === 0 && (await recs(x)).length === 3, 're-running apply is a no-op')
+  ok(b.ok && b.steps.length === 0 && (await recs(x)).length === N, 're-running apply is a no-op')
   const s = await M.status(db, REAL_SITE, R)
-  ok(s.upToDate && s.recorded === 3 && /up to date/.test(s.text) && s.files.every(f => f.state === 'applied'), 'status says up to date')
+  ok(s.upToDate && s.recorded === N && /up to date/.test(s.text) && s.files.every(f => f.state === 'applied'), 'status says up to date')
   let other = null; try { await M.plan(db, REAL_SITE, { stagingRef: 'abcdefghijklmnopqrst' }) } catch (e) { other = e }
   ok(!!other && /another project/.test(other.message), 'a record made for one project refuses a different staging project id')
   // the site repo's own self check passes after a migrate-built schema
@@ -74,7 +75,7 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
   const p = await M.plan(db, site, R)
   ok(!p.ok && p.drift.join() === 'supabase/migrations/2026-12-phase1.sql' && p.problems.some(z => /^drift:/.test(z)), 'a file changed after it was applied is reported as drift')
   const c = await M.apply(db, site, R)
-  ok(!c.ok && /refused before running anything/.test(c.stopped) && (await recs(x)).length === 3, 'apply refuses on drift and never re-applies silently')
+  ok(!c.ok && /refused before running anything/.test(c.stopped) && (await recs(x)).length === N, 'apply refuses on drift and never re-applies silently')
   // recovery files never auto-applied, even when the record is otherwise up to date
   ok(!(await M.plan(db, REAL_SITE, R)).files.some(f => /disable|rollback|undo|lockdown/.test(f.file)) && (await x.q(`select count(*)::int n from ll_ops.applied_sql where file ~ '(disable|rollback|undo|lockdown)'`))[0].n === 0, 'recovery and lockdown files were never applied')
   // ---- locked-down staging: a pending file that would reopen the lockdown is blocked ----
@@ -103,9 +104,9 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
   ok(r.length === 3 && r[2].outcome === 'failed' && /division by zero/.test(r[2].detail), 'the failure is recorded with its error')
   ok(!(await reg(x, 'public.access_keys')) && await reg(x, 'public.devices'), 'the failed file was rolled back as a whole; earlier files stay applied')
   const p = await M.plan(db, site, R)
-  ok(p.pending.join() === 'supabase/migrations/2026-12-security.sql' && /division by zero/.test(p.files[2].lastFailure || ''), 'plan shows the failed file as pending, with its last failure')
+  ok(p.pending[0] === 'supabase/migrations/2026-12-security.sql' && /division by zero/.test(p.files[2].lastFailure || ''), 'plan shows the failed file as pending, with its last failure')
   const b = await M.apply(db, REAL_SITE, R)
-  ok(b.ok && b.steps.length === 1 && await reg(x, 'public.access_keys'), 'after the file is fixed, apply continues from there')
+  ok(b.ok && b.steps.length === N - 2 && await reg(x, 'public.access_keys'), 'after the file is fixed, apply continues from there')
   await x.close() }
 
 // ---- a file that cannot run in a transaction runs unwrapped, statement by statement ----
@@ -132,12 +133,12 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
 { const { x, db } = await fresh()
   await x.run(REAL_SITE + 'supabase.sql'); await x.run(REAL_SITE + 'supabase/migrations/2026-12-phase1.sql')
   const p = await M.plan(db, REAL_SITE, R)
-  ok(p.ok && p.untracked.join() === 'supabase.sql,supabase/migrations/2026-12-phase1.sql' && p.pending.join() === 'supabase/migrations/2026-12-security.sql', 'files installed by hand are reported as untracked, not pending')
+  ok(p.ok && p.untracked.join() === 'supabase.sql,supabase/migrations/2026-12-phase1.sql' && p.pending.join() === 'supabase/migrations/2026-12-security.sql,supabase/migrations/2026-12-settings-sync.sql', 'files installed by hand are reported as untracked, not pending')
   const a = await M.apply(db, REAL_SITE, R)
   ok(!a.ok && /--adopt/.test(a.stopped) && !(await reg(x, 'll_ops.applied_sql')), 'apply refuses to touch them without --adopt (nothing changed)')
   const b = await M.apply(db, REAL_SITE, { ...R, adopt: true })
   const r = await recs(x)
-  ok(b.ok && r.map(z => z.outcome).join() === 'baseline,applied,applied', 'with --adopt the base is recorded without running, safe-to-rerun files run again, the rest applies: ' + (b.stopped || ''))
+  ok(b.ok && r.map(z => z.outcome).join() === 'baseline,applied,applied,applied', 'with --adopt the base is recorded without running, safe-to-rerun files run again, the rest applies: ' + (b.stopped || ''))
   ok((await M.status(db, REAL_SITE, R)).upToDate, 'and then status is up to date')
   await x.close() }
 
