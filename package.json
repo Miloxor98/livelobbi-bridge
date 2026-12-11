@@ -66,6 +66,7 @@
       "actions.mjs",
       "fx.mjs",
       "songs.mjs",
+      "opp.mjs",
       "icons/**",
       "ui/**",
       "package.json",
