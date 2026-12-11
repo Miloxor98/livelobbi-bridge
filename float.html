@@ -138,6 +138,10 @@ function esTool(k) {
 // a game's main button (the 22 tool.* shared actions): pinnable like any other tile; pressed through the same actions as a
 // hotkey or Stream Deck, so cooldowns and access rules are the Bridge's
 var GA = []
+// each tool's product family (from the game list); before it arrives, games count as LobbiPlay unless listed here
+var FAMS = { battle: 'battle', scoreboard: 'battle', battlegames: 'battle', essentials: 'essentials', texthooks: 'essentials', dice: 'essentials', sounds: 'fx', overlays: 'fx', fx: 'fx', arcade: 'arcade', songs: 'util', tts: 'util' }
+function FAMOF(id) { return FAMS[id] || 'play' }
+get('/assets/games.json').then(function (j) { if (j && Array.isArray(j.games)) { j.games.concat(j.tools || []).forEach(function (g) { if (g.fam) FAMS[g.id] = g.fam }); paint() } })
 function gameTool(id) { var a = GA.filter(function (x) { return 'a:' + x.id === id })[0]; if (!a) return null
   return { id: id, name: a.name || a.id, pic: function () { return '<i class="ic play"></i>' }, go: function () { return act(a.id).then(function (r) { return r && r.ok ? { ok: true } : { ok: false, say: (r && r.why) || 'Open that game on stream first' } }) } } }
 var tool = function (id) { if (/^a:/.test(id)) return gameTool(id); if (/^[epf]:/.test(id)) return esTool(id); var t = TOOLS.filter(function (x) { return x.id === id })[0]; return t && (!t.can || t.can()) ? t : null }
@@ -197,7 +201,11 @@ function paint() {
   if (F('voice') && V && V.devices) { var mics = V.devices.filter(function (d) { return d.kind === 'mic' }), cur = (V.config && V.config.mic) || ''
     html += '<label class="pf" style="display:flex;flex-direction:column;gap:5px;margin-top:8px">Microphone<select id="vMic" style="min-height:40px;border-radius:10px;padding:0 10px;background:#241640;color:#fff;border:1px solid rgba(255,255,255,.25)">' + (cur ? '' : '<option value="">Choose your microphone</option>') + mics.map(function (d) { return '<option value="' + esc(d.id) + '"' + (d.id === cur ? ' selected' : '') + '>' + esc(d.name) + '</option>' }).join('') + '</select></label>' }
   html += '<h4><span>Tools</span><button id="pinB" aria-pressed="' + pinning + '">' + (pinning ? 'Done' : 'Choose pins') + '</button></h4><div class="grid">' + avail.filter(function (t) { return !(F('voice') && (t.id === 'vpause' || t.id === 'vmute')) || pinning }).map(cell).join('') + '</div>'
-  if (GA.length) html += '<h4><span>Game buttons</span></h4>' + GA.map(function (a) { return gameTool('a:' + a.id) }).filter(Boolean).map(function (t) { return '<div class="rowb"><b>' + esc(t.name) + '</b><button class="go" data-t="' + esc(t.id) + '" aria-label="' + esc(t.name) + '">Press</button><button class="pin" data-pin="' + esc(t.id) + '" aria-pressed="' + pinned(t.id) + '" title="' + (pinned(t.id) ? 'On the small bar. Tap to take it off.' : 'Put it on the small bar') + '"></button></div>' }).join('')
+  // game buttons by family, like the Control Center: LobbiPlay games, then the stream tools
+  var gRow = function (L) { return L.map(function (a) { return gameTool('a:' + a.id) }).filter(Boolean).map(function (t) { return '<div class="rowb"><b>' + esc(t.name) + '</b><button class="go" data-t="' + esc(t.id) + '" aria-label="' + esc(t.name) + '">Press</button><button class="pin" data-pin="' + esc(t.id) + '" aria-pressed="' + pinned(t.id) + '" title="' + (pinned(t.id) ? 'On the small bar. Tap to take it off.' : 'Put it on the small bar') + '"></button></div>' }).join('') }
+  var gPlay = GA.filter(function (a) { return FAMOF(a.id.slice(5)) === 'play' }), gTools = GA.filter(function (a) { return FAMOF(a.id.slice(5)) !== 'play' })
+  if (gPlay.length) html += '<h4><span>LobbiPlay games</span></h4>' + gRow(gPlay)
+  if (gTools.length) html += '<h4><span>Stream tools</span></h4>' + gRow(gTools)
   if (F('essentials')) {
     var ks = function (t, arr) { return (arr || []).map(function (o) { return esTool(t + ':' + o.id) }).filter(Boolean) }
     if (!ES) html += '<h4><span>Essentials</span></h4><div class="empty">Open Essentials once (it is part of your one LiveLobbi source) to control it from here.</div>'
