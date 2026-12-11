@@ -10,6 +10,7 @@ export const FEATURES = {
   moments: 'dev',      // Lobbi Moments: session log, OBS, recording folder, import, clips
   capture: 'dev',      // experimental recording sources (TikTok playback, LobbiCapture)
   essentials: 'dev',   // Essentials and the shared actions that drive it
+  gamenight: 'dev',    // Game Night in LobbiPlay: several games, one scoreboard
   lobbiview: 'dev',    // new LobbiView functions, recognition banners, level-up events
   moderation: 'dev',   // Moderation Activity
   playground: 'dev',   // Playground practice room
