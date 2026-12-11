@@ -4,6 +4,7 @@
 // and computers go through the real tables, row security and functions. The real Bridge runs as its own process.
 // Not covered: real Supabase Auth emails (sign-up confirmation, magic links, password reset), Stripe checkout.
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-dashboard.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import { tally, makeDb } from './pg.mjs'
 import { hasChrome, notRun, startCloud, startSite, startBridge, bridgeFree, launch, localContext, watch, tmpDir, until, sleep, B, cleanup } from './browser-kit.mjs'

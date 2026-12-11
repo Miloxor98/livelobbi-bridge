@@ -6,6 +6,7 @@
 //   4. a burst of pretend chat, gifts and likes with everything open leaves no page with a script error and the Bridge answering
 //   5. the Learning Center and the Playground list every tool in the catalogue, and every catalogue page exists
 // Real Bridge, real migrations, headless Chrome. Run under the port lock: flock /tmp/ll-8787.lock node test/browser-together.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import fs from 'fs'
 import { chromium } from 'playwright-core'
 import { tally, makeDb } from './pg.mjs'

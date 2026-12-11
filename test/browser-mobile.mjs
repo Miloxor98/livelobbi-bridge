@@ -7,6 +7,7 @@
 // Pages come from this site folder (browser-kit.mjs) with the local stand-in server over the test database (makeDb( in pg.mjs)
 // and the real Bridge (the control pages talk to it). LL_MOBILE_REPORT=1 prints every offender.
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-mobile.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import { tally, makeDb } from './pg.mjs'
 import { hasChrome, notRun, startCloud, startSite, startBridge, bridgeFree, launch, localContext, watch, tmpDir, until, sleep, cleanup } from './browser-kit.mjs'

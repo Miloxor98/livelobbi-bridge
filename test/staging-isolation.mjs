@@ -1,6 +1,7 @@
 // Staging must not be able to talk to production. This starts the staging site and the staging Bridge exactly as the runbook
 // does (pointed at a stand-in for the staging server), then checks every file the site serves, every request a real browser
 // makes on the main pages, and every connection the Bridge process opens.
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { fileURLToPath } from 'url'
 import { spawn, spawnSync } from 'child_process'; import http from 'http'; import { pathToFileURL } from 'url'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import { chromium } from 'playwright-core'

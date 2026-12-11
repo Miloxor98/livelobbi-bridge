@@ -7,6 +7,7 @@
 //     second browser held from before is carried over without replacing anything and without being lost; interface
 //     state stays on its own computer; the old backup is a read-only fallback and its file is no longer written.
 // Run under the shared Bridge port lock: flock /tmp/ll-8787.lock node test/browser-sync-pages.mjs
+process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its sign service
 import { chromium } from 'playwright-core'
 import fs from 'fs'; import path from 'path'
 import { tally, makeDb } from './pg.mjs'
