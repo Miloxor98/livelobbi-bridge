@@ -6,3 +6,4 @@ secrets.json
 device.json
 *.pem
 .claude/settings.local.json
+build-info.json

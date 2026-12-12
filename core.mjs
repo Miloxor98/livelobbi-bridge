@@ -8,7 +8,7 @@ import fs from 'fs'
 import os from 'os'
 import crypto from 'crypto'
 import path from 'path'
-import { exec } from 'child_process'
+import { exec, execFileSync } from 'child_process'
 import { WebSocketServer, WebSocket as WS } from 'ws'
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector'
 import { makeFx } from './fx.mjs'
@@ -33,6 +33,9 @@ import { makeFloat } from './float.mjs'
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
+// which build this is, so two builds with the same version can be told apart: build-info.json (written by the test app
+// build), or for a Bridge run from its code folder, the commit it is on. Shown next to the version, never sent anywhere.
+const BUILD = (() => { try { return JSON.parse(fs.readFileSync(new URL('./build-info.json', import.meta.url), 'utf8')).commit || '' } catch {} try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.dirname(fileURLToPath(import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim() + ' (code folder)' } catch { return '' } })()
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
 const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
@@ -217,7 +220,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -981,7 +984,7 @@ function set(cls,ic,pill,title,desc){$('#pill').className='pill '+cls;$('#sIc').
 async function poll(){
   try{
     const s=S=await (await fetch('/api/state',{cache:'no-store'})).json()
-    $('#ver').textContent='Version '+s.version;try{paintAcc()}catch{}
+    $('#ver').textContent='Version '+s.version+(s.build?' · '+s.build:'');try{paintAcc()}catch{}
     const d=s.desk
     $('#sets').hidden=!d
     if(d){
