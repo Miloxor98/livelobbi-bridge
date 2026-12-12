@@ -14,7 +14,7 @@ try { FFMPEG = require('ffmpeg-static'); if (FFMPEG) FFMPEG = FFMPEG.replace('ap
 // Who may use Overlay FX is decided by the Bridge's feature table (the linked account's entitlement), passed in as
 // `allowed`. The @ typed into the app is not part of it.
 
-export function makeFx({ HOME, send, getUser, allowed = () => false }) {
+export function makeFx({ HOME, send, getUser, allowed = () => false, act = null }) {
   const DIR = path.join(HOME, 'overlays'); fs.mkdirSync(DIR, { recursive: true })
   const LIB = path.join(DIR, 'library.json')
   let lib = { items: [] }
@@ -24,7 +24,9 @@ export function makeFx({ HOME, send, getUser, allowed = () => false }) {
   const syncSound = () => { try { const L = globalThis.LLD; if (L && L.setSoundWindow) L.setSoundWindow(isDev() && (lib.sound || 'computer') === 'computer' && lib.items.some(i => i.ready), getUser()) } catch {} }
   const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
+  // auto: the rules that fire effects by themselves (gifts, battles, joins) can be switched off; tapping still plays
+  const libMsg = () => ({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer', auto: lib.auto !== false })
+  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send(libMsg()); syncKeys(); syncSound() }
   const isDev = () => { try { return !!allowed() } catch { return false } }
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
@@ -110,7 +112,7 @@ export function makeFx({ HOME, send, getUser, allowed = () => false }) {
     const m = p.match(/^\/ov\/(o[a-z0-9]+)\.(webm|png)$/); if (m) { file(m[1], '.' + m[2], res); return true }
     if (p === '/api/fx' && req.method === 'GET') {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ dev: isDev(), sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
+      res.end(JSON.stringify({ dev: isDev(), auto: lib.auto !== false, sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
     if (p === '/api/fx/play' && req.method === 'GET') {
       const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
@@ -145,9 +147,20 @@ export function makeFx({ HOME, send, getUser, allowed = () => false }) {
     })
     return true
   }
-  setTimeout(() => { send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
+  setTimeout(() => { send(libMsg()); syncKeys(); syncSound() }, 3000)
   setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
-  return { route, onDecoded, pub, isDev, STUDIO, follow: () => { syncSound(); syncKeys() } }
+  // ---------- shared actions: LobbiVoice, hotkeys, Stream Deck and Control Center can play effects too ----------
+  // Each effect keeps its own place, size, sound and cooldown (the player applies them). Taps from any of these count as
+  // one: the shared action system drops the same request arriving twice, and an effect already playing is not doubled.
+  if (act) {
+    const ready = () => lib.items.filter(i => i.ready)
+    act.register('fx.play', { name: 'Play an Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, args: { id: 'fxeffect' }, feature: 'fx' }, a => { const k = String(a.id || '').trim(), it = ready().find(i => i.id === k) || ready().find(i => String(i.name || '').toLowerCase() === k.toLowerCase()); if (!it) return false; play(it.id) })   // by id, or by its name (hotkey and Stream Deck links)
+    act.register('fx.random', { name: 'Play a random Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, feature: 'fx' }, () => { const r = ready(); if (!r.length) return false; play(r[Math.floor(Math.random() * r.length)].id) })
+    act.register('fx.stop', { name: 'Stop the effect playing now', group: 'Overlay FX', visual: true, cooldown: 300, feature: 'fx' }, () => { send({ type: 'fx', cmd: 'stop', id: '' }) })
+    act.register('fx.auto', { name: 'Automatic effects on or off (again switches back)', group: 'Overlay FX', cooldown: 800, args: { on: 'boolean' }, feature: 'fx' }, a => { lib.auto = a && typeof a.on === 'boolean' ? a.on : lib.auto === false; save() })
+  }
+  const effects = () => lib.items.filter(i => i.ready).map(i => ({ id: i.id, name: i.name }))
+  return { route, onDecoded, pub, isDev, STUDIO, effects, follow: () => { syncSound(); syncKeys() } }
 }
 
 // ---------- the Studio page (opens in its own Bridge window) ----------
