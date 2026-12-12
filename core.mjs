@@ -687,7 +687,7 @@ function startLive() {
   if (process.env.LL_TIKTOK_OFF === '1') return   // test runs: never reach TikTok or its sign service
   joinRoom()
   if (!username) return setState('setup')
-  setState('connecting')
+  setState('connecting', retry ? lastError : '')
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
@@ -800,8 +800,8 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
-  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live') ; retryT = setTimeout(startLive, 20000) })
+  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryT = setTimeout(startLive, 4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
@@ -809,10 +809,21 @@ function startLive() {
       if (my !== gen) return
       retry++
       const wait = Math.min(30, 5 * retry)
-      const msg = String(err?.message || err)
-      setState('offline', /room id|offline|not live|user_not_found/i.test(msg) ? 'not-live' : msg)
+      setState('offline', whyNot(err))
       retryT = setTimeout(startLive, wait * 1000)
     })
+}
+// Why there is no LIVE connection, in one word the app can explain honestly:
+//   not-live: TikTok says this account is not LIVE right now (the usual case: nothing is wrong)
+//   network:  this computer could not reach TikTok at all
+//   limited:  TikTok's connection service asked us to slow down
+//   anything else: TikTok refused or answered oddly, and the reason is not known
+function whyNot(err) {
+  const name = String(err?.name || '') + ' ' + String(err?.constructor?.name || ''), msg = String(err?.message || err || '')
+  if (/UserOffline/i.test(name) || /isn.?t online|not online|offline|not live|room ?id|user_not_found|live has ended/i.test(msg)) return 'not-live'
+  if (/SignatureRateLimit|rate ?limit|too many/i.test(name + ' ' + msg)) return 'limited'
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|fetch failed|socket hang up|network/i.test(msg)) return 'network'
+  return msg.slice(0, 200) || 'unknown'
 }
 // TikTok can go quiet without saying so: reconnect if nothing arrives for a while
 setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive() }, 5000)
@@ -992,8 +1003,12 @@ async function poll(){
     $('#test span').textContent=s.test?'Stop the test':'Try a test'
     if(live)set('green','live','Live','You’re connected','Chat from @'+s.username+' is flowing to your games. You can close this window, the Bridge keeps running.')
     else if(s.test)set('purple','test','Test mode','Test mode is on','Pretend viewers are chatting. Open a game and watch it react.')
-    else if(s.error&&s.error!=='not-live')set('red','off','Trouble connecting','Retrying by itself','TikTok did not answer. Check your internet. It keeps trying every few seconds.')
-    else set('yellow','wait','Waiting for your LIVE','Almost there','Go LIVE on TikTok. This turns green by itself when your chat connects.')
+    else if(s.error==='reconnecting')set('yellow','wait','Reconnecting','Getting your chat back','Your LIVE connection dropped for a moment. It reconnects by itself, nothing to do.')
+    else if(s.state==='connecting'&&!s.error)set('yellow','wait','Connecting','Connecting to your LIVE','Finding your LIVE on TikTok. This takes a few seconds.')
+    else if(!s.error||s.error==='not-live')set('yellow','wait','Waiting for your LIVE','Almost there','Go LIVE on TikTok. This turns green by itself when your chat connects.')
+    else if(s.error==='network')set('red','off','No internet','Can’t reach TikTok','This computer could not reach TikTok. Check its internet. It keeps trying every few seconds.')
+    else if(s.error==='limited')set('yellow','wait','Not connected yet','TikTok asked us to wait','Too many tries in a short time. It tries again by itself in a moment.')
+    else set('yellow','wait','Not connected yet','Can’t tell why yet','If you are LIVE, TikTok has not let the Bridge in yet and it keeps trying. If you are not LIVE, this is normal.')
   }catch(e){}
 }
 $('#f').onsubmit=async e=>{e.preventDefault();editing=false;await post('/api/user',{username:$('#u').value});poll()}
