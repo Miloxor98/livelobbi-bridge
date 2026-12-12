@@ -726,7 +726,10 @@ function startLive() {
   on(WebcastEvent.LIKE, d => { const ev = LIKES.take(d, who); if (!ev) return; likeTotal = ev.total; send(ev) })
   // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
   const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
-  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
+  // a power-up card (glove, critical strike, wave...) names the host it was used for. mine: true for this LIVE's side,
+  // false for the opponent's (so their glove never fires this streamer's animations), null when TikTok did not say
+  const cardAnchor = d => { try { for (const k of Object.keys(d || {})) if (/^use/.test(k) && d[k] && d[k].anchorId != null && String(d[k].anchorId) !== '0') return String(d[k].anchorId) } catch {} return '' }
+  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => { const anchor = cardAnchor(d); send({ type: 'battleItem', text: brief(d), anchor, mine: anchor && meId ? mine(anchor) : null }) })
   // battle missions: the offer (start), progress (update) and the result (settle). A bonus only happens when the settle message has a reward start time
   on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => {
     const ev = { type: 'battleTask', text: brief(d), battleId: String(d.battleId ?? '') }
