@@ -66,7 +66,7 @@ try {
   ok(/Puck/.test(gl.body) && /hello there stream/.test(gl.body), 'local: it is read in the locked voice (Puck) with the message text')
   const lastFn = fnCalls().slice(f0).pop() || { body: '{}' }, lb = JSON.parse(lastFn.body)
   ok(lb.k === K.voice && lb.voice === 'en-GB-Chirp3-HD-Puck' && lb.u === 'voicy', 'local: the overlay sends its Chat Voices key, the @ and the voice id in the request body')
-  ok(await until(async () => /Nova/.test(await ctl.textContent('#recent')) && /Puck \(British\), (kept|locked)/.test(await ctl.textContent('#recent')), 4000), 'local: the controls show Nova under recent talkers, in Puck (British), kept as their own voice')
+  ok(await until(async () => /Nova/.test(await ctl.textContent('#recent')) && /Puck \(British\), (kept|locked)( as theirs)?/.test(await ctl.textContent('#recent')), 4000), 'local: the controls show Nova under recent talkers, in Puck (British), kept as their own voice')
   ok(await until(async () => /% of this month/.test(await ctl.textContent('#useTx')), 4000), 'local: the controls show this month\'s voice use (' + (await ctl.textContent('#useTx')).slice(0, 40) + ')')
   // ---------- unlock ----------
   await ctl.click('#locks [data-un="nova.kid"]')
