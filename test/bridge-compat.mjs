@@ -76,7 +76,8 @@ ok(b.got.filter(m => m.type === 'chat' && m.text === 'forged').every(m => m.sim 
 a.send(JSON.stringify({ type: 'reconnect' })); await sleep(300)
 ok((await fetch(B + '/api/state')).ok && a.readyState === 1, "{type:'reconnect'} is accepted (no TikTok account set: nothing to do) and the Bridge keeps answering")
 // page-to-page messages some pages send at the top level (not wrapped in sim)
-const TOP = [...sentTypes].filter(t => !['sim', 'reconnect'].includes(t)).sort()
+// oppWant is a request to the Bridge itself (open the opponent's room for LobbiView), handled by the Bridge, not a page-to-page message
+const TOP = [...sentTypes].filter(t => !['sim', 'reconnect', 'oppWant'].includes(t)).sort()
 const relayed = [], dropped = []
 for (const t of TOP) { const tag = 'compat-' + t; a.send(JSON.stringify({ type: t, cmd: 'hello', tag })); await sleep(250); (b.got.some(m => m.type === t && m.tag === tag) ? relayed : dropped).push(t) }
 console.log(`  top-level page-to-page types the site sends: ${TOP.join(', ') || 'none'}; passed on by the Bridge to other pages: ${relayed.join(', ') || 'none'}`)
