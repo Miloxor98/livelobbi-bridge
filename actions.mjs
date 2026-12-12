@@ -60,6 +60,9 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
 // Each one is a plain message to the tool's overlay, { type, cmd }: the same message its control page sends. The list
 // mirrors LLV2.MAIN in the site's assets/ctl.js (tool id: [message type, command, what it does]); keep the two in step.
 export const MAIN = {
+  king: ['kl', 'next', 'Next round'],
+  passbomb: ['pb', 'next', 'Next round'],
+  dontmove: ['dm', 'next', 'Next round'],
   // the party games: Next round asks the next one (a game not started yet starts)
   minority: ['mr', 'next', 'Next round'], capfact: ['cf', 'next', 'Next round'], emoji: ['ed', 'next', 'Next round'], doors: ['pd', 'next', 'Next round'], price: ['np', 'next', 'Next round'], memory: ['mm', 'next', 'Next round'], knowme: ['ky', 'next', 'Next round'], crack: ['cc', 'next', 'Next round'], treasure: ['th', 'next', 'Next round'], vschat: ['sv', 'next', 'Next round'], choose: ['ch', 'next', 'Next round'], lyric: ['fl', 'next', 'Next round'], likely: ['ml', 'next', 'Next round'], hotseat: ['hs', 'next', 'Next round'], truths: ['tt', 'next', 'Next round'], guessme: ['gm', 'next', 'Next round'], dares: ['dr', 'next', 'Next round'],
   hottakes: ['ht', 'next', 'Next hot take'], higher: ['hl', 'start', 'New number'], describe: ['di', 'next', 'Next word'], nameit: ['ni', 'next', 'Next category'],
