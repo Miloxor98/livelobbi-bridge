@@ -4,6 +4,11 @@
 // - Their messages go out as 'oppChat' (never 'chat'), so nothing that listens to the creator's own LIVE (games, Chat
 //   Voices, moderation, gifts, Overlay FX, stats, automations, the recap) can be set off by another room.
 // - A room closes two minutes after its battle ends, or when its host is no longer in the battle.
+// - Opponent View: the same one connection per room also passes on walk-ins, gifts given to that host and TikTok's
+//   viewer numbers, as 'oppEv' (never 'join', 'gift' or 'viewers'). Gift streaks count once, at their end, as for the
+//   creator's own room; a gift meant for another host in the battle is not counted as this host's.
+import { viewersOf } from './tkmap.mjs'
+import { receiverId } from './giftTarget.mjs'
 export const OPP_MAX = 3, OPP_WANT_MS = 90000, OPP_GRACE_MS = 120000
 export function makeOpp({ send, who, Conn, Ev, can = () => true, off = false, now = () => Date.now(), setT = setTimeout, clearT = clearTimeout }) {
   const rooms = new Map()   // userId -> { userId, handle, name, state, conn, gen, closeT }
@@ -26,6 +31,18 @@ export function makeOpp({ send, who, Conn, Ev, can = () => true, off = false, no
     const mine = () => rooms.get(h.userId) === r && r.gen > 0
     try {
       c.on(Ev.CHAT, d => { if (!mine()) return; send({ type: 'oppChat', room: { userId: r.userId, handle: r.handle, name: r.name }, user: who(d.user ?? d), text: String(d.comment || d.content || '').slice(0, 300), mid: String(d.common?.msgId ?? d.msgId ?? '') }) })
+      const room = () => ({ userId: r.userId, handle: r.handle, name: r.name })
+      const ev = (kind, o) => send({ type: 'oppEv', kind, room: room(), at: now(), ...o })
+      if (Ev.MEMBER) c.on(Ev.MEMBER, d => { if (mine()) ev('join', { user: who(d.user ?? d) }) })
+      if (Ev.GIFT) c.on(Ev.GIFT, d => {
+        if (!mine()) return
+        const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1
+        if (streaking && !d.repeatEnd) return
+        const rid = receiverId(d); if (rid && rid !== String(r.userId)) return   // for another host in the battle
+        const count = Number(d.repeatCount ?? 1) || 1, each = Number(g.diamondCount ?? d.diamondCount ?? 0) || 0
+        ev('gift', { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: String(g.giftName ?? g.name ?? 'gift').slice(0, 40), coinsEach: each, count, coins: each * count, image: g.icon?.url?.[0] ?? '' })
+      })
+      if (Ev.ROOM_USER) c.on(Ev.ROOM_USER, d => { if (!mine()) return; const V = viewersOf(d, who); if (V.now) ev('viewers', { count: V.now, came: V.came, top: V.top, anon: V.anon }) })
       c.on(Ev.STREAM_END, () => { if (mine()) { r.state = 'ended'; status() } })
       c.on(Ev.DISCONNECTED, () => { if (mine() && r.state !== 'ended') { r.state = 'offline'; status() } })
       c.connect().then(() => { if (mine()) { r.state = 'live'; status() } }).catch(() => { if (mine()) { r.state = 'offline'; status() } })

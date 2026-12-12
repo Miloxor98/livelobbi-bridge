@@ -7,7 +7,7 @@ const T = tally('opp'), ok = T.ok
 let t = 1000000; const timers = []
 const setT = (f, ms) => { const h = { at: t + ms, f, on: true }; timers.push(h); return h }, clearT = h => { if (h) h.on = false }
 const advance = ms => { t += ms; for (const h of timers) if (h.on && h.at <= t) { h.on = false; h.f() } }
-const Ev = { CHAT: 'chat', STREAM_END: 'end', DISCONNECTED: 'dc' }
+const Ev = { CHAT: 'chat', STREAM_END: 'end', DISCONNECTED: 'dc', MEMBER: 'member', GIFT: 'gift', ROOM_USER: 'roomUser' }
 const made = []
 class Fake { constructor(handle, opts) { this.handle = handle; this.opts = opts; this.h = {}; this.gone = false; made.push(this) } on(e, f) { this.h[e] = f } connect() { return Promise.resolve({}) } disconnect() { this.gone = true } emit(e, d) { this.h[e] && this.h[e](d) } }
 const out = []; let can = true
@@ -24,6 +24,23 @@ made[0].emit(Ev.CHAT, { user: { userId: '99', nickname: 'Fan' }, comment: '!sr m
 const e = out.filter(x => x.type === 'oppChat')
 ok(e.length === 1 && e[0].room.handle === 'zay' && e[0].text === '!sr my song' && e[0].user.name === 'Fan', 'their messages arrive as oppChat, labelled with the room')
 ok(!out.some(x => x.type === 'chat'), 'never as chat (games, voices, moderation, stats and automations only hear chat)')
+// Opponent View: walk-ins, gifts and viewer numbers from the same one connection, never as the creator's own events
+made[0].emit(Ev.MEMBER, { user: { userId: '77', nickname: 'BigFan' } })
+const j = out.filter(x => x.type === 'oppEv' && x.kind === 'join')
+ok(j.length === 1 && j[0].user.name === 'BigFan' && j[0].room.handle === 'zay', 'their walk-ins arrive as oppEv join, labelled with the room')
+made[0].emit(Ev.GIFT, { user: { userId: '78', nickname: 'Gifter' }, giftId: 5655, repeatCount: 3, repeatEnd: false, giftDetails: { giftType: 1, giftName: 'Rose', diamondCount: 1 } })
+ok(!out.some(x => x.kind === 'gift'), 'a gift streak still running is not counted yet')
+made[0].emit(Ev.GIFT, { user: { userId: '78', nickname: 'Gifter' }, giftId: 5655, repeatCount: 5, repeatEnd: true, giftDetails: { giftType: 1, giftName: 'Rose', diamondCount: 1 } })
+let g = out.filter(x => x.type === 'oppEv' && x.kind === 'gift')
+ok(g.length === 1 && g[0].count === 5 && g[0].coins === 5 && g[0].gift === 'Rose', 'the streak counts once, at its end, with its coins')
+made[0].emit(Ev.GIFT, { user: { userId: '79', nickname: 'X' }, toUserId: '1', giftId: 1, repeatCount: 1, giftDetails: { giftType: 0, giftName: 'Galaxy', diamondCount: 1000 } })
+g = out.filter(x => x.type === 'oppEv' && x.kind === 'gift')
+ok(g.length === 1, 'a gift in their room meant for another host (the creator) is not counted as theirs')
+made[0].emit(Ev.ROOM_USER, { viewerCount: 812, totalUser: 2400, ranksList: [{ user: { userId: '80', nickname: 'Top1' }, coinCount: 900 }] })
+const v = out.filter(x => x.type === 'oppEv' && x.kind === 'viewers')
+ok(v.length === 1 && v[0].count === 812, 'their viewer count arrives as oppEv viewers (TikTok\'s number)')
+ok(!out.some(x => ['join', 'gift', 'viewers', 'giftTap', 'like'].includes(x.type)), 'never as join, gift or viewers (nothing of the creator\'s own reacts)')
+ok(made.length === 1, 'one connection per room serves every Opponent View panel')
 // multi-host: up to three rooms
 O.battle([...hosts, { userId: '3', handle: 'b', name: 'B' }, { userId: '4', handle: 'c', name: 'C' }, { userId: '5', handle: 'd', name: 'D' }])
 await tick(); ok(O.rooms().length === OPP_MAX, 'at most ' + OPP_MAX + ' opponent rooms at once')
