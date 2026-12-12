@@ -719,7 +719,10 @@ function startLive() {
     const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
     const opp = isOpponentGift(d, meId, anchorsSeen)
     if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
-    const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: g.giftName ?? g.name ?? 'gift', coinsEach: each, image: g.icon?.url?.[0] ?? '' }
+    // the gift's picture: TikTok puts it in different places on different gifts and versions; the room's gift list is the backup
+    const gname = g.giftName ?? g.name ?? 'gift', pic = l => (Array.isArray(l?.url) ? l.url[0] : '') || (l?.urlList || l?.url_list || [])[0] || ''
+    const image = pic(g.giftImage) || pic(g.icon) || pic(g.image) || pic(g.previewImage) || (GIFTS.find(x => x.name.toLowerCase() === String(gname).toLowerCase()) || {}).img || ''
+    const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: gname, coinsEach: each, image }
     // a gift given to the opponent in a battle is not ours: no animation, no coins, no goal progress
     if (opp) { if (streaking && !d.repeatEnd) return; return send({ type: 'oppGift', ...base, count, coins: each * count }) }
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
