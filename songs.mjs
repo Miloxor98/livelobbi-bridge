@@ -8,9 +8,15 @@ import crypto from 'crypto'
 const API = 'https://api.spotify.com/v1'
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing'
 export const REDIRECT = 'http://127.0.0.1:8787/spotify/callback'
+// What each music provider allows. Spotify's Developer Policy rules out controlling Spotify by voice (III.3) and gift-based
+// perks around its playback (IV.2: no monetization of a streaming app): priority for big gifters, gift-to-request and
+// gift-to-skip. Those perks and the voice action stay in the code for providers that allow them; with Spotify they do not
+// run. See docs/SONG_REQUESTS_PROVIDERS.md.
+export const PROVIDERS = { spotify: { name: 'Spotify', voice: false, giftPerks: false } }
 const DEF = { on: true, cmd: '!sr', who: 'all', gift: 'Rose', perUser: 2, maxMin: 7, explicit: true, approve: false, queueMax: 25, skipVotes: 5, skipGift: '', modSkip: true, blocked: '', lead: 15, prio: true, testNow: true, cool: 0, shout: true }
 
-export function makeSongs({ HOME, send, live }) {
+export function makeSongs({ HOME, send, live, provider = 'spotify' }) {
+  const allows = k => !!(PROVIDERS[provider] || {})[k]
   const FILE = path.join(HOME, 'songs.json')
   let S = {}; try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
   S.opts = Object.assign({}, DEF, S.opts || {}); S.coins = S.coins || {}; S.coinsAt = S.coinsAt || 0
@@ -20,7 +26,7 @@ export function makeSongs({ HOME, send, live }) {
   const coinsOf = id => live && live() ? live().coinsOf(id) : (S.coins[id] || 0)
   S.last = S.last || {}
   // the line: songs already handed to Spotify first, then the biggest gifters this LIVE, then first come first served
-  const order = () => S.list.sort((a, b) => (b.sent - a.sent) || ((b.pin || 0) - (a.pin || 0)) || (S.opts.prio ? coinsOf(b.by.id) - coinsOf(a.by.id) : 0) || (a.at - b.at))
+  const order = () => S.list.sort((a, b) => (b.sent - a.sent) || ((b.pin || 0) - (a.pin || 0)) || (S.opts.prio && allows('giftPerks') ? coinsOf(b.by.id) - coinsOf(a.by.id) : 0) || (a.at - b.at))
   S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
   // songs handed over by an older Bridge have no hand-over time: stamp them now, so they can be forgotten and cleaned up
   S.list.forEach(r => { if (r.sent && !r.sentAt) r.sentAt = Date.now() })
@@ -87,10 +93,10 @@ export function makeSongs({ HOME, send, live }) {
     if (u?.mod || u?.me) return true
     if (w === 'followers') return !!u?.fol
     if (w === 'fans') return !!(u?.fan || u?.sub)
-    if (w === 'gift') return (S.credits[uid(u)] || 0) > 0
+    if (w === 'gift') return allows('giftPerks') ? (S.credits[uid(u)] || 0) > 0 : true   // gift-to-request is off with Spotify: everyone may ask
     return true
   }
-  const needWord = () => ({ followers: 'Follow first to request songs', fans: 'Join the fan club to request songs', gift: 'Send a ' + (S.opts.gift || 'gift') + ' to request a song' })[S.opts.who] || ''
+  const needWord = () => ({ followers: 'Follow first to request songs', fans: 'Join the fan club to request songs', gift: !allows('giftPerks') ? '' : 'Send a ' + (S.opts.gift || 'gift') + ' to request a song' })[S.opts.who] || ''
 
   async function find(q) {
     const id = (q.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]{22})/) || q.match(/spotify:track:([A-Za-z0-9]{22})/) || [])[1]
@@ -140,7 +146,7 @@ export function makeSongs({ HOME, send, live }) {
     const bw = blockedWords(), hay = (t.name + ' ' + t.artist).toLowerCase()
     if (bw.some(w => hay.includes(w))) return toast('nope', 'That song is blocked', u, t)
     if (S.list.some(r => r.id === t.id) || now?.id === t.id) return toast('nope', t.name + ' is already in line', u, t)
-    if (o.who === 'gift' && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
+    if (o.who === 'gift' && allows('giftPerks') && !test && !u?.me && !u?.mod) S.credits[uid(u)] = Math.max(0, (S.credits[uid(u)] || 0) - 1)
     const r = { ...t, key: crypto.randomBytes(4).toString('hex'), by: person(u), at: Date.now(), ok: !o.approve || !!u?.me, sent: false, alts: cands.slice(1, 5).filter(x => x.id !== t.id) }
     S.list.push(r); if (!test) S.last[uid(u)] = Date.now(); order(); save()
     if (test && S.opts.testNow !== false) { try { await sp('POST', '/me/player/queue?' + new URLSearchParams({ uri: r.uri })); r.sent = true; r.sentAt = Date.now(); r.ok = true; order(); save() } catch (e) { err = e.message } }
@@ -154,17 +160,18 @@ export function makeSongs({ HOME, send, live }) {
   // ---------- chat and gifts ----------
   function onEvent(ev) {
     if (!ev || ev.type === 'songs' || !S.refresh) return
-    if (ev.type === 'gift' && ev.user && !ev.test) { const k = uid(ev.user); S.coins[k] = (S.coins[k] || 0) + (Number(ev.coins) || 0); S.coinsAt = Date.now(); order(); save(); emit(true) }
-    if (ev.type === 'gift' && ev.user) {
+    const pretend = !!(ev.test || ev.sim)   // Bridge Test mode and practice buttons: shown, never counted, never touching Spotify
+    if (ev.type === 'gift' && ev.user && !pretend) { const k = uid(ev.user); S.coins[k] = (S.coins[k] || 0) + (Number(ev.coins) || 0); S.coinsAt = Date.now(); order(); save(); emit(true) }
+    if (ev.type === 'gift' && ev.user && !pretend) {
       const g = String(ev.gift || '').toLowerCase(), o = S.opts
       if (o.who === 'gift' && (!o.gift || o.gift === 'any' || g === String(o.gift).toLowerCase())) { const k = uid(ev.user); S.credits[k] = (S.credits[k] || 0) + (Number(ev.count) || 1); save(); toast('credit', 'can request ' + S.credits[k] + ' song' + (S.credits[k] > 1 ? 's' : '') + '. Type ' + o.cmd + ' and a song', ev.user) }
-      if (o.skipGift && g === String(o.skipGift).toLowerCase() && now) skip(ev.user.name + ' skipped with a ' + ev.gift)
+      if (o.skipGift && allows('giftPerks') && g === String(o.skipGift).toLowerCase() && now) skip(ev.user.name + ' skipped with a ' + ev.gift)
     }
     if (ev.type !== 'chat') return
     const text = String(ev.text || '').trim(), low = text.toLowerCase(), cmd = String(S.opts.cmd || '!sr').toLowerCase(), u = ev.user || {}
     if (low === cmd || low.startsWith(cmd + ' ')) return request(u, text.slice(cmd.length).trim(), ev.test)
     if (low === '!skip') {
-      if (!now) return
+      if (!now || pretend) return
       if ((u.mod || u.me) && S.opts.modSkip) return skip((u.name || 'A mod') + ' skipped')
       if (!(+S.opts.skipVotes)) return
       votes.add(uid(u)); const need = +S.opts.skipVotes
@@ -228,7 +235,7 @@ export function makeSongs({ HOME, send, live }) {
   setInterval(() => { if (!S.refresh) return; const left = player?.item ? player.item.duration_ms - (player.progress_ms || 0) - (Date.now() - playerAt) : 1e9; if (left < 25000 || Date.now() - playerAt > 5000) pump() }, 2500)
 
   // ---------- what the overlay and controls see ----------
-  const pub = () => ({ connected: !!S.refresh, hasApp: !!S.clientId, clientId: S.clientId ? S.clientId.slice(0, 6) + '...' : '', account: me, error: err, opts: S.opts,
+  const pub = () => ({ provider: (PROVIDERS[provider] || {}).name || provider, rules: { voice: allows('voice'), giftPerks: allows('giftPerks') }, connected: !!S.refresh, hasApp: !!S.clientId, clientId: S.clientId ? S.clientId.slice(0, 6) + '...' : '', account: me, error: err, opts: S.opts,
     now: now && { ...now, progress: player?.progress_ms || 0, playing: !!player?.is_playing, at: playerAt }, list: S.list.slice(0, 50).map(r => Object.assign({}, r, { coins: coinsOf(r.by.id) })), votes: votes.size, redirect: REDIRECT })
   function emit(force) {
     const s = pub(), k = JSON.stringify([s.connected, s.now && s.now.id, s.now && s.now.playing, s.list.map(r => r.key + r.ok + r.sent), s.votes, s.opts, s.error])
@@ -299,9 +306,9 @@ export function makeSongs({ HOME, send, live }) {
   }
   function page(res, good, msg) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    res.end(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LiveLobbi + Spotify</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#120d24;color:#f3efff;font:600 18px system-ui,sans-serif;text-align:center;padding:20px"><div><div style="width:84px;height:84px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:${good ? '#1ed760' : '#ff6b8a'};color:#0b2a14;font:800 44px system-ui">${good ? '&#10003;' : '!'}</div><h1 style="margin:0 0 10px;font-size:26px">${good ? 'Connected' : 'Not connected yet'}</h1><p style="max-width:420px;color:#cfc6f2;line-height:1.5">${String(msg).replace(/[<>&]/g, '')}</p></div></body>`)
+    res.end(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LiveLobbi + Spotify</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#120d24;color:#f3efff;font:600 18px system-ui,sans-serif;text-align:center;padding:20px"><div><div style="width:84px;height:84px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:${good ? '#1ed760' : '#ff6b8a'};color:#0b2a14;font:800 44px system-ui">${good ? '<svg viewBox="0 0 24 24" width="44" height="44" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#0b2a14" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : '<svg viewBox="0 0 24 24" width="44" height="44" aria-hidden="true"><path d="M12 5v9" stroke="#0b2a14" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="19" r="2" fill="#0b2a14"/></svg>'}</div><h1 style="margin:0 0 10px;font-size:26px">${good ? 'Connected' : 'Not connected yet'}</h1><p style="max-width:420px;color:#cfc6f2;line-height:1.5">${String(msg).replace(/[<>&]/g, '')}</p></div></body>`)
   }
 
   if (S.refresh) { who(); setTimeout(pump, 1500) }
-  return { onEvent, route, state: pub, act: j => act(j).catch(() => {}), fresh: () => { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; save(); emit(true) } }
+  return { onEvent, route, state: pub, allows: k => allows(k), act: j => act(j).catch(() => {}), fresh: () => { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; save(); emit(true) } }
 }

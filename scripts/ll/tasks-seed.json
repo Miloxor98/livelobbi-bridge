@@ -1,0 +1,27 @@
+{
+ "about": "Remaining automation work as data. Load with `ll tasks seed` (existing ids are kept). The lead adjusts order and tests. F-* need Milo; D-* are developer tasks.",
+ "version": 1,
+ "tasks": [
+  { "id": "F-credentials", "title": "Run ll setup and type the staging credentials and test links (Keychain)", "workstream": "founder-setup", "needsFounder": true, "founderReason": "credential authorization: only Milo can create and paste the staging values", "dependsOn": [], "tests": [] },
+  { "id": "F-github-protection", "title": "Classic protection rule on main in both repositories, re-read until enforced", "workstream": "founder-setup", "needsFounder": true, "founderReason": "GitHub admin settings belong to Milo's account", "dependsOn": ["F-credentials"], "tests": [] },
+  { "id": "F-deploy-keys", "title": "Add the two per-repository deploy keys (ll setup guides it)", "workstream": "founder-setup", "needsFounder": true, "founderReason": "adding deploy keys needs repository admin", "dependsOn": ["F-github-protection"], "tests": ["ll"] },
+  { "id": "F-supabase-cert", "title": "Download the Supabase certificate file for the staging database", "workstream": "founder-setup", "needsFounder": true, "founderReason": "the certificate comes from the Supabase dashboard under Milo's login", "dependsOn": [], "tests": [] },
+  { "id": "F-mac-doctor", "title": "First native Mac run: ll doctor, then ll doctor --fix", "workstream": "founder-setup", "needsFounder": true, "founderReason": "needs Milo's Mac (Keychain prompts, macOS permissions)", "dependsOn": ["F-credentials"], "tests": ["ll"] },
+  { "id": "F-hosted-check", "title": "Hosted acceptance: ll check hosted on the Mac, commit the report", "workstream": "hosted", "needsFounder": true, "founderReason": "first hosted run on the Mac; Keychain access must be approved once", "dependsOn": ["F-mac-doctor", "F-supabase-cert", "D-tls-verify"], "tests": [] },
+  { "id": "F-hosted-full", "title": "Hosted acceptance: ll check full (first automated lockdown rehearsal on staging)", "workstream": "hosted", "needsFounder": true, "founderReason": "first lockdown rehearsal on staging; Milo watches it once", "dependsOn": ["F-hosted-check"], "tests": [] },
+  { "id": "F-obs-real", "title": "Real OBS test of overlay and alerts during a session that is not live", "workstream": "obs", "needsFounder": true, "founderReason": "physical: OBS on Milo's streaming setup, outside a LIVE", "dependsOn": ["D-obs-integration", "F-mac-doctor"], "tests": [] },
+  { "id": "F-physical-devices", "title": "Phone and Stream Deck physical tests (control link, buttons)", "workstream": "physical", "needsFounder": true, "founderReason": "physical hardware in Milo's hands", "dependsOn": ["D-browser-suites"], "tests": [] },
+  { "id": "F-windows-bridge", "title": "Windows Bridge test: install, link, relay, reconnect", "workstream": "physical", "needsFounder": true, "founderReason": "needs a Windows computer", "dependsOn": ["D-reconnect-tests"], "tests": [] },
+  { "id": "F-mac-update", "title": "Packaged Mac update test (installed 3.3.0 updates to the new build)", "workstream": "physical", "needsFounder": true, "founderReason": "signed packaged build and a real install on the Mac", "dependsOn": ["F-mac-doctor", "D-reconnect-tests"], "tests": [] },
+
+  { "id": "D-task-queue", "title": "Task queue, workflow loop and handoff (scripts/ll/tasks, workflow, handoff) wired into ll", "workstream": "automation", "dependsOn": [], "tests": ["tasks", "ll"] },
+  { "id": "D-credential-docs", "title": "Credential rotation guide: which value, where it is made, ll setup to replace it, what to re-check", "workstream": "docs", "dependsOn": [], "tests": ["ll"] },
+  { "id": "D-tls-verify", "title": "Full certificate and host name verification for every staging database connection, refused otherwise, with a test", "workstream": "security", "dependsOn": [], "tests": ["ll", "staging-isolation", "preflight"] },
+  { "id": "D-migrations-runner", "title": "Apply staging SQL in order with a record table (applied, checksum, when); refuse edited applied files", "workstream": "database", "dependsOn": ["D-tls-verify"], "tests": ["ll", "sqltest", "qa-phase1", "security"] },
+  { "id": "D-accounts", "title": "Create and reset the staging test accounts and their links automatically", "workstream": "database", "dependsOn": ["D-migrations-runner"], "tests": ["ll", "security"] },
+  { "id": "D-keychain-test", "title": "Keychain round trip test (set, get, remove, never printed) that runs on the Mac", "workstream": "security", "dependsOn": ["F-mac-doctor"], "tests": ["ll"] },
+  { "id": "D-reconnect-tests", "title": "Relay reconnect tests: network drop, sleep and wake, token renewal during an outage", "workstream": "relay", "dependsOn": [], "tests": ["relay-wire", "relay-client", "bridge-relay"] },
+  { "id": "D-browser-suites", "title": "Browser suites against the staging site: dashboard, overlay and control, phone size, Chat Voices", "workstream": "browser", "dependsOn": ["D-accounts"], "tests": ["compat-pages", "relay-client"] },
+  { "id": "D-obs-integration", "title": "OBS integration test with a stand-in OBS websocket (scenes, browser source reload)", "workstream": "obs", "dependsOn": ["D-reconnect-tests"], "tests": ["compat-pages", "bridge-relay"] }
+ ]
+}

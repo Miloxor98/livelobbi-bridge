@@ -11,9 +11,10 @@ const require = createRequire(import.meta.url)
 let FFMPEG = null
 try { FFMPEG = require('ffmpeg-static'); if (FFMPEG) FFMPEG = FFMPEG.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep) } catch {}
 
-export const DEVS = ['miloxor']
+// Who may use Overlay FX is decided by the Bridge's feature table (the linked account's entitlement), passed in as
+// `allowed`. The @ typed into the app is not part of it.
 
-export function makeFx({ HOME, send, getUser }) {
+export function makeFx({ HOME, send, getUser, allowed = () => false, act = null }) {
   const DIR = path.join(HOME, 'overlays'); fs.mkdirSync(DIR, { recursive: true })
   const LIB = path.join(DIR, 'library.json')
   let lib = { items: [] }
@@ -23,8 +24,10 @@ export function makeFx({ HOME, send, getUser }) {
   const syncSound = () => { try { const L = globalThis.LLD; if (L && L.setSoundWindow) L.setSoundWindow(isDev() && (lib.sound || 'computer') === 'computer' && lib.items.some(i => i.ready), getUser()) } catch {} }
   const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }
-  const isDev = () => DEVS.includes(String(getUser() || '').toLowerCase())
+  // auto: the rules that fire effects by themselves (gifts, battles, joins) can be switched off; tapping still plays
+  const libMsg = () => ({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer', auto: lib.auto !== false })
+  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send(libMsg()); syncKeys(); syncSound() }
+  const isDev = () => { try { return !!allowed() } catch { return false } }
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------
   let learn = false, learnN = 0, soundBlocked = false
@@ -109,7 +112,7 @@ export function makeFx({ HOME, send, getUser }) {
     const m = p.match(/^\/ov\/(o[a-z0-9]+)\.(webm|png)$/); if (m) { file(m[1], '.' + m[2], res); return true }
     if (p === '/api/fx' && req.method === 'GET') {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ dev: isDev(), sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
+      res.end(JSON.stringify({ dev: isDev(), auto: lib.auto !== false, sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
     if (p === '/api/fx/play' && req.method === 'GET') {
       const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
@@ -144,9 +147,20 @@ export function makeFx({ HOME, send, getUser }) {
     })
     return true
   }
-  setTimeout(() => { send({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer' }); syncKeys(); syncSound() }, 3000)
+  setTimeout(() => { send(libMsg()); syncKeys(); syncSound() }, 3000)
   setInterval(() => { syncKeys(); syncSound() }, 15000)  // picks up the dev login once the username is known
-  return { route, onDecoded, pub, isDev, STUDIO }
+  // ---------- shared actions: LobbiVoice, hotkeys, Stream Deck and Control Center can play effects too ----------
+  // Each effect keeps its own place, size, sound and cooldown (the player applies them). Taps from any of these count as
+  // one: the shared action system drops the same request arriving twice, and an effect already playing is not doubled.
+  if (act) {
+    const ready = () => lib.items.filter(i => i.ready)
+    act.register('fx.play', { name: 'Play an Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, args: { id: 'fxeffect' }, feature: 'fx' }, a => { const k = String(a.id || '').trim(), it = ready().find(i => i.id === k) || ready().find(i => String(i.name || '').toLowerCase() === k.toLowerCase()); if (!it) return false; play(it.id) })   // by id, or by its name (hotkey and Stream Deck links)
+    act.register('fx.random', { name: 'Play a random Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, feature: 'fx' }, () => { const r = ready(); if (!r.length) return false; play(r[Math.floor(Math.random() * r.length)].id) })
+    act.register('fx.stop', { name: 'Stop the effect playing now', group: 'Overlay FX', visual: true, cooldown: 300, feature: 'fx' }, () => { send({ type: 'fx', cmd: 'stop', id: '' }) })
+    act.register('fx.auto', { name: 'Automatic effects on or off (again switches back)', group: 'Overlay FX', cooldown: 800, args: { on: 'boolean' }, feature: 'fx' }, a => { lib.auto = a && typeof a.on === 'boolean' ? a.on : lib.auto === false; save() })
+  }
+  const effects = () => lib.items.filter(i => i.ready).map(i => ({ id: i.id, name: i.name }))
+  return { route, onDecoded, pub, isDev, STUDIO, effects, follow: () => { syncSound(); syncKeys() } }
 }
 
 // ---------- the Studio page (opens in its own Bridge window) ----------
@@ -221,7 +235,7 @@ function ruleHTML(r,i){
   if(r.on==='likes')extra='<input type="number" data-k="every" placeholder="Likes" value="'+esc(r.every||'')+'">'
   if(r.on==='level')extra='<input type="number" data-k="min" placeholder="Level" value="'+esc(r.min||'')+'">'
   if(r.on==='battleWord')extra='<input type="text" data-k="word" placeholder="Word, like glove" value="'+esc(r.word||'')+'">'
-  return '<div class="rule" data-i="'+i+'"><select data-k="on">'+o+'</select>'+extra+'<button class="x" data-del="'+i+'" title="Remove">&#215;</button></div>'
+  return '<div class="rule" data-i="'+i+'"><select data-k="on">'+o+'</select>'+extra+'<button class="x" data-del="'+i+'" title="Remove"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>'
 }
 const IS_MAC=/Mac/.test(navigator.platform)
 function pretty(k){return String(k).split('+').map(p=>p==='CommandOrControl'?(IS_MAC?'Cmd':'Ctrl'):p==='Alt'?(IS_MAC?'Option':'Alt'):p).join(' + ')}
@@ -256,7 +270,7 @@ function card(it){
    +'<div class="row"><label><span class="lbl">Where</span><select data-f="place">'+PLACE.map(([v,l])=>'<option value="'+v+'"'+(it.place===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label><label><span class="lbl">Size %</span><input type="number" data-f="size" min="20" max="150" value="'+(it.size||100)+'"></label></div>'
    +'<div class="row"><label><span class="lbl">Volume</span><input type="number" data-f="vol" min="0" max="100" value="'+(it.vol??80)+'"></label><label><span class="lbl">Priority 1-5</span><input type="number" data-f="prio" min="1" max="5" value="'+(it.prio||3)+'"></label><label><span class="lbl">Wait sec</span><input type="number" data-f="cool" min="0" max="600" value="'+(it.cool??10)+'"></label></div>'
    +'<div class="row"><label><span class="lbl">Fade in</span><select data-f="fin">'+[[0,'Cut'],[.3,'Quick'],[.6,'Medium'],[1,'Slow'],[2,'Very slow']].map(([v,l])=>'<option value="'+v+'"'+((+it.fin||0)===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label><label><span class="lbl">Fade out</span><select data-f="fout">'+[[0,'Cut'],[.3,'Quick'],[.6,'Medium'],[1,'Slow'],[2,'Very slow']].map(([v,l])=>'<option value="'+v+'"'+((+it.fout||0)===v?' selected':'')+'>'+l+'</option>').join('')+'</select></label></div>'
-   +'<div class="lbl">Key to play it</div><div class="row keyrow"><button class="btn sm key'+(it.key?' set':'')+'" data-rec>'+(it.key?esc(pretty(it.key)):'Set a key')+'</button>'+(it.key?'<button class="x" data-clearkey title="Remove key">&#215;</button>':'')+'<button class="btn sm" data-copy>Stream Deck link</button></div>'
+   +'<div class="lbl">Key to play it</div><div class="row keyrow"><button class="btn sm key'+(it.key?' set':'')+'" data-rec>'+(it.key?esc(pretty(it.key)):'Set a key')+'</button>'+(it.key?'<button class="x" data-clearkey title="Remove key"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>':'')+'<button class="btn sm" data-copy>Stream Deck link</button></div>'
    +'<div class="row"><button class="btn sm gold" data-play'+(it.ready?'':' disabled')+'>Play on stream</button><button class="btn sm red" data-delete>Delete</button><span class="saved">Saved</span></div></div></div>'
 }
 function render(force){
@@ -303,9 +317,9 @@ function renderPeople(){
   const P=S.people||[],ready=(S.items||[]).filter(i=>i.ready)
   if(document.activeElement&&document.activeElement.closest('#people'))return
   $('#people').innerHTML=P.length?P.map((p,i)=>'<div class="pcard'+(p.on===false?' off':'')+'" data-p="'+i+'"><div class="rank">'+(i+1)+'</div><div class="pmain"><div class="phead"><b>@'+esc(p.who)+'</b>'
-    +'<button class="x" data-pup title="Higher priority"'+(i?'':' disabled')+'>&#9650;</button><button class="x" data-pdown title="Lower priority"'+(i<P.length-1?'':' disabled')+'>&#9660;</button>'
+    +'<button class="x" data-pup title="Higher priority"'+(i?'':' disabled')+'><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 10.5 8 6l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="x" data-pdown title="Lower priority"'+(i<P.length-1?'':' disabled')+'><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 5.5 8 10l4.5-4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
     +'<button class="btn sm" data-ptest>Play their set</button><button class="btn sm" data-pon>'+(p.on===false?'Turn on':'Pause')+'</button><button class="btn sm red" data-pdel>Remove</button></div>'
-    +((p.links||[]).map((l,j)=>'<div class="plink" data-l="'+j+'"><span class="lbl" style="flex:none;width:18px">'+(j+1)+'</span><select data-lk="id"><option value="">Pick an overlay</option>'+ready.map(it=>'<option value="'+it.id+'"'+(it.id===l.id?' selected':'')+'>'+esc(it.name)+'</option>').join('')+'</select><span class="lbl" style="flex:none">when they</span><select data-lk="when">'+WHEN.map(([v,t])=>'<option value="'+v+'"'+((l.when||'join')===v?' selected':'')+'>'+t+'</option>').join('')+'</select><button class="x" data-lup title="Play earlier"'+(j?'':' disabled')+'>&#9650;</button><button class="x" data-ldel title="Unlink">&#215;</button></div>').join('')||'<span class="lbl">No overlays linked yet</span>')
+    +((p.links||[]).map((l,j)=>'<div class="plink" data-l="'+j+'"><span class="lbl" style="flex:none;width:18px">'+(j+1)+'</span><select data-lk="id"><option value="">Pick an overlay</option>'+ready.map(it=>'<option value="'+it.id+'"'+(it.id===l.id?' selected':'')+'>'+esc(it.name)+'</option>').join('')+'</select><span class="lbl" style="flex:none">when they</span><select data-lk="when">'+WHEN.map(([v,t])=>'<option value="'+v+'"'+((l.when||'join')===v?' selected':'')+'>'+t+'</option>').join('')+'</select><button class="x" data-lup title="Play earlier"'+(j?'':' disabled')+'><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 10.5 8 6l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="x" data-ldel title="Unlink"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>').join('')||'<span class="lbl">No overlays linked yet</span>')
     +'<div><button class="btn sm" data-ladd>Link an overlay</button></div></div></div>').join(''):'<span class="lbl">No MVP people yet</span>'
 }
 $('#padd').onclick=()=>{const w=$('#pwho').value.replace(/^@/,'').trim().toLowerCase();if(!w)return;S.people=S.people||[];if(S.people.some(p=>p.who===w))return;S.people.push({id:'p'+Date.now().toString(36),who:w,on:true,links:[{id:'',when:'join'}]});$('#pwho').value='';renderPeople();savePeople()}

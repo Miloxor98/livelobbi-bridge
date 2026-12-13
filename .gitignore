@@ -1,2 +1,9 @@
-node_modules/
+node_modules
 dist/
+.env
+.env.*
+secrets.json
+device.json
+*.pem
+.claude/settings.local.json
+build-info.json

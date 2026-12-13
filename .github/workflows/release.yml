@@ -22,6 +22,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # LobbiVoice's engine has one native library per processor type. npm only installs the one for this build machine,
+      # and the Mac app is universal (Intel and Apple Silicon), so the Apple Silicon one is added by hand.
+      - name: Add the Apple Silicon voice engine library
+        if: runner.os == 'macOS'
+        run: npm install --no-save --force sherpa-onnx-darwin-arm64@2.0.3 sherpa-onnx-darwin-x64@2.0.3
       - name: Build Mac (signed when the Apple secrets are set, otherwise ad-hoc)
         if: runner.os == 'macOS'
         env:

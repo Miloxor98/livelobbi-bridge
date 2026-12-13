@@ -1,29 +1,50 @@
 {
   "name": "livelobbi-bridge",
   "productName": "LiveLobbi Bridge",
-  "version": "3.3.3",
+  "version": "3.4.1",
   "description": "Connects your TikTok LIVE to LiveLobbi games and LobbiView",
   "author": "LiveLobbi <hello@livelobbi.com>",
   "homepage": "https://livelobbi.com",
   "license": "UNLICENSED",
   "main": "main.cjs",
+  "engines": {
+    "node": ">=20 <25"
+  },
   "scripts": {
     "start": "electron .",
     "dist:mac": "electron-builder --mac --publish always",
     "dist:win": "electron-builder --win --publish always",
-    "test:phase1": "node test/sqltest.mjs && node test/e2e.mjs"
+    "test-app:mac": "node scripts/stamp.mjs && electron-builder --mac --publish never",
+    "test-app:win": "node scripts/stamp.mjs && electron-builder --win --publish never",
+    "test:phase1": "node test/sqltest.mjs && node test/qa-phase1.mjs && node test/qa-review2.mjs && node test/e2e.mjs && node test/compat-330.mjs && node test/local-api.mjs",
+    "test:repro-v1": "node test/qa-repro-v1.mjs",
+    "test:security": "node test/security.mjs && node test/relay-client.mjs && node test/bridge-relay.mjs && node test/bridge-access.mjs && node test/voice-function.mjs && node test/local-api.mjs && node test/compat-pages.mjs",
+    "test:all": "npm run test:phase1 && npm run test:security && npm run test:staging && npm run test:preflight && npm run test:grants && npm run test:realtime && npm run test:wire && npm run test:ll",
+    "staging": "node scripts/staging.mjs",
+    "ll": "node scripts/ll.mjs",
+    "test:ll": "node test/ll.mjs",
+    "test:auto": "node test/tasks.mjs && node test/migrate.mjs && node test/accounts.mjs && node test/keychain.mjs && node test/obs.mjs && node test/reconnect.mjs && node test/bridge-compat.mjs && node test/diag.mjs",
+    "test:browser": "node test/browser-dashboard.mjs && node test/browser-mobile.mjs && node test/browser-games.mjs && node test/browser-linking.mjs && node test/browser-voices.mjs && node test/browser-team.mjs && node test/browser-together.mjs && node test/hotkeys.mjs",
+    "test:staging": "node test/staging-isolation.mjs",
+    "test:preflight": "node test/preflight.mjs",
+    "test:grants": "node test/hosted-grants.mjs",
+    "test:realtime": "node test/hosted-realtime.mjs",
+    "test:wire": "node test/relay-wire.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "electron-updater": "^6.3.9",
     "ffmpeg-static": "^5.3.0",
+    "sherpa-onnx-node": "2.0.3",
     "tiktok-live-connector": "^2.5.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.2",
+    "deno": "^2.1.4",
     "electron": "^36.4.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "pg": "^8.13.1",
+    "playwright-core": "^1.48.2"
   },
   "build": {
     "appId": "com.livelobbi.bridge",
@@ -32,14 +53,36 @@
     "files": [
       "main.cjs",
       "core.mjs",
+      "relay.mjs",
+      "tkmap.mjs",
+      "likes.mjs",
+      "media.mjs",
+      "school.mjs",
+      "moments.mjs",
+      "obs-replay.mjs",
+      "features.mjs",
+      "sync.mjs",
+      "cloudsync.mjs",
+      "syncfiles.mjs",
+      "winsafe.cjs",
+      "actions.mjs",
       "fx.mjs",
       "songs.mjs",
+      "opp.mjs",
       "icons/**",
       "ui/**",
       "package.json",
       "live.mjs",
       "track.mjs",
-      "giftTarget.mjs"
+      "giftTarget.mjs",
+      "voice.mjs",
+      "voice-engine.cjs",
+      "voice-kws-en/**",
+      "voice-negatives.json",
+      "float.mjs",
+      "float-win.cjs",
+      "float.html",
+      "build-info.json"
     ],
     "directories": {
       "buildResources": "build"
@@ -67,7 +110,7 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSDownloadsFolderUsageDescription": "LiveLobbi Bridge puts the installer you downloaded in the Trash after an update, so it does not pile up.",
-        "NSMicrophoneUsageDescription": "LiveLobbi uses your microphone so your voice can be the noise in LobbiArcade games like Chase and Last Light."
+        "NSMicrophoneUsageDescription": "LiveLobbi uses your microphone for LobbiVoice commands in your own voice, and so your voice can be the noise in LobbiArcade games like Chase and Last Light."
       }
     },
     "dmg": {
@@ -121,7 +164,10 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**"
+      "node_modules/ffmpeg-static/**",
+      "node_modules/sherpa-onnx-*/**",
+      "voice-engine.cjs",
+      "voice-kws-en/**"
     ]
   },
   "macSigned": false

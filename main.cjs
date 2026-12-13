@@ -1,9 +1,10 @@
 // LiveLobbi Bridge desktop app: a real app window, a menu bar or tray icon, start at login,
 // updates itself, replaces any older Bridge, and tidies away old downloaded copies.
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences, safeStorage } = require('electron')
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, globalShortcut, systemPreferences, safeStorage, session } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
+const { safeBounds } = require('./winsafe.cjs')
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
 let win = null, tray = null, port = 0, quitting = false
@@ -44,7 +45,7 @@ function create() {
   else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
 }
 
-let studio = null, LLKEYS = '', sound = null, soundUser = ''
+let studio = null, LLKEYS = '', sound = null, soundUser = '', ear = null
 // Control Center: every game's controls, Overlay FX and LobbiArcade in one window
 function openControl(tab) {
   const url = 'http://localhost:' + port + '/control' + (tab ? '#' + tab : '')
@@ -77,7 +78,7 @@ const LVF = () => path.join(app.getPath('userData'), 'lobbiview-window.json')
 function openLobbiView(user) {
   if (!user) return
   if (lv && !lv.isDestroyed()) { lv.show(); lv.focus(); return }
-  let b = { width: 1280, height: 760 }; try { const w = JSON.parse(fs.readFileSync(LVF(), 'utf8')); if (w.width >= 600) b = w } catch {}
+  let b = { width: 1280, height: 760 }; try { b = safeBounds(JSON.parse(fs.readFileSync(LVF(), 'utf8')), require('electron').screen.getAllDisplays(), b, { width: 600, height: 400 }) } catch {}   // not on a screen any more: the usual place
   lv = new BrowserWindow({ ...b, minWidth: 600, minHeight: 400, title: 'LobbiView', backgroundColor: '#0d0820', autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
   lv.webContents.setUserAgent(lv.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
@@ -88,28 +89,53 @@ function openLobbiView(user) {
   lv.loadURL('http://localhost:' + port + '/lobbiview/?u=' + encodeURIComponent(String(user).replace(/^@/, '')))
 }
 
-// ---------- float mode: a small always-on-top bar with the buttons you use most ----------
-let flt = null
+// ---------- Float: a small always-on-top window with the controls used most during a LIVE ----------
+// Two sizes (the bar and the panel). Where it sits is remembered for each screen and each size; the sums are in
+// float-win.cjs (no Electron in them, so they are tested). This part only talks to Electron.
+const FW = require('./float-win.cjs')
+let flt = null, fltMode = 'compact', fltTop = true
 const FLTF = () => path.join(app.getPath('userData'), 'float-window.json')
+const fltScreens = () => { const { screen } = require('electron'); return { all: screen.getAllDisplays().map(d => ({ id: d.id, workArea: d.workArea })), primary: screen.getPrimaryDisplay().id } }
+const fltRead = () => { let o = null; try { o = JSON.parse(fs.readFileSync(FLTF(), 'utf8')) } catch {} return FW.upgrade(o, fltScreens().all) }
+const fltWrite = o => { try { fs.writeFileSync(FLTF(), JSON.stringify(o)) } catch {} }
+// note where the window is now (called a moment after it stops moving or changing size)
+function fltKeep() { try { if (!flt || flt.isDestroyed()) return; const o = FW.remember(fltRead(), flt.getBounds(), fltScreens().all, fltMode); o.on = floatOn; fltWrite(o) } catch {} }
+function fltLimits() { const s = FW.SIZE[fltMode]; flt.setMinimumSize(s.minW, s.minH); flt.setMaximumSize(s.maxW, s.maxH) }
 function openFloat() {
   floatOn = true; saveFloat()
   if (win && !win.isDestroyed()) win.hide()
   if (flt && !flt.isDestroyed()) { flt.show(); flt.focus(); return }
   if (!port) return
-  let b = { width: 84, height: 450 }; try { b = Object.assign(b, JSON.parse(fs.readFileSync(FLTF(), 'utf8'))) } catch {}
-  flt = new BrowserWindow({ ...b, width: 84, height: 450, frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
-    title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
-  flt.setAlwaysOnTop(true, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  const saved = fltRead(), sc = fltScreens(); fltMode = FW.modeOf(saved.mode)
+  const b = FW.place(saved, sc.all, fltMode, sc.primary)
+  flt = new BrowserWindow({ x: b.x, y: b.y, width: b.width, height: b.height, frame: false, transparent: true, resizable: true, alwaysOnTop: fltTop, skipTaskbar: true, hasShadow: true, fullscreenable: false, maximizable: false, minimizable: false,
+    title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
+  fltLimits(); setFloatTop(fltTop)
   flt.webContents.setUserAgent(flt.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   flt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  const keep = () => { try { if (!flt.isDestroyed()) { const [x, y] = flt.getPosition(); fs.writeFileSync(FLTF(), JSON.stringify({ x, y, on: floatOn })) } } catch {} }
-  flt.on('moved', keep); flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
+  flt.webContents.on('will-navigate', e => e.preventDefault())
+  let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(fltKeep, 350) }
+  flt.on('move', soon); flt.on('moved', soon); flt.on('resize', soon)
+  flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
   flt.loadURL('http://localhost:' + port + '/float')
   if (win && !win.isDestroyed()) win.hide()
 }
+// the page asked for the other size: remember this one's place, then move to where that size was last left
+function setFloatMode(m) {
+  m = FW.modeOf(m); if (!flt || flt.isDestroyed()) { const o = fltRead(); o.mode = m; fltWrite(o); return }
+  if (m === fltMode) return
+  fltKeep(); const old = flt.getBounds(), saved = fltRead(), sc = fltScreens(); fltMode = m
+  let b = FW.place(Object.assign({}, saved, { last: (FW.displayFor(old, sc.all) || {}).id }), sc.all, m, sc.primary)
+  // never left in this size on this screen before: grow or shrink in place, keeping the top right corner where it is
+  if (b.why !== 'saved') { const s = FW.clampSize(m), d = FW.displayFor(old, sc.all); b = FW.fit({ x: old.x + old.width - s.width, y: old.y, width: s.width, height: s.height }, d || { workArea: sc.all[0].workArea }) }
+  flt.setMinimumSize(1, 1); flt.setMaximumSize(10000, 10000); flt.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }); fltLimits(); fltKeep()
+}
+function setFloatTop(on) { fltTop = on !== false; if (!flt || flt.isDestroyed()) return; flt.setAlwaysOnTop(fltTop, 'floating'); if (process.platform === 'darwin') flt.setVisibleOnAllWorkspaces(fltTop, { visibleOnFullScreen: true }) }
+// a screen was unplugged or changed size: if Float is no longer somewhere it can be seen, bring it to a safe spot
+function fltRescue() { try { if (!flt || flt.isDestroyed()) return; const sc = fltScreens(); if (FW.isVisible(flt.getBounds(), sc.all)) return; const b = FW.place(fltRead(), sc.all, fltMode, sc.primary); flt.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }) } catch {} }
 function closeFloat() { floatOn = false; saveFloat(); if (flt && !flt.isDestroyed()) flt.close(); flt = null; showFull() }
 // remember float mode, so the Bridge opens the way you left it
-function saveFloat() { try { let o = {}; try { o = JSON.parse(fs.readFileSync(FLTF(), 'utf8')) } catch {} o.on = floatOn; fs.writeFileSync(FLTF(), JSON.stringify(o)) } catch {} }
+function saveFloat() { try { const o = fltRead(); o.on = floatOn; fltWrite(o) } catch {} }
 
 const WINF = path.join(app.getPath('userData'), 'control-window.json')
 function winBounds() {
@@ -248,6 +274,10 @@ app.whenReady().then(async () => {
     install, check, setLogin,
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
     reveal: f => shell.showItemInFolder(f),
+    // Moments: choose a recording to cut clips from, or the folder a recorder saves into (the creator's own choice each time)
+    pickRecordings: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose your LIVE recording (several files if the recording was split)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'flv', 'ts', 'm4v'] }] }); return r.canceled ? [] : r.filePaths || [] },
+    pickRecording: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose your LIVE recording', properties: ['openFile'], filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'flv', 'ts', 'm4v'] }] }); return r.canceled ? '' : r.filePaths[0] || '' },
+    pickFolder: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Choose the folder your recordings are saved in', properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0] || '' },
     // the linked-account key, encrypted by the operating system (Windows: your login, Mac: the Keychain).
     // On a Mac build that isn't Apple-signed yet, the Keychain would ask permission after every update, so it uses a private file there instead.
     secretSave: text => {
@@ -262,6 +292,7 @@ app.whenReady().then(async () => {
     openStudio,
     openControl,
     float: on => on ? openFloat() : closeFloat(),
+    floatMode: setFloatMode, floatTop: setFloatTop,
     openLobbiView,
     // Overlay FX keys: work anywhere on the computer, so Stream Deck hotkeys and keyboards both trigger them
     setKeys: (list, play) => {
@@ -285,6 +316,27 @@ app.whenReady().then(async () => {
       sound.loadURL('http://localhost:' + port + '/play/fx/?u=' + encodeURIComponent(user) + '&audio=1&relay=local')
       sound.on('closed', () => { sound = null })
     },
+    // LobbiVoice microphone: a hidden page that reads only the microphone the creator picked and hands the sound to the
+    // Bridge on this computer. It exists only while LobbiVoice is on; closing it lets go of the microphone.
+    setEarWindow: on => {
+      if (!on) { if (ear && !ear.isDestroyed()) ear.destroy(); ear = null; return }
+      if (ear && !ear.isDestroyed()) return
+      const ses = session.fromPartition('persist:llvoice')
+      const mine = wc => { try { return new URL(wc.getURL()).origin === 'http://localhost:' + port } catch { return false } }
+      ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+        if (perm !== 'media' || !mine(wc) || (details && details.mediaTypes && details.mediaTypes.includes('video'))) return cb(false)
+        if (process.platform !== 'darwin') return cb(true)
+        if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return cb(true)
+        systemPreferences.askForMediaAccess('microphone').then(ok => cb(!!ok)).catch(() => cb(false))
+      })
+      ses.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && mine(wc))
+      ear = new BrowserWindow({ show: false, width: 320, height: 200, webPreferences: { session: ses, backgroundThrottling: false, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+      ear.webContents.setAudioMuted(true)
+      ear.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      ear.webContents.on('will-navigate', e => e.preventDefault())
+      ear.loadURL('http://localhost:' + port + '/voice-ear')
+      ear.on('closed', () => { ear = null })
+    },
     open: url => shell.openExternal(url === 'update' ? (UPD.url || 'https://livelobbi.com/bridge/') : url),
     blocked: () => {
       dialog.showMessageBox({ type: 'warning', title: 'LiveLobbi Bridge', message: 'Another chat bridge is already running', detail: 'Something else is using the chat connection on this computer, like an older bridge in a Terminal window. Close it, then open LiveLobbi Bridge again.' }).then(() => { quitting = true; app.quit() })
@@ -292,6 +344,7 @@ app.whenReady().then(async () => {
   }
   const hidden = process.argv.includes('--hidden') || (app.getLoginItemSettings().wasOpenedAsHidden)
   try { floatOn = !!JSON.parse(fs.readFileSync(FLTF(), 'utf8')).on && !hidden } catch {}
+  try { const { screen } = require('electron'); screen.on('display-removed', fltRescue); screen.on('display-metrics-changed', fltRescue) } catch {}
   if (!hidden) create()
   makeTray()
   await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)

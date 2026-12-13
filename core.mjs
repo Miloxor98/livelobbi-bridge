@@ -1,29 +1,96 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
+import { viewersOf } from './tkmap.mjs'
+import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
 import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
 import os from 'os'
+import crypto from 'crypto'
 import path from 'path'
-import { exec } from 'child_process'
+import { exec, execFileSync } from 'child_process'
 import { WebSocketServer, WebSocket as WS } from 'ws'
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector'
 import { makeFx } from './fx.mjs'
 import { makeSongs } from './songs.mjs'
 import { makeLive } from './live.mjs'
+import { makeOpp } from './opp.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
+import net from 'net'
+import { makeRelay, privateClient } from './relay.mjs'
 import { isOpponentGift } from './giftTarget.mjs'
+import { makeMedia } from './media.mjs'
+import { makeSchool } from './school.mjs'
+import { makeMoments } from './moments.mjs'
+import { makeFeatures } from './features.mjs'
+import { makeSync } from './sync.mjs'
+import { makeCloudSync } from './cloudsync.mjs'
+import { makeSyncFiles } from './syncfiles.mjs'
+import { makeActions, registerMain } from './actions.mjs'
+import { makeVoice, EAR_HTML } from './voice.mjs'
+import { makeFloat } from './float.mjs'
 
-const VERSION = process.env.LL_VERSION || '2.4.1'
+// the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
+const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
+// which build this is, so two builds with the same version can be told apart: build-info.json (written by the test app
+// build), or for a Bridge run from its code folder, the commit it is on. Shown next to the version, never sent anywhere.
+const BUILD = (() => { try { return JSON.parse(fs.readFileSync(new URL('./build-info.json', import.meta.url), 'utf8')).commit || '' } catch {} try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.dirname(fileURLToPath(import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim() + ' (code folder)' } catch { return '' } })()
 const DESK = globalThis.LLD || null   // set by the desktop app (Electron); null when run as a plain program
 const PORT = 8787
 let SONGS = null   // Song Requests (Spotify), set up below
 let LIVE = null    // this LIVE's shared counts, recap, layout sets and hotkeys
 let TRACK = null   // linked account and usage counts (never chat text)
-const HOME = path.join(os.homedir(), '.livelobbi')
+// Staging mode (scripts/staging.mjs): every address must be given, none may be production's, and the data folder must be its own.
+// If anything is missing the Bridge stops instead of quietly talking to production.
+const STAGING = process.env.LL_STAGING === '1'
+if (STAGING) {
+  const bad = []
+  if (!process.env.LL_SB_URL || /towipxebbouslkhygfvb/.test(process.env.LL_SB_URL)) bad.push('LL_SB_URL (a staging project, not production)')
+  if (!process.env.LL_SB_KEY || process.env.LL_SB_KEY === 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG') bad.push('LL_SB_KEY (the staging project\'s publishable key)')
+  if (!process.env.LL_SITE || /livelobbi\.com/.test(process.env.LL_SITE)) bad.push('LL_SITE (the local staging site)')
+  if (!process.env.LL_DATA) bad.push('LL_DATA (a separate data folder)')
+  if (bad.length) { console.error('Staging Bridge not started. Missing or pointing at production: ' + bad.join('; ')); process.exit(3) }
+  console.log('   STAGING Bridge: server ' + process.env.LL_SB_URL + ', site ' + process.env.LL_SITE + ', data ' + process.env.LL_DATA)
+}
+// LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
+const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
+const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
+let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
+// Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps
+// a copy of each in the settings store (restore points, the settings file, your other computers) and hands changes back
+// to their owners through this Bridge's own requests, so each owner's checks apply. Only while settings sync is open.
+const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'), every: Number(process.env.LL_SYNCFILES_EVERY) || 8000,
+  call: (method, p, body) => fetch('http://127.0.0.1:' + PORT + p, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null, () => null) })
+// Team-only features: decided by the account this computer is linked to, as LiveLobbi's server reports it (the founder
+// entitlement, or early access to that feature). Not linked, signed out, revoked or unknown: no. The answer is the same
+// cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
+let teamSeen = null; const TEAM_GRACE = Math.min(Number(process.env.LL_TEAM_GRACE) || 15 * 60000, 15 * 60000)   // a setting may shorten it, never lengthen it
+const teamHas = (v, f) => v.founder === true || (Array.isArray(v.early) ? v.early : []).some(e => e === 'dev' || (!!f && e === f))
+const teamFor = f => {
+  try {
+    const a = ACCESS.v, fresh = !!(a && a.ok && !a.cached)
+    if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
+    // The experimental TikTok playback recording is stricter than everything else: it runs only on an answer the server
+    // itself gave within the normal re-check time. A remembered answer never counts for it, not even for a minute, so if
+    // LiveLobbi cannot be asked it is off at once (the re-check below asks early, so a healthy link never lapses).
+    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && teamHas(a, f)
+    // A fresh answer from the server decides, and a fresh "no" always wins. Only if LiveLobbi cannot be asked for a
+    // moment (a network blip, or the server saying "slow down") does the last answer it gave during this run still count
+    // for a short while, so a recording or listening session does not drop mid-LIVE. An answer kept on disk from an
+    // earlier run never counts.
+    const use = fresh ? a : (a && a.ok === false && !a.offline ? null : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null))
+    return !!use && teamHas(use, f)
+  } catch { return false }
+}
+const FEAT = makeFeatures({ isDev: teamFor })
+const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
+registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
+let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
@@ -87,6 +154,9 @@ async function proxy(url, res) {
   }
 }
 
+// A Bridge pointed at another site (staging) serves its own pages with that site's address in place of the real one,
+// so no link, picture or request on them leads to production. With the normal site this changes nothing.
+const here = html => SITE === 'https://livelobbi.com' ? html : String(html).split('https://livelobbi.com').join(SITE)
 async function sitePage(p, fallback, res) {
   const hit = cache.get(p)
   let html = hit && Date.now() - hit.t < 60000 ? hit.buf.toString() : ''
@@ -94,7 +164,7 @@ async function sitePage(p, fallback, res) {
     try { const r = await fetch(SITE + p, { signal: AbortSignal.timeout(4000) }); if (!r.ok) throw new Error(r.status); html = await r.text(); if (!/<\/html>\s*$/i.test(html.trim()) && !html.includes('</script>')) throw new Error('partial'); cache.set(p, { buf: Buffer.from(html), type: 'text/html; charset=utf-8', t: Date.now() }) }
     catch { html = hit ? hit.buf.toString() : fallback }
   }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(html)
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(here(html))
 }
 
 // ---------- tiny local web page ----------
@@ -103,14 +173,32 @@ function page() { return PAGE_HTML }
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://localhost')
   // the LiveLobbi website may ask this computer if the bridge is running
-  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
+  // Only LiveLobbi's own pages (and this computer's own Bridge pages) may talk to the Bridge from a browser. Any other website
+  // that happens to be open cannot read its answers, and cannot change anything (QA-023). Requests that do not come from a
+  // web page (no Origin: Stream Deck, the app's own windows) are not affected.
+  // From another device on the network (only possible when "other computers" is turned on): every request needs the network key.
+  const local = isLocal(req.socket)
+  if (!local) {
+    const q = url.searchParams.get('lan') || '', ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || ''))
+    if (q && lanOk(q)) { url.searchParams.delete('lan'); res.writeHead(302, { 'Set-Cookie': `ll_lan=${q}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`, Location: url.pathname + (url.searchParams.toString() ? '?' + url.searchParams : ''), 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }); return res.end() }
+    if (!ck || !lanOk(ck[1])) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('Open the link from the LiveLobbi Bridge on the streaming computer (Other computers on my network).') }
+  }
+  const origin = String(req.headers.origin || ''), trusted = !origin || ACC_ORIGIN.test(origin) || (!local && origin === 'http://' + req.headers.host)
+  const cors = { 'Access-Control-Allow-Origin': origin && trusted ? origin : 'https://livelobbi.com', 'Vary': 'Origin', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-cache' }
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end() }
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !trusted) { res.writeHead(403, cors); return res.end() }
   // settings backup: every game's saved settings and layouts, kept on this computer so a cleared LIVE Studio or browser gets them back
   if (url.pathname === '/api/backup') {
     const u = clean(url.searchParams.get('u') || ''), f = u && path.join(HOME, 'backup', u + '.json')
     if (!u) { res.writeHead(400, cors); return res.end('{}') }
     let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')) } catch {}
-    if (req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    // With settings sync open, the old backup hands out the sync store's copy of anything the store holds (never its own
+    // older one), and whatever the old backup alone knows is taken into the store first, so nothing is left behind in it.
+    // It is then a read-only fallback: pages are told so ('llbk:ro'), they write nothing to it, and what they send is not
+    // taken. The file stays on disk untouched. For an account without settings sync nothing changes: it is still their backup.
+    const RO = FEAT.can('sync')
+    if (req.method === 'GET') { if (RO) try { SYNC.adoptBackup(u, all); all = SYNC.overlayBackup(u, all); all['llbk:ro'] = { v: '1', at: 0 } } catch {} res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(all)) }
+    if (req.method === 'POST' && RO) { req.resume(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true,"ro":true}') }
     if (req.method === 'POST') {
       let body = ''
       req.on('data', d => { body += d; if (body.length > 3e6) req.destroy() })
@@ -132,7 +220,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), username, avatar: hostPic, state, test: testOn, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, testLevel, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -160,7 +248,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
-      if (url.pathname === '/api/float' && DESK.float) DESK.float(!!j.on)
+      // Float: on or off, which size, and whether it stays above other windows
+      if (url.pathname === '/api/float' && DESK.float) { if (typeof j.on === 'boolean') DESK.float(j.on); if (typeof j.mode === 'string' && DESK.floatMode) DESK.floatMode(j.mode); if (typeof j.top === 'boolean' && DESK.floatTop) DESK.floatTop(j.top) }
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
       else if (url.pathname === '/api/open' && /^control(#[a-z]+)?$/.test(j.url || '')) DESK.openControl((j.url.split('#')[1]) || '')
       else if (url.pathname === '/api/open' && j.url === 'lobbiview' && DESK.openLobbiView) DESK.openLobbiView(username)
@@ -170,37 +259,110 @@ const server = http.createServer((req, res) => {
     return
   }
   if (url.pathname === '/api/test' && req.method === 'POST') {
-    setTest(!testOn)
-    res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, test: testOn }))
+    // { level: 'quiet' | 'normal' | 'busy' | 'viral' | 'stress' } starts (or changes) the test; { on: false } stops it; nothing toggles
+    let b = ''; req.on('data', d => { b += d; if (b.length > 500) req.destroy() })
+    req.on('end', () => {
+      let j = {}; try { j = JSON.parse(b || '{}') } catch {}
+      if (j.on === false) setTest(false); else if (j.level && LEVELS[j.level]) setTest(true, j.level); else setTest(!testOn)
+      res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, test: testOn, level: testLevel }))
+    })
+    return
   }
   // the Control Center and Overlay FX screens load from livelobbi.com so they update without a new Bridge;
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
   if (url.pathname === '/studio' || url.pathname === '/studio/') return sitePage('/bridge-ui/fx.html', FX.STUDIO, res)
-  if (url.pathname === '/float') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(FLOAT_HTML) }
+  if (FLOAT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) })) return
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
-    return res.end(page())
+    return res.end(here(page()))
   }
   const file = staticFile(url.pathname)
   if (file) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); return fs.createReadStream(file).pipe(res) }
   if (file === false) { res.writeHead(301, { Location: url.pathname + '/' }); return res.end() }
   if (SONGS && SONGS.route(url, req, res, cors)) return
+  // features that are not available to this account answer as if they did not exist
+  const off = () => { res.writeHead(404, cors); res.end() }
+  { const p = url.pathname
+    if ((p.startsWith('/api/moments') || p.startsWith('/mo/')) && !FEAT.can('moments')) return off()
+    if ((p.startsWith('/api/voice') || p === '/voice-ear') && !FEAT.can('voice')) return off()
+    // settings sync and lesson progress are asked for by every page: while locked they answer "nothing here" quietly
+    // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
+    if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
+    if (p.startsWith('/api/act') && !FEAT.can('essentials') && !FEAT.can('voice') && !FEAT.can('moments')) return off()
+    if ((p.startsWith('/api/media') || p.startsWith('/m/')) && !FEAT.can('essentials')) return off()   // the media library belongs to Essentials
+    if ((p.startsWith('/api/fx/') || p.startsWith('/ov/') || p === '/studio' || p === '/studio/') && !FEAT.can('fx')) return off()   // Overlay FX: playing, stopping and its files, not only editing
+    if (p === '/api/live/census' && !FEAT.can('census')) return off()
+    if (p.startsWith('/api/likes/') && !FEAT.can('diag')) return off() }
+  // the like check (team only): what TikTok sent, what could be named, what the room total says, and the relay's bundles
+  if (url.pathname === '/api/likes/diag' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...LIKES.report(), relayWaiting: LIKE_BUNDLE.pending(), room: likeRoom ? likeRoom.slice(-4) : '' })) }
+  if (url.pathname === '/api/likes/reset' && req.method === 'POST') { LIKES.reset(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true}') }
+  if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
+  // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
+  if (url.pathname === '/api/access' && req.method === 'GET') {
+    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
+    return
+  }
+  if (url.pathname === '/api/lan') return lanApi(req, res, cors, local, trusted)
   if (url.pathname.startsWith('/api/account')) return account(url, req, res, cors)
   if (FX.route(url, req, res, cors, r => String(r.headers['user-agent'] || '').includes('LiveLobbiBridge'), DESK)) return
+  if (MEDIA.route(url, req, res, cors)) return
+  if (SCHOOL.route(url, req, res, cors)) return
+  if (MOMENTS.route(url, req, res, cors)) return
+  if (CLOUD && CLOUD.route(url, req, res, cors)) return
+  if (SYNC.route(url, req, res, cors)) return
+  if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
+  // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
+  if (VOICE && VOICE.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')) })) return
+  if (url.pathname === '/voice-ear') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' }); return res.end(EAR_HTML) }
   // the Bridge's own pictures, shipped inside the app
   if (url.pathname.startsWith('/ui/') && /^\/ui\/[a-z0-9_]+\.webp$/.test(url.pathname)) {
     const f = path.join(UI_DIR, path.basename(url.pathname))
     try { const buf = fs.readFileSync(f); res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'max-age=86400' }); return res.end(buf) } catch {}
   }
   // LiveLobbi games load through the Bridge (http://localhost:8787/play/...) so the browser never blocks the chat connection
-  if (/^\/(play|assets|lobbiview)\//.test(url.pathname)) return proxy(url, res)
+  if (/^\/(play|assets|lobbiview)\//.test(url.pathname) || url.pathname === '/dev-only.html') return proxy(url, res)   // the "not open yet" notice a team-only page sends to
   res.writeHead(404, cors); res.end('Not found')
 })
 
+// ---------- who can reach the Bridge ----------
+// By default only this computer. "Other computers on my network" (for a second streaming or control computer) is off until
+// the streamer turns it on; then every request from another device must carry the network key shown once at that moment.
+// Only its SHA-256 is saved. Turning it on or off, or making a new key, can only be done from this computer.
+const isLocal = sock => /^(127\.|::1$|::ffff:127\.)/.test(String(sock?.remoteAddress || ''))
+const lanOk = k => { const h = cfg.lan && cfg.lan.on && cfg.lan.hash; if (!h || typeof k !== 'string' || k.length < 20) return false
+  const a = Buffer.from(crypto.createHash('sha256').update(k).digest('hex')), b = Buffer.from(h); return a.length === b.length && crypto.timingSafeEqual(a, b) }
+const lanAddrs = () => Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address)
+let lanSrv = [], v6Srv = null
+function listenAll() {
+  const on = !!(cfg.lan && cfg.lan.on && cfg.lan.hash)
+  for (const x of [...lanSrv, v6Srv]) { try { x && x.close() } catch {} } lanSrv = []; v6Srv = null
+  // extra doors into the same server: this computer over IPv6, and (only when turned on) the network
+  // closing a door also cuts the connections that came through it (so turning the network off, or making a new key, takes effect at once)
+  // closing a door: end() first, so the answer being sent through it still arrives (macOS loopback dropped it); the connection is gone within 100 ms
+  const door = (host) => { const socks = new Set(), d = net.createServer(sock => { socks.add(sock); sock.on('close', () => socks.delete(sock)); server.emit('connection', sock) }); d.on('error', () => {}); d.listen(PORT, host); const end = d.close.bind(d); d.close = () => { for (const k of socks) { try { k.end(); setTimeout(() => { try { k.destroy() } catch {} }, 100).unref() } catch {} } end() }; return d }
+  v6Srv = door('::1')
+  if (on) lanSrv = lanAddrs().map(a => door(a))
+}
+function lanApi(req, res, cors, local, trusted) {
+  const ok = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+  if (!local || !trusted) return ok({ ok: false }, 403)
+  if (req.method === 'GET') return ok({ ok: true, on: !!(cfg.lan && cfg.lan.on), addresses: lanAddrs() })
+  let body = ''; req.on('data', d => { body += d; if (body.length > 500) req.destroy() })
+  req.on('end', () => {
+    let j = {}; try { j = JSON.parse(body || '{}') } catch {}
+    // answer first, then rebuild the listeners: rebuilding closes the IPv6 door this very request may have come through (QA-052)
+    const after = () => res.once('finish', () => setImmediate(listenAll))
+    if (!j.on) { cfg.lan = { on: false }; saveCfg(); after(); return ok({ ok: true, on: false }) }
+    const key = crypto.randomBytes(24).toString('base64url')
+    cfg.lan = { on: true, hash: crypto.createHash('sha256').update(key).digest('hex') }; saveCfg(); after()
+    ok({ ok: true, on: true, key, links: lanAddrs().map(a => `http://${a}:${PORT}/control?lan=${key}`) })
+  })
+}
+
 // ---------- linked account: the dashboard (or this page) sends a one-time code ----------
-const ACC_ORIGIN = new RegExp('^(https://(www\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
+const ACC_ORIGIN = new RegExp('^(https://([a-z0-9-]+\\.)?livelobbi\\.com|http://(localhost|127\\.0\\.0\\.1):8787' + (process.env.LL_DEV_ORIGIN ? '|' + process.env.LL_DEV_ORIGIN : '') + ')$')
 function account(url, req, res, cors) {
   const origin = String(req.headers.origin || '')
   if (origin && !ACC_ORIGIN.test(origin)) { res.writeHead(403, cors); return res.end() }
@@ -222,24 +384,133 @@ function account(url, req, res, cors) {
 
 // ---------- websocket for the games ----------
 const wss = new WebSocketServer({ server })
+let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
-let likeTotal = 0
-let testOn = false
-const send = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1) c.send(msg); cloudSend(ev); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} }
-const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username })
+let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
+let testOn = false, testMid = 0
+const CENSUS = {}, STARTED = Date.now()
+// fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
+const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev) }
+// Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
+// Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
+// Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
+// open to everyone are never touched.
+let featWas = {}
+const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
+  if (['essentials', 'voice', 'moments'].some(f => now[f] !== featWas[f])) try { LIVE && LIVE.syncKeys() } catch {}
+  for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
+    try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
+      else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
+  featWas = now }
+setInterval(followAccess, Math.min(Number(process.env.LL_FEATURE_TICK) || 3000, 3000)).unref?.()
+const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx'), act: ACT })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
-LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS })
+LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () => SONGS, act: ACT, actsOk: () => FEAT.can('essentials') || FEAT.can('voice') || FEAT.can('moments') })   // the same rule as /api/act
+// actions for Essentials and Moments (the overlay pages do the showing; these only tell them what to do)
+{
+  const es = (cmd, extra) => send(Object.assign({ type: 'es', cmd, src: 'action' }, extra))
+  const sid = v => String(v || '').replace(/[<>"'\\]/g, '').trim().slice(0, 40)   // an element or preset id, or its name
+  ACT.register('es.show', { name: 'Show an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elShow', { id: sid(a.id) }))
+  ACT.register('es.hide', { name: 'Hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elHide', { id: sid(a.id) }))
+  ACT.register('es.toggle', { name: 'Show or hide an Essential', group: 'Essentials', visual: true, args: { id: 'element' } }, a => es('elToggle', { id: sid(a.id) }))
+  ACT.register('es.hideall', { name: 'Hide all Essentials (again brings them back)', group: 'Essentials', visual: true, args: { on: 'boolean' } }, a => a && typeof a.on === 'boolean' ? es('hideAll', { on: a.on }) : es('hideAllToggle'))
+  ACT.register('es.preset', { name: 'Show an Essentials preset', group: 'Essentials', visual: true, args: { id: 'preset' } }, a => es('preset', { id: sid(a.id) }))
+  // a short themed message on stream (for example x2 when you call doubles): visual only, it never changes TikTok scores
+  ACT.register('es.flash', { name: 'Flash themed words', group: 'Essentials', visual: true, cooldown: 1500, args: { text: 'string', sec: 'number', style: 'letters|celebrate|power|panel', size: 'number', sound: 'string' } },
+    a => es('flash', { text: String(a.text || '').slice(0, 40), sec: Math.max(1, Math.min(30, +a.sec || 4)), style: ['letters', 'celebrate', 'power', 'panel'].includes(a.style) ? a.style : 'power', size: Math.max(.4, Math.min(2, +a.size || 1)), sound: String(a.sound || '').replace(/[^a-z0-9]/g, '').slice(0, 20) }))
+  // a saved Essentials effect (its own words, look, spot, size, length and sound), by id or by its name
+  ACT.register('es.fx', { name: 'Fire an Essentials effect', group: 'Essentials', visual: true, cooldown: 1200, args: { id: 'effect' } }, a => es('fxPlay', { id: sid(a.id) }))
+  // the newer Essential tools: clocks, intermission, announcements, slideshow and sound. id is the element's name (or
+  // left out: the timers on stream, the first intermission, every slideshow or announcement that is showing).
+  ACT.register('es.timer.start', { name: 'Start a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tStart', { id: sid(a.id) }))
+  ACT.register('es.timer.pause', { name: 'Pause a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tPause', { id: sid(a.id) }))
+  ACT.register('es.timer.reset', { name: 'Reset a timer', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => es('tReset', { id: sid(a.id) }))
+  ACT.register('es.intermission', { name: 'Intermission on or off (again switches it back)', group: 'Essentials', visual: true, cooldown: 1000, args: { on: 'boolean', id: 'element' } }, a => es('inter', Object.assign({ id: sid(a.id) }, typeof a.on === 'boolean' ? { on: a.on } : {})))
+  ACT.register('es.announce.next', { name: 'Next announcement', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('aNext', { id: sid(a.id) }))
+  ACT.register('es.slides.next', { name: 'Next slide', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('sNext', { id: sid(a.id) }))
+  ACT.register('es.slides.prev', { name: 'Previous slide', group: 'Essentials', visual: true, cooldown: 400, args: { id: 'element' } }, a => es('sPrev', { id: sid(a.id) }))
+  ACT.register('es.sound.play', { name: 'Play a sound or video element', group: 'Essentials', visual: true, cooldown: 500, args: { id: 'element' } }, a => sid(a.id) ? es('vPlay', { id: sid(a.id) }) : false)
+  ACT.register('es.sound.stop', { name: 'Stop a sound or video element', group: 'Essentials', visual: true, cooldown: 300, args: { id: 'element' } }, a => sid(a.id) ? es('vStop', { id: sid(a.id) }) : false)
+  ACT.register('moment.save', { name: 'Save a moment', group: 'Moments', cooldown: 3000 }, () => MOMENTS.press('Moment'))   // remembered for later when the source cuts after the LIVE
+  // replay a saved clip on stream through the Essentials Video element (it shows itself while the clip plays and takes
+  // itself off when it ends, as that element is set up); needs Essentials as well as Moments
+  ACT.register('moment.play', { name: 'Play a moment on stream', group: 'Moments', visual: true, cooldown: 1500, args: { id: 'clip' } }, a => { const it = FEAT.can('essentials') && MOMENTS.list().find(i => i.id === String(a.id || '')); if (!it) return false; es('replay', { src: it.url, name: String(it.label || 'Moment').slice(0, 60), dur: it.dur || it.sec || 0 }) })
+  ACT.register('moment.stop', { name: 'Stop the moment playing on stream', group: 'Moments', visual: true, cooldown: 300 }, () => es('replayStop'))
+}
+try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
+// Account-wide settings travel between the computers linked to this account, through that same link. Only while the
+// account may use settings sync; device-only things never leave (see cloudsync.mjs).
+if (TRACK) try { CLOUD = makeCloudSync({ HOME, sync: SYNC, track: TRACK, can: () => FEAT.can('sync'), every: Number(process.env.LL_CLOUD_EVERY) || 5 * 60000, quiet: Number(process.env.LL_CLOUD_QUIET) || 4000, gap: Number(process.env.LL_CLOUD_GAP) || 6000 }) } catch { CLOUD = null }
 
 // ---------- LiveLobbi cloud room: games anywhere (LIVE Studio, OBS, phones) get chat from here ----------
-const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
-const sbc = createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
-let room = null, roomName = '', roomOk = false, likeBuf = null, likeT = null
+const SB_URL = 'https://towipxebbouslkhygfvb.supabase.co', SB_KEY = process.env.LL_SB_KEY || 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG'
+const SB_URL_ = process.env.LL_SB_URL || SB_URL
+const sbc = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
+// the private relay (linked computers only) has its own connection, so its token never touches the old public room
+const sbp = privateClient(createClient, SB_URL_, SB_KEY, { transport: WS })
+let legacyRoom = true   // the old public room is served until LiveLobbi says it is closed
+const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken() : null, onLegacy: on => { if (on !== legacyRoom) { legacyRoom = on; roomName = ''; joinRoom() } },
+  onMessage: (m, ch) => {
+    // from a private link (a phone, another computer): commands and page state, already checked and marked as not-real-activity
+    // What each channel may do here is fixed: a question can only be answered, a command needs the control channel, and
+    // winners and tool state for the recap and the stats are taken only from pages allowed to report (never from a view link).
+    if (m.type === 'bridgeHello?') return cloudHello()
+    if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
+    if (ch === 'ask' && m.type !== 'liveTop?' && !/hello$/.test(m.type)) return
+    fan(m)
+  } })
+// What this computer's account may show. Asked from LiveLobbi at most every 5 minutes. A definite answer (yes, no, removed)
+// replaces whatever was known. If LiveLobbi cannot be reached, the last confirmed yes is used for up to 12 hours (also across
+// a restart of the Bridge), marked as remembered, then dropped. Changing the link forgets everything at once.
+const ACC_FILE = path.join(HOME, 'access.json'), ACC_GRACE = Math.min(+process.env.LL_ACCESS_GRACE || 12 * 3600000, 12 * 3600000), ACC_TTL = Math.min(+process.env.LL_ACCESS_TTL || 300000, 300000)   // settings may only shorten these
+let ACCESS = { at: 0, v: null }
+let accKept = (() => { try { const k = JSON.parse(fs.readFileSync(ACC_FILE, 'utf8')); return k && k.v && k.v.ok && k.owner ? k : null } catch { return null } })()
+const forgetAccess = () => { teamSeen = null; ACCESS = { at: 0, v: null }; accKept = null; try { fs.unlinkSync(ACC_FILE) } catch {} }
+// Every part of the Bridge and every page on this computer shares this one answer. While a question to LiveLobbi is on
+// its way, everybody who asks waits for that same question: before this, each feature check and each page asked on its
+// own whenever the answer had expired (hundreds of requests a minute with a few pages open), the server's per-computer
+// limit answered "slow down", and a revocation or a new grant was noticed late.
+let accAsking = null, accWait = 0, accGen = 0
+const access = () => {
+  if (Date.now() - ACCESS.at < ACC_TTL && ACCESS.v) return Promise.resolve(ACCESS.v)
+  return askAccess()
+}
+const askAccess = () => {
+  if (accAsking) return accAsking
+  if (Date.now() < accWait && ACCESS.v) return Promise.resolve(ACCESS.v)   // asked to slow down: keep what is known until then
+  accAsking = askServer().finally(() => { accAsking = null })
+  return accAsking
+}
+const askServer = async () => {
+  const owner = TRACK ? (TRACK.status().linked ? TRACK.status().handle + '|' + TRACK.status().install : '') : ''
+  let v = null, reached = true; const g = accGen
+  try { v = TRACK ? await TRACK.access() : null } catch { reached = false }
+  // the link changed while this was on its way: the answer is about the old link, so ask for the new one instead
+  if (g !== accGen) return askServer()
+  if (v && v.error === 'slow') { reached = false; accWait = Date.now() + Math.max(5000, ACC_TTL * 0.2) }
+  if (reached) {
+    if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { fs.writeFileSync(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
+    ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }
+    teamSeen = v && v.ok ? { at: Date.now(), v } : null   // what the server itself last said, this run only
+  } else if (accKept && accKept.owner === owner && Date.now() - accKept.t < ACC_GRACE) ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ...accKept.v, cached: true } }   // try LiveLobbi again in a minute
+  else ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ok: false, offline: true } }
+  // whatever was learned applies now: a removed entitlement stops its running parts this instant, not at the next tick
+  try { followAccess() } catch {}
+  return ACCESS.v
+}
+// Ask again a little before the answer runs out, so a linked computer always holds a recent answer (the playback
+// recording depends on that) and a change made on the website arrives without anyone opening a page.
+setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
+if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} RELAY.restart() })
+RELAY.start()
+let room = null, roomName = '', roomOk = false
 function joinRoom() {
   if (roomName === username) return
   if (room) { try { sbc.removeChannel(room) } catch {} room = null; roomOk = false }
   roomName = username
-  if (!username) return
+  if (!username || !legacyRoom) return
   const ch = sbc.channel('room:' + username, { config: { broadcast: { self: false, ack: false } } })
   ch.on('broadcast', { event: 'm' }, ({ payload: m }) => {
     if (!m) return
@@ -253,29 +524,52 @@ function joinRoom() {
   room = ch
 }
 function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }) }
+const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
+const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => !!((room && roomOk) || RELAY.ready()) })
 function cloudSend(ev) {
-  if (!room || !roomOk) return
+  if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // likes wait through a short relay outage (likes.mjs)
+  if (!(room && roomOk) && !RELAY.ready()) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
-  if (ev.type === 'like') {                              // likes are bundled every 2 seconds
-    // keep who tapped: games that split likes by viewer (Tug of War) read the 'by' list
-    if (!likeBuf) likeBuf = { ...ev, count: 0, by: {} }
-    likeBuf.count += ev.count
-    const u = ev.user || {}, k = String(u.id || u.handle || '')
-    if (k) { const b = likeBuf.by[k] || (likeBuf.by[k] = { ...u, count: 0 }); b.count += ev.count }
-    if (!likeT) likeT = setTimeout(() => { const b = likeBuf; b.by = Object.values(b.by).slice(0, 200); likeBuf = null; likeT = null; room && room.send({ type: 'broadcast', event: 'm', payload: JSON.parse(JSON.stringify(b, safe)) }) }, 2000)
-    return
-  }
-  try { room.send({ type: 'broadcast', event: 'm', payload: JSON.parse(JSON.stringify(ev, safe)) }) } catch {}
+  if (ev.type === 'mod') return                          // moderation activity is private: it never leaves this computer
+  if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // bundled every 2 seconds, every viewer kept (likes.mjs)
+  emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
-wss.on('connection', ws => {
+const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
+wss.on('connection', (ws, req) => {
+  // the LobbiVoice microphone page: audio in, nothing else. Only the Bridge's own page on this computer may connect.
+  if (req && String(req.url || '').split('?')[0] === '/voice-ear') {
+    const o = String(req.headers.origin || ''), ok = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o) && o.endsWith(':' + PORT)
+    ws.isEar = true
+    if (!ok || !VOICE) return ws.close()
+    return VOICE.onEar(ws)
+  }
+  // another device on the network: only with the network key (a cookie set by the link, or ?lan= on the connection)
+  if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
+  // a page from any other website may not send test events or commands into the stream (QA-023)
+  const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
   ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }))
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
-      if (m.type === 'sim' && m.event?.type) send({ ...m.event, sim: true })
+      // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
+      // script is not the lock)
+      if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
+      // LiveLobbi is speaking (Chat Voices reads a message out): LobbiVoice ignores commands for as long as that takes, so
+      // the computer's own voice coming back through the microphone can never press anything
+      if (m.type === 'sim' && m.event?.type === 'ttsstate' && m.event.state?.now && VOICE) { const k = m.event.state.now.key; if (k !== lastSpoken) { lastSpoken = k; VOICE.hold(Math.min(15000, 1500 + 75 * String(m.event.state.now.text || '').length)) } }
       if (m.type === 'reconnect') startLive()
+      // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
+      if (m.type === 'oppWant') OPP.want(!!m.on)
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
+      // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
+      // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
+      // passes these few types on to its other pages (QA-050). Same pages only: they already passed the origin and network checks.
+      if (PAGE_TYPES.has(m.type) && raw.length <= 8192) for (const c of wss.clients) if (c !== ws && c.readyState === 1) try { c.send(String(raw)) } catch {}
+      // LobbiArcade's hub tells its stream page what to do (pick a game, pause, volume, gift map) with 'arcade' messages. They
+      // used to travel through the old public room; after the lockdown they come here, and were not passed on, so the hub
+      // could not reach the stream page at all. Passed on to this computer's other pages only while the account has the arcade.
+      if (m.type === 'arcade' && FEAT.can('arcade') && raw.length <= 8192) for (const c of wss.clients) if (c !== ws && c.readyState === 1 && !c.isEar) try { c.send(String(raw)) } catch {}
     } catch {}
   })
 })
@@ -286,7 +580,10 @@ function diag(where, e) {
   try {
     if (!TRACK) return
     let m = String(e?.stack || e?.message || e).split('\n').slice(0, 3).join(' | ')
-    m = m.replace(/\/(Users|home)\/[^/\s]+/g, '/~').replace(/[A-Z]:\\Users\\[^\\\s]+/gi, '~').replace(/[a-f0-9]{24,}/gi, '#').replace(/sb_[a-z]+_\w+/gi, 'key')
+    // nothing personal leaves the computer: emails, links (with their tokens), @names, file paths with user names, long numbers (room ids), IPs, keys
+    m = m.replace(/llk_[\w-]+/g, 'key').replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
+      .replace(/\/(Users|home|root|var\/folders)\/[^/\s]+/g, '/~').replace(/[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+/gi, '~').replace(/@[\w.]{2,}/g, '@user')
+      .replace(/\b(sb_[a-z]+_|eyJ)[\w.-]+/g, 'key').replace(/\b[a-f0-9]{16,}\b/gi, '#').replace(/\b\d{6,}\b/g, '#').replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, 'ip')
     const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
     TRACK.push('diag', { d: (where + ': ' + m).slice(0, 300) })
   } catch {}
@@ -302,6 +599,7 @@ process.on('uncaughtException', e => {
 let latest = ''
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false } return false }
 async function checkUpdate() {
+  if (STAGING) return   // a staging Bridge asks production nothing, not even for the newest version
   try {
     const r = await fetch('https://livelobbi.com/downloads/latest.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json()
     if (j && j.version && newer(j.version, VERSION)) {
@@ -340,6 +638,9 @@ const who = u => ({
   avatar: pic(u),
   ...badgesOf(u)
 })
+// opponent chat rooms for LobbiView (see opp.mjs)
+const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: WebcastEvent, can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
+setInterval(() => OPP.tick(), 15000).unref?.()
 // profile picture: a size browsers can show (TikTok sometimes lists a .heic first, which most browsers can't)
 function pic(u) {
   const lists = [u.profilePictureMedium?.url, u.profilePicture?.url, u.profilePictureLarge?.url, u.avatarThumb?.urlList, u.avatarThumb?.url_list].filter(Array.isArray)
@@ -392,13 +693,30 @@ function startLive() {
   try { conn?.removeAllListeners?.() } catch {}
   try { Promise.resolve(conn?.disconnect?.()).catch(() => {}) } catch {}
   conn = null
+  if (process.env.LL_TIKTOK_OFF === '1') return   // test runs: never reach TikTok or its sign service
   joinRoom()
   if (!username) return setState('setup')
-  setState('connecting')
+  setState('connecting', retry ? lastError : '')
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
-  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '' }))
+  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
+  // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
+  // Only the new level is in the notice; nothing is guessed here.
+  on(WebcastEvent.BARRAGE, d => {
+    const t = Number(d.msgType ?? -1), g = t === 8 ? d.userGradeParam : t === 10 ? d.fansLevelParam : null
+    if (!g || !(Number(g.currentGrade) > 0) || !g.user) return
+    if (FEAT.can('lobbiview')) send({ type: 'levelup', kind: t === 8 ? 'gifter' : 'fan', user: who(g.user), level: Number(g.currentGrade), badge: d.badge?.combine?.icon?.url?.[0] || d.icon?.url?.[0] || '' })
+  })
+  // Moderation, only what the viewer connection really carries. Deleted messages arrive without saying who deleted them
+  // (by: null means unknown, never a guess). A pin says who pinned. Blocks, mutes and moderator changes have no message
+  // of their own in this connection's schema, so none is reported until a real payload is seen (see the census below).
+  on(WebcastEvent.IM_DELETE, d => { const m = (d.deleteMsgIdsList || []).map(String).slice(0, 50), u = (d.deleteUserIdsList || []).map(String).slice(0, 50); if ((m.length || u.length) && FEAT.can('moderation')) send({ type: 'mod', kind: 'delete', msgIds: m, userIds: u, by: null }) })
+  on(WebcastEvent.ROOM_PIN, d => { if (!FEAT.can('moderation')) return; const cm = d.chatMessage; send({ type: 'mod', kind: cm ? 'pin' : 'pinchange', by: d.operator ? who(d.operator) : null, target: cm?.user ? who(cm.user) : null, text: String(cm?.comment || cm?.content || '').slice(0, 200), action: Number(d.action ?? 0) }) })
+  on(WebcastEvent.CONTROL_MESSAGE, d => { const pi = d.punishInfo; if (pi && (pi.punishType || pi.punishReason) && FEAT.can('moderation')) send({ type: 'mod', kind: 'tiktok', by: null, target: null,   /* a platform notice: the payload names no one, so the actor stays Unknown */ reason: String(pi.showReason || pi.punishReason || pi.punishType || '').slice(0, 160), duration: Number(pi.duration || 0) || 0 }) })
+  // Census: how many of each kind of message TikTok sent this session, with the action number and whether an operator
+  // was attached. Counts only, never names or text. It is how a real LIVE shows what moderation data exists.
+  try { c.on(WebcastEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
   let meId = ''; const giftIds = new Set()
   const mine = id => !!meId && id === meId
@@ -407,16 +725,23 @@ function startLive() {
     const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
     const opp = isOpponentGift(d, meId, anchorsSeen)
     if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
-    const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: g.giftName ?? g.name ?? 'gift', coinsEach: each, image: g.icon?.url?.[0] ?? '' }
+    // the gift's picture: TikTok puts it in different places on different gifts and versions; the room's gift list is the backup
+    const gname = g.giftName ?? g.name ?? 'gift', pic = l => (Array.isArray(l?.url) ? l.url[0] : '') || (l?.urlList || l?.url_list || [])[0] || ''
+    const image = pic(g.giftImage) || pic(g.icon) || pic(g.image) || pic(g.previewImage) || (GIFTS.find(x => x.name.toLowerCase() === String(gname).toLowerCase()) || {}).img || ''
+    const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: gname, coinsEach: each, image }
     // a gift given to the opponent in a battle is not ours: no animation, no coins, no goal progress
     if (opp) { if (streaking && !d.repeatEnd) return; return send({ type: 'oppGift', ...base, count, coins: each * count }) }
     if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
     send({ type: 'gift', ...base, count, coins: each * count })
   })
-  on(WebcastEvent.LIKE, d => { const n = Number(d.likeCount ?? 0); likeTotal = Number(d.totalLikeCount ?? likeTotal + n); send({ type: 'like', user: who(d.user ?? d), count: n, total: likeTotal }) })
+  // likes go through the ledger (likes.mjs): repeats dropped, the room total never steps back, every message counted
+  on(WebcastEvent.LIKE, d => { const ev = LIKES.take(d, who); if (!ev) return; likeTotal = ev.total; send(ev) })
   // battle extras: power-up cards, battle tasks (like 2x and 3x windows) and boosts, for Overlay FX triggers
   const brief = d => { try { return JSON.stringify(d, (k, v) => typeof v === 'bigint' ? v.toString() : v).slice(0, 2500) } catch { return '' } }
-  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => send({ type: 'battleItem', text: brief(d) }))
+  // a power-up card (glove, critical strike, wave...) names the host it was used for. mine: true for this LIVE's side,
+  // false for the opponent's (so their glove never fires this streamer's animations), null when TikTok did not say
+  const cardAnchor = d => { try { for (const k of Object.keys(d || {})) if (/^use/.test(k) && d[k] && d[k].anchorId != null && String(d[k].anchorId) !== '0') return String(d[k].anchorId) } catch {} return '' }
+  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => { const anchor = cardAnchor(d); send({ type: 'battleItem', text: brief(d), anchor, mine: anchor && meId ? mine(anchor) : null }) })
   // battle missions: the offer (start), progress (update) and the result (settle). A bonus only happens when the settle message has a reward start time
   on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => {
     const ev = { type: 'battleTask', text: brief(d), battleId: String(d.battleId ?? '') }
@@ -460,7 +785,7 @@ function startLive() {
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
   on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
-  on(WebcastEvent.ROOM_USER, d => { const n = Number(d.viewerCount ?? d.totalUser ?? 0); if (n) send({ type: 'viewers', count: n }) })
+  on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}
@@ -468,8 +793,12 @@ function startLive() {
     Object.assign(anchorsSeen, anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }) }
-    else if (!results.length && Object.keys(anchors).length) send({ type: 'battleStart', battleId: id, anchors: Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })) })
+    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }); OPP.ended() }
+    else if (!results.length && Object.keys(anchors).length) {
+      const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
+      // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out
+      OPP.battle(list.map(a => ({ ...a, me: mine(a.userId) || (!!a.handle && a.handle.toLowerCase() === String(username || '').toLowerCase()) })))
+    }
   })
   // live battle points: each host's score and their top supporters
   on(WebcastEvent.LINK_MIC_ARMIES, d => {
@@ -483,19 +812,30 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { send({ type: 'streamEnd' }); setState('offline') ; retryT = setTimeout(startLive, 20000) })
-  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline'); retryT = setTimeout(startLive, 4000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live') ; retryT = setTimeout(startLive, 20000) })
+  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryT = setTimeout(startLive, 4000) })
   c.connect()
-    .then(st => { if (my === gen) loadGifts(c); return st })
-    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
+    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++
       const wait = Math.min(30, 5 * retry)
-      const msg = String(err?.message || err)
-      setState('offline', /room id|offline|not live|user_not_found/i.test(msg) ? 'not-live' : msg)
+      setState('offline', whyNot(err))
       retryT = setTimeout(startLive, wait * 1000)
     })
+}
+// Why there is no LIVE connection, in one word the app can explain honestly:
+//   not-live: TikTok says this account is not LIVE right now (the usual case: nothing is wrong)
+//   network:  this computer could not reach TikTok at all
+//   limited:  TikTok's connection service asked us to slow down
+//   anything else: TikTok refused or answered oddly, and the reason is not known
+function whyNot(err) {
+  const name = String(err?.name || '') + ' ' + String(err?.constructor?.name || ''), msg = String(err?.message || err || '')
+  if (/UserOffline/i.test(name) || /isn.?t online|not online|offline|not live|room ?id|user_not_found|live has ended/i.test(msg)) return 'not-live'
+  if (/SignatureRateLimit|rate ?limit|too many/i.test(name + ' ' + msg)) return 'limited'
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|fetch failed|socket hang up|network/i.test(msg)) return 'network'
+  return msg.slice(0, 200) || 'unknown'
 }
 // TikTok can go quiet without saying so: reconnect if nothing arrives for a while
 setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive() }, 5000)
@@ -503,22 +843,69 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 // ---------- test mode: pretend viewers are chatting ----------
 const FAKE = ['skypops', 'halo_queen', 'zay', 'cloudrider', 'milofan99', 'nova', 'kai', 'ava']
 const WORDS = ['A', 'E', 'I', 'O', 'U', 'R', 'S', 'T', 'N', 'L', 'lets gooo', 'W stream', 'cat', 'pizza', 'guitar', 'angel', 'rocket', 'is it a dog', 'hello!']
-function setTest(on) {
-  testOn = on; clearInterval(testT)
+let testLikes = 0
+// how busy the pretend LIVE is: events per tick and ticks per second. Everything is marked test: no real like total, win
+// record, session, recap, gift credit or paid voice ever counts it (Chat Voices reads pretend lines with the free voice).
+const LEVELS = {
+  quiet:  { ms: 2600, n: 1, gift: .03, big: .002, join: .05, like: .2, battle: false, burst: 0 },
+  normal: { ms: 1300, n: 1, gift: .06, big: .02, join: .08, like: .3, battle: false, burst: 0 },
+  busy:   { ms: 450, n: 1, gift: .1, big: .03, join: .12, like: .5, battle: true, burst: 0 },
+  viral:  { ms: 180, n: 2, gift: .14, big: .04, join: .2, like: .7, battle: true, burst: .01 },
+  stress: { ms: 60, n: 3, gift: .2, big: .05, join: .3, like: .9, battle: true, burst: .02 }
+}
+let testLevel = 'normal', testBattleT = null
+const LONG = ['ThisIsAVeryLongTikTokUsername_2026', '✨Princess Nessa 💖✨', 'official.dan.the.creator.real', '中文名字的观众', 'Big Yella 😩❤️']
+function fakeUser(i) {
+  const pool = testLevel === 'quiet' || testLevel === 'normal' ? FAKE : FAKE.concat(LONG), n = pool[(i ?? Math.random() * pool.length) | 0]
+  const k = Math.abs([...n].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7)), lvl = testLevel === 'quiet' || testLevel === 'normal' ? FAKE.indexOf(n) * 6 + 1 : 1 + k % 50
+  return { id: 'test_' + n, handle: n, name: n, avatar: '', lvl, fan: k % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }
+}
+function testTick() {
+  const L = LEVELS[testLevel] || LEVELS.normal
+  for (let i = 0; i < L.n; i++) {
+    const u = fakeUser(), t = WORDS[Math.random() * WORDS.length | 0], r = Math.random()
+    send({ type: 'chat', user: u, text: t, mid: 'test' + (++testMid), test: true })
+    if (Math.random() < L.join) send({ type: 'join', user: u, test: true })
+    if (r < L.gift) {
+      // a streak: taps as it builds, then one final gift with the total (the way TikTok sends real streaks)
+      const n = 1 + (Math.random() * (testLevel === 'quiet' ? 3 : 15) | 0)
+      if (n > 3 && testLevel !== 'quiet') for (let k = 1; k < n; k += 3) setTimeout(() => { if (testOn) send({ type: 'giftTap', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: k, image: '', test: true }) }, k * 120)
+      setTimeout(() => { if (testOn) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: n, coins: n, image: '', test: true }) }, n * 120)
+    } else if (r < L.gift + L.big) { const g = Math.random() < .5 ? ['Galaxy', 1000] : Math.random() < .7 ? ['Lion', 29999] : ['TikTok Universe', 44999]; send({ type: 'gift', user: u, gift: g[0], giftId: 0, coinsEach: g[1], count: 1, coins: g[1], image: '', test: true }) }
+    else if (r < L.gift + L.big + .04) send({ type: 'follow', user: u, test: true })
+    else if (r < L.gift + L.big + .06) send({ type: 'share', user: u, test: true })
+    if (Math.random() < .03) send({ type: 'viewers', count: { quiet: 20, normal: 120, busy: 900, viral: 12000, stress: 40000 }[testLevel] + (Math.random() * 60 | 0), test: true })
+    if (Math.random() < L.like) { const c = { quiet: 3, normal: 7, busy: 15, viral: 40, stress: 90 }[testLevel] || 7; testLikes += c; send({ type: 'like', user: u, count: c, total: likeTotal + testLikes, test: true }) }   // the real like total is never touched
+  }
+  // a sudden rush: a wave of chat and gifts at once
+  if (L.burst && Math.random() < L.burst) for (let k = 0; k < 30; k++) setTimeout(() => { if (!testOn) return; const u = fakeUser(); send({ type: 'chat', user: u, text: 'W', mid: 'test' + (++testMid), test: true }); if (k % 5 === 0) send({ type: 'gift', user: u, gift: 'Finger Heart', giftId: 5487, coinsEach: 5, count: 1, coins: 5, image: '', test: true }) }, k * 40)
+}
+// a pretend battle with an opponent, a 2x window and a result, on the busier levels (battle ids start with "test", so
+// Battle Tools never counts it in the win record)
+function testBattle() {
+  clearTimeout(testBattleT); if (!testOn || !(LEVELS[testLevel] || {}).battle) return
+  const id = 'test' + Date.now(), start = Date.now(), end = start + 90000; let us = 0, them = 0
+  const hosts = () => [{ userId: 'test_me', handle: username || 'you', name: username || 'You', score: us, me: true, top: [] }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', score: them, top: [] }]
+  send({ type: 'battleStart', battleId: id, anchors: [{ userId: 'test_me', nickname: username || 'You' }, { userId: 'test_opp', nickname: 'opponent.test' }], test: true })
+  const tick = () => {
+    if (!testOn) return
+    us += Math.random() * 400 | 0; them += Math.random() * 420 | 0
+    send({ type: 'battleScore', battleId: id, hosts: hosts(), start, end, now: Date.now(), test: true })
+    const o = fakeUser(); if (Math.random() < .5) send({ type: 'oppChat', room: 'opponent.test', user: o, text: 'push!', test: true })
+    if (Math.random() < .2) send({ type: 'oppEv', kind: 'gift', room: 'opponent.test', at: Date.now(), user: o, gift: 'Rose', coins: 5, test: true })
+    if (Date.now() - start > 30000 && Date.now() - start < 33000) send({ type: 'battleTask', kind: 'buff', multi: 2, shown: 2, result: 0, battleId: id, test: true })
+    if (Date.now() < end) testBattleT = setTimeout(tick, 2000)
+    else { send({ type: 'battleEnd', battleId: id, test: true, results: [{ userId: 'test_me', handle: username || 'you', name: username || 'You', result: us >= them ? 'win' : 'lose', score: us }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', result: us >= them ? 'lose' : 'win', score: them }] }); testBattleT = setTimeout(testBattle, 20000) }
+  }
+  tick()
+}
+function setTest(on, level) {
+  if (level && LEVELS[level]) testLevel = level
+  testOn = on; clearInterval(testT); clearTimeout(testBattleT); testLikes = 0
   if (!on) { say('   Test mode off.'); return }
-  say('   Test mode on: pretend viewers are chatting.')
-  testT = setInterval(() => {
-    const n = FAKE[Math.random() * FAKE.length | 0], t = WORDS[Math.random() * WORDS.length | 0]
-    const u = { id: n, handle: n, name: n, avatar: '', lvl: FAKE.indexOf(n) * 6 + 1, fan: FAKE.indexOf(n) % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }, r = Math.random()
-    send({ type: 'chat', user: u, text: t, test: true })
-    if (Math.random() < .08) send({ type: 'join', user: u, test: true })
-    if (r < .06) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: 5, coins: 5, image: '', test: true })
-    else if (r < .08) send({ type: 'gift', user: u, gift: 'Galaxy', giftId: 0, coinsEach: 1000, count: 1, coins: 1000, image: '', test: true })
-    else if (r < .12) send({ type: 'follow', user: u, test: true })
-    else if (r < .14) send({ type: 'share', user: u, test: true })
-    if (Math.random() < .03) send({ type: 'viewers', count: 120 + (Math.random() * 60 | 0), test: true })
-    if (Math.random() < .3) { likeTotal += 7; send({ type: 'like', user: u, count: 7, total: likeTotal, test: true }) }
-  }, 1300)
+  say('   Test mode on (' + testLevel + '): pretend viewers are chatting.')
+  testT = setInterval(testTick, (LEVELS[testLevel] || LEVELS.normal).ms)
+  if ((LEVELS[testLevel] || {}).battle) testBattleT = setTimeout(testBattle, 3000)
 }
 
 let tries = 0
@@ -529,7 +916,7 @@ async function busy() {
     // an older Bridge is still running: turn it off and take its place, so only one is ever running
     say(`   Replacing the older Bridge (${mine.version || 'old version'}) that was still running...`)
     try { await fetch(`http://127.0.0.1:${PORT}/api/quit`, { method: 'POST' }) } catch {}
-    setTimeout(() => server.listen(PORT), 1500); return
+    setTimeout(() => server.listen(PORT, '127.0.0.1'), 1500); return
   }
   if (mine) {
     say('\n   LiveLobbi Bridge is already open on this computer.')
@@ -556,48 +943,12 @@ server.on('listening', () => {
   if (!DESK) banner()
   if (!DESK && !process.env.LL_NO_OPEN) openBrowser()
   DESK && DESK.ready(PORT)
+  listenAll()
   startLive()
 })
-server.listen(PORT)
+server.listen(PORT, '127.0.0.1')
 
 // ---------- the setup page (shown in the browser) ----------
-const FLOAT_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LiveLobbi</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800&display=swap" rel="stylesheet">
-<style>
-html,body{margin:0;background:transparent;overflow:hidden;font-family:Inter,system-ui,sans-serif;user-select:none}
-.bar{position:fixed;inset:4px;border-radius:26px;background:linear-gradient(180deg,rgba(40,26,78,.96),rgba(16,10,34,.96));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0}
-.grip{-webkit-app-region:drag;width:100%;display:flex;flex-direction:column;align-items:center;gap:6px;padding-bottom:4px;cursor:grab}
-.grip img{width:34px;height:34px;border-radius:9px}
-.dot{width:9px;height:9px;border-radius:50%;background:#ff5a6e;box-shadow:0 0 8px #ff5a6e}.dot.live{background:#3ee98a;box-shadow:0 0 8px #3ee98a}.dot.wait{background:#ffd36b;box-shadow:0 0 8px #ffd36b}
-button{-webkit-app-region:no-drag;width:64px;border:0;border-radius:16px;padding:8px 0 6px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font:800 10px Inter,system-ui,sans-serif;letter-spacing:.01em}
-button:hover{background:rgba(255,255,255,.16)}
-button img{width:30px;height:30px;object-fit:contain}
-button.gold{background:linear-gradient(180deg,#ffe39a,#e7a93a);color:#2a1800}
-button.on{box-shadow:inset 0 0 0 2px #3ee98a}
-button[hidden]{display:none}
-</style></head><body><div class="bar">
-<div class="grip" title="Drag to move"><img src="/ui/mark.webp" alt=""><i class="dot" id="dot"></i></div>
-<button class="gold" id="cc" title="Control Center"><img src="/ui/i_pad.webp" alt="">Controls</button>
-<button id="test" title="Try a test"><img src="/ui/e_sparkle.webp" alt=""><span>Test</span></button>
-<button id="lv" title="LobbiView" hidden><img src="/ui/eye.webp" alt="">LobbiView</button>
-<button id="games" title="Your games"><img src="/ui/e_laptop.webp" alt="">Games</button>
-<button id="upd" title="A new Bridge is out" hidden><img src="/ui/e_download.webp" alt="">Update</button>
-<button id="full" title="Back to the full Bridge window"><img src="/ui/e_desktop.webp" alt="">Full</button>
-</div><script>
-const $=s=>document.querySelector(s),post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).catch(()=>{})
-let S={}
-async function poll(){try{S=await (await fetch('/api/state',{cache:'no-store'})).json()}catch{return}
-  $('#dot').className='dot'+(S.state==='live'?' live':S.state==='connecting'?' wait':'');$('#dot').title=S.state==='live'?'LIVE and connected':'Not LIVE right now'
-  $('#test').classList.toggle('on',!!S.test);$('#test span').textContent=S.test?'Stop':'Test'
-  $('#lv').hidden=!(S.fxDev&&S.username);const u=S.desk&&S.desk.update;$('#upd').hidden=!(u&&(u.state==='ready'||u.state==='manual'))}
-$('#cc').onclick=()=>post('/api/open',{url:'control'})
-$('#test').onclick=async()=>{await post('/api/test');poll()}
-$('#games').onclick=()=>post('/api/open',{url:'https://livelobbi.com/app/'})
-$('#lv').onclick=()=>post('/api/open',{url:'lobbiview'})
-$('#upd').onclick=()=>S.desk&&S.desk.update.state==='manual'?post('/api/open',{url:'update'}):post('/api/install')
-$('#full').onclick=()=>post('/api/float',{on:false})
-poll();setInterval(poll,3000)
-</script></body></html>`
 const PAGE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LiveLobbi Bridge</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Fredoka:wght@600;700&display=swap">
@@ -666,11 +1017,13 @@ label.f{font-size:13px;color:#ddd6f5}
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
   <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="lvb" style="margin-top:10px" hidden><img src="/ui/eye.webp" alt=""><span>LobbiView</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
-  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
+  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>
     <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo">Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
+    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo">Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
+    <div class="acc" id="lanOut" hidden></div>
     <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
 </div>
@@ -681,12 +1034,13 @@ if(/Mac/.test(navigator.platform)&&/LiveLobbiBridge/.test(navigator.userAgent))d
 const $=s=>document.querySelector(s)
 const IC={live:'/ui/i_link.webp',wait:'/ui/e_laptop.webp',test:'/ui/e_sparkle.webp',off:'/ui/e_desktop.webp'}
 let editing=false,S={}
+let S0={}
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})}).catch(()=>{})
 function set(cls,ic,pill,title,desc){$('#pill').className='pill '+cls;$('#sIc').src=IC[ic];$('#stxt').textContent=pill;$('#title').textContent=title;$('#desc').textContent=desc}
 async function poll(){
   try{
     const s=S=await (await fetch('/api/state',{cache:'no-store'})).json()
-    $('#ver').textContent='Version '+s.version;try{paintAcc()}catch{}
+    $('#ver').textContent='Version '+s.version+(s.build?' · '+s.build:'');try{paintAcc()}catch{}
     const d=s.desk
     $('#sets').hidden=!d
     if(d){
@@ -699,21 +1053,26 @@ async function poll(){
       $('#updInfo').textContent=u.state==='checking'?'Checking...':u.state==='none'?'You have the latest version':u.state==='error'?('Could not check right now'+(u.error?': '+u.error:'')):'Checks by itself'
     }else if(s.update){$('#upd').hidden=false;$('#updT').textContent='New Bridge '+s.update+' is out';$('#updS').textContent='Download it, then quit this one and open the new one.';$('#updB').textContent='Download'}
     else $('#upd').hidden=true
-    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk;$('#lvb').hidden=!(s.desk&&s.fxDev&&s.username)
+    $('#ccb').hidden=!s.desk;$('#fltb').hidden=!s.desk;$('#lvb').hidden=!(s.desk&&s.features&&s.features.lobbiview&&s.username)
     $('#cloud').textContent=s.cloud?'Cloud room on':'Cloud room connecting'
     if(editing)return
     if(!s.username){$('#s1').hidden=false;$('#s2').hidden=true;return}
     $('#s1').hidden=true;$('#s2').hidden=false;$('#who').textContent='@'+s.username;if(s.avatar){if($('#avl').dataset.src!==s.avatar){$('#avl').dataset.src=s.avatar;$('#avl').innerHTML='<img src="'+s.avatar.replace(/"/g,'')+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">'}}else if(!$('#avl').querySelector('img'))$('#avl').textContent=s.username.charAt(0).toUpperCase()
     const live=s.state==='live'
-    $('#test span').textContent=s.test?'Stop the test':'Try a test'
+    S0=s;$('#test span').textContent=s.test?'Stop the test':'Try a test';$('#test').classList.toggle('stop',!!s.test);if(s.testLevel&&document.activeElement!==$('#tlv'))$('#tlv').value=s.testLevel
     if(live)set('green','live','Live','You’re connected','Chat from @'+s.username+' is flowing to your games. You can close this window, the Bridge keeps running.')
-    else if(s.test)set('purple','test','Test mode','Test mode is on','Pretend viewers are chatting. Open a game and watch it react.')
-    else if(s.error&&s.error!=='not-live')set('red','off','Trouble connecting','Retrying by itself','TikTok did not answer. Check your internet. It keeps trying every few seconds.')
-    else set('yellow','wait','Waiting for your LIVE','Almost there','Go LIVE on TikTok. This turns green by itself when your chat connects.')
+    else if(s.test)set('purple','test','Test mode','Test mode is on: '+({quiet:'quiet',normal:'normal',busy:'busy',viral:'viral',stress:'stress test'}[s.testLevel]||'normal'),'Pretend viewers are chatting'+(['busy','viral','stress'].includes(s.testLevel)?', gifting and battling':'')+'. Nothing counts toward your real LIVE. Press Stop the test to end it.')
+    else if(s.error==='reconnecting')set('yellow','wait','Reconnecting','Getting your chat back','Your LIVE connection dropped for a moment. It reconnects by itself, nothing to do.')
+    else if(s.state==='connecting'&&!s.error)set('yellow','wait','Connecting','Connecting to your LIVE','Finding your LIVE on TikTok. This takes a few seconds.')
+    else if(!s.error||s.error==='not-live')set('yellow','wait','Waiting for your LIVE','Almost there','Go LIVE on TikTok. This turns green by itself when your chat connects.')
+    else if(s.error==='network')set('red','off','No internet','Can’t reach TikTok','This computer could not reach TikTok. Check its internet. It keeps trying every few seconds.')
+    else if(s.error==='limited')set('yellow','wait','Not connected yet','TikTok asked us to wait','Too many tries in a short time. It tries again by itself in a moment.')
+    else set('yellow','wait','Not connected yet','Can’t tell why yet','If you are LIVE, TikTok has not let the Bridge in yet and it keeps trying. If you are not LIVE, this is normal.')
   }catch(e){}
 }
 $('#f').onsubmit=async e=>{e.preventDefault();editing=false;await post('/api/user',{username:$('#u').value});poll()}
-$('#test').onclick=async()=>{await post('/api/test');poll()}
+$('#test').onclick=async()=>{await post('/api/test',S0.test?{on:false}:{level:$('#tlv').value});poll()}
+$('#tlv').onchange=async()=>{if(S0.test){await post('/api/test',{level:$('#tlv').value});poll()}}
 $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/'}):window.open('https://livelobbi.com/app/','_blank')
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
@@ -726,6 +1085,9 @@ $('#check').onclick=async()=>{$('#updInfo').textContent='Checking...';await post
 // linking this computer to a LiveLobbi account (a one-time code from the dashboard)
 let accOpen=false
 $('#accB').onclick=async()=>{const a=S.account||{};if(a.linked){if($('#accB').dataset.arm){delete $('#accB').dataset.arm;await post('/api/account/unlink');poll();return}$('#accB').dataset.arm=1;$('#accB').textContent='Tap again to unlink';setTimeout(()=>{delete $('#accB').dataset.arm;paintAcc()},2500);return}accOpen=!accOpen;$('#accF').hidden=!accOpen;if(accOpen)$('#accC').focus()}
+async function paintLan(){try{const r=await (await fetch('/api/lan')).json();if(!r.ok){$('#lanRow').hidden=true;return}$('#lanInfo').textContent=r.on?'On. Other computers need the private link you were shown.':'Off. Only this computer can use the Bridge.';$('#lanB').textContent=r.on?'Turn off':'Turn on';$('#lanB').dataset.on=r.on?1:''}catch{}}
+$('#lanB').onclick=async()=>{const on=!$('#lanB').dataset.on;const r=await (await fetch('/api/lan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})})).json();const o=$('#lanOut');o.hidden=!(r.on&&r.links&&r.links.length);o.textContent='';if(r.on){const t=document.createElement('span');t.textContent=r.links.length?'Open this link on the other computer. It is shown only this once; turn this off and on again to get a new one (the old one stops working).':'No network found on this computer.';o.appendChild(t);for(const l of r.links||[]){const b=document.createElement('b');b.style.cssText='user-select:all;word-break:break-all;display:block;margin-top:6px';b.textContent=l;o.appendChild(b)}}paintLan()}
+paintLan()
 $('#accF').onsubmit=async e=>{e.preventDefault();$('#accErr').textContent='';$('#accGo').disabled=true;$('#accGo').textContent='Linking...'
   try{const r=await (await fetch('/api/account/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('#accC').value})})).json();if(r.ok){accOpen=false;$('#accF').hidden=true;$('#accC').value=''}else $('#accErr').textContent=r.message||'That code did not work'}catch{$('#accErr').textContent='Could not reach LiveLobbi. Check your internet.'}
   $('#accGo').disabled=false;$('#accGo').textContent='Link this computer';poll()}
@@ -798,7 +1160,7 @@ let GAMES=[['hangon','Hang On!','chat','Word game'],['trivia','Trivia Rush','cha
  ['tug','Tug of War','team','Team battle'],['wheel','Spin the Wheel','team','Giveaway'],['dice','Coin and Dice','team','Pick a winner'],['feud','Chat Feud','team','Team survey game'],
  ['battle','Battle Tools','battle','Battle overlay'],['scoreboard','Battle Scoreboard','battle','Scoreboard'],
  ['overlays','Stream Overlays','ov','Overlay pack'],['sounds','Gift Sounds','ov','Sound alerts']].map(([id,name,cat,type])=>({id,name,cat,type}))
-let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true}]
+let TOOLS=[{id:'fx',name:'Overlay FX',type:'Your animations',ctl:'/studio',src:SITE+'/play/fx/?u={u}',thumb:'/ui/e_sparkle.webp',dev:true},{id:'arcade',name:'LobbiArcade',type:'Gift games',ctl:SITE+'/arcade/?u={u}',src:SITE+'/arcade/live/?u={u}',thumb:SITE+'/arcade/uphill/cover.webp?v=2',dev:true,feat:'arcade'}]
 async function loadList(){try{const j=await (await fetch('/assets/games.json',{cache:'no-store'})).json();if(Array.isArray(j.games)&&j.games.length){GAMES=j.games;if(Array.isArray(j.cats))CATS=j.cats;if(Array.isArray(j.tools))TOOLS=j.tools;list();if(!cur)home()}}catch{}}
 let S={username:'',fxDev:false},cur='',pins=[],recent=[]
 try{pins=JSON.parse(localStorage.getItem('llcc.pins'))||[];recent=JSON.parse(localStorage.getItem('llcc.recent'))||[]}catch{}
@@ -809,7 +1171,7 @@ const thumb=g=>g.thumb||SITE+'/assets/thumbs/'+g.id+'/onyx.webp?v=7'
 function all(){
   const fill=s=>String(s||'').split('{u}').join(u())
   const L=GAMES.map(g=>Object.assign({},g,{ctl:g.ctl?fill(g.ctl):SITE+'/play/'+g.id+'/control.html?u='+u(),src:g.src?fill(g.src):SITE+'/play/'+g.id+'/?u='+u()}))
-  for(const t of TOOLS)if(!t.dev||S.fxDev)L.push(Object.assign({},t,{cat:'dev',ctl:fill(t.ctl),src:fill(t.src)}))
+  for(const t of TOOLS)if(!t.dev||(S.features&&S.features[t.feat||'fx']))L.push(Object.assign({},t,{cat:'dev',ctl:fill(t.ctl),src:fill(t.src)}))
   return L
 }
 const byId=id=>all().find(g=>g.id===id)
@@ -858,7 +1220,7 @@ $('#web').onclick=()=>{const g=byId(cur);if(g)window.open(g.ctl.startsWith('http
 addEventListener('keydown',e=>{const m=e.metaKey||e.ctrlKey;if(!m)return
   if(e.key==='k'){e.preventDefault();$('#q').focus();$('#q').select()}
   if(/^[1-9]$/.test(e.key)){const id=pins[+e.key-1];if(id){e.preventDefault();open(id)}}})
-async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-store'})).json();const first=!S.username&&s.username,devCh=s.fxDev!==S.fxDev;S=s
+async function poll(){try{const s=await (await fetch('/api/state',{cache:'no-store'})).json();const first=!S.username&&s.username,devCh=JSON.stringify(s.features||{})!==JSON.stringify(S.features||{});S=s
   const c=$('#conn');c.className=s.state==='live'?'live':s.test?'wait':'';$('#connT').textContent=s.state==='live'?'Live':s.test?'Test':s.username?'Waiting':'Not set up'
   if(first||devCh){let last='';try{last=localStorage.getItem('llcc.cur')||''}catch{};const want=(location.hash.slice(1)||last);open(byId(want)?want:'')}}catch{}}
 addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(byId(id))open(id)})

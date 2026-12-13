@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><script>
+const { ipcRenderer } = require('electron')
+;(async () => {
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true })
+    const vt = s.getVideoTracks()[0], st = vt.getSettings()
+    const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus'].find(m => MediaRecorder.isTypeSupported(m))
+    const r = new MediaRecorder(s, { mimeType: mime, videoBitsPerSecond: 4e6 })
+    r.ondataavailable = async e => ipcRenderer.send('chunk', new Uint8Array(await e.data.arrayBuffer()))
+    r.onstop = () => setTimeout(() => ipcRenderer.send('done', { mime, w: st.width, h: st.height, fps: st.frameRate, audio: s.getAudioTracks().length }), 300)
+    r.start(1000); setTimeout(() => r.stop(), 20000)
+  } catch (e) { ipcRenderer.send('done', { err: String(e) }) }
+})()
+</script>

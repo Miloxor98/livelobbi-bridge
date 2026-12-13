@@ -1,0 +1,35 @@
+// The shared action system: every input runs the same action once, cooldowns and duplicate keys hold, sensitive actions
+// never run from voice or a link, and there is a history for troubleshooting.
+import { makeActions } from '../actions.mjs'
+import { tally } from './tally.mjs'
+const T = tally('actions'), ok = T.ok
+let t = 1000; const sent = [], A = makeActions({ send: e => sent.push(e), now: () => t })
+let n = 0; A.register('es.flash', { name: 'Flash', group: 'Essentials', cooldown: 1500 }, () => { n++ })
+A.register('data.reset', { name: 'Reset everything', sensitive: true }, () => { n += 100 })
+ok(A.run('es.flash', { text: 'x2' }, { src: 'voice' }).ok && n === 1, 'a voice command runs the action')
+ok(A.run('es.flash', { text: 'x2' }, { src: 'hotkey' }).why === 'cooldown' && n === 1, 'the same action again inside its cooldown does not repeat (a partial phrase heard twice)')
+t += 2000; ok(A.run('es.flash', { text: 'x2' }, { src: 'deck', key: 'k1' }).ok && A.run('es.flash', { text: 'x3' }, { src: 'deck', key: 'k1' }).why === 'duplicate', 'one request arriving twice (two overlays, two copies) runs once')
+ok(A.run('data.reset', {}, { src: 'voice' }).ok === false && A.run('data.reset', {}, { src: 'deck' }).ok === false && n === 2, 'sensitive actions never run from voice or a Stream Deck link')
+ok(A.run('data.reset', {}, { src: 'button' }).ok && n === 102, 'only from a button in the app')
+ok(A.run('nope').why === 'unknown action', 'unknown actions are refused')
+ok(A.history().length >= 6 && A.history()[0].id === 'nope', 'every attempt is in the history, newest first')
+ok(sent.filter(e => e.type === 'llaction').length === 3, 'pages are told what ran')
+ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says which ones are sensitive')
+// each tool's main press, as a shared action
+{
+  const { MAIN, registerMain } = await import('../actions.mjs'), fs = await import('fs')
+  let t2 = 5000; const out = [], B2 = makeActions({ send: e => out.push(e), now: () => t2 }), ids = registerMain(B2, e => out.push(e))
+  ok(ids.length === 43 && ids.length === Object.keys(MAIN).length && ['minority', 'capfact', 'dares', 'dontmove', 'passbomb', 'king'].every(k => ids.includes('tool.' + k)) && ids.every(id => B2.has(id)) && B2.list().filter(a => a.group === 'Games and tools').length === 43, 'every tool\'s main press is registered as a shared action (' + ids.length + ')')
+  let r = B2.run('tool.trivia', {}, { src: 'voice' }); ok(r.ok && JSON.stringify(out[0]) === JSON.stringify({ type: 'tq', cmd: 'next' }) && out[1].type === 'llaction' && out[1].id === 'tool.trivia', 'tool.trivia sends the overlay the same message its control page sends: ' + JSON.stringify(out[0]))
+  r = B2.run('tool.trivia', {}, { src: 'deck' }); ok(!r.ok && r.why === 'cooldown' && out.length === 2, 'pressed twice at once: one question is skipped, not two')
+  t2 += 1300; ok(B2.run('tool.trivia', {}, { src: 'hotkey' }).ok && out.filter(e => e.type === 'tq').length === 2, 'after the short wait it runs again')
+  const bad = Object.entries(MAIN).filter(([id, [type, cmd, name]]) => { out.length = 0; t2 += 2000; const x = B2.run('tool.' + id, {}, { src: 'button' }); return !(x.ok && out[0].type === type && out[0].cmd === cmd && name.length > 3 && !/[—–]/.test(name)) })
+  ok(!bad.length, 'each of them sends its own tool\'s message and has a plain name' + (bad.length ? ': ' + bad.map(b => b[0]).join(', ') : ''))
+  ok(!B2.list().some(a => a.id.startsWith('tool.') && a.sensitive), 'none of them is a sensitive action, so voice and Stream Deck may run them')
+  // the site's list (assets/ctl.js, LLV2.MAIN) must say the same, where that file has it
+  const site = (process.env.LL_SITE_REPO || '').replace(/\/?$/, '/'), f = site + 'assets/ctl.js', src = site.length > 1 && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''
+  const m = /LLV2\.MAIN = \{([\s\S]*?)\n\}/.exec(src)
+  if (!m) console.log('  skipped: comparing with the site\'s LLV2.MAIN (this site folder does not have it yet; it is on the control pages branch)')
+  else { const theirs = {}; for (const x of m[1].matchAll(/(\w+): \['([^']+)', '([^']+)', '([^']+)'\]/g)) theirs[x[1]] = [x[2], x[3], x[4]]; ok(JSON.stringify(theirs) === JSON.stringify(MAIN), 'the Bridge\'s list and the site\'s LLV2.MAIN are the same') }
+}
+T.done(); process.exit(T.fail ? 1 : 0)

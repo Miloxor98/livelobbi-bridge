@@ -1,0 +1,17 @@
+#!/bin/sh
+# LiveLobbi commit check (both repos). Installed by `ll setup` (git config core.hooksPath .githooks).
+# 1. no work is committed on main  2. nothing secret is committed  3. the site stamps its build number
+branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || git rev-parse --abbrev-ref HEAD 2>/dev/null)
+if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+  echo "Commit refused: you are on $branch. Work happens on review branches (qa/...); main changes only through a pull request the founder approves." >&2
+  exit 1
+fi
+root=$(git rev-parse --show-toplevel)
+scan="$root/scripts/ll/secret-scan.mjs"
+[ -f "$scan" ] || scan="$root/.githooks/secret-scan.mjs"
+node "$scan" || exit 1
+if [ -f "$root/assets/build.txt" ]; then
+  # every site commit stamps assets/build.txt, so open stream sources can tell a new version went live and refresh
+  date +%s > "$root/assets/build.txt" && git add "$root/assets/build.txt"
+fi
+exit 0
