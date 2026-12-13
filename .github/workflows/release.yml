@@ -39,7 +39,7 @@ jobs:
         run: |
           if [ -z "$CSC_LINK" ]; then
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-            npx electron-builder --mac --publish always -c.mac.identity=- -c.mac.notarize=false
+            bash scripts/mac-adhoc.sh always
           else
             npx electron-builder --mac --publish always -c.mac.notarize=true
           fi

@@ -30,7 +30,7 @@ jobs:
         run: npm install --no-save --force sherpa-onnx-darwin-arm64@2.0.3 sherpa-onnx-darwin-x64@2.0.3
       - name: Build Mac (ad-hoc signed, never published)
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac --publish never -c.mac.identity=- -c.mac.notarize=false
+        run: bash scripts/mac-adhoc.sh never
       - name: Build Windows (unsigned, never published)
         if: runner.os == 'Windows'
         run: npx electron-builder --win --publish never

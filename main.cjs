@@ -58,9 +58,7 @@ function openControl(tab) {
   // the mic (LobbiArcade noise): on a Mac, ask macOS once through the app itself so the answer sticks
   studio.webContents.session.setPermissionRequestHandler((wc, perm, cb, details) => {
     if (perm === 'media' && process.platform === 'darwin' && (!details || !details.mediaTypes || details.mediaTypes.includes('audio'))) {
-      const st = systemPreferences.getMediaAccessStatus('microphone')
-      if (st === 'granted') return cb(true)
-      return systemPreferences.askForMediaAccess('microphone').then(ok => cb(!!ok)).catch(() => cb(false))
+      return micOK().then(ok => cb(!!ok))
     }
     cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm))
   })
@@ -178,6 +176,17 @@ function setLogin(on) { try { app.setLoginItemSettings({ openAtLogin: !!on, open
 // Macs only let an app replace itself once it's signed with an Apple Developer ID. Until then the Mac Bridge
 // checks GitHub itself and offers the new .dmg as a one-tap download.
 const MAC_SIGNED = !!require('./package.json').macSigned
+// The microphone: macOS is asked at most once while the Bridge runs. Every later request (LobbiVoice reconnecting, a game
+// page asking again) gets the same answer instead of a new popup. Already allowed or refused in System Settings: no popup.
+let micAsk = null
+function micOK() {
+  if (process.platform !== 'darwin') return Promise.resolve(true)
+  let st = ''; try { st = systemPreferences.getMediaAccessStatus('microphone') } catch {}
+  if (st === 'granted') return Promise.resolve(true)
+  if (st === 'denied' || st === 'restricted') return Promise.resolve(false)
+  if (!micAsk) micAsk = systemPreferences.askForMediaAccess('microphone').then(ok => !!ok).catch(() => false)
+  return micAsk
+}
 const secureOK = () => { try { return (process.platform !== 'darwin' || MAC_SIGNED) && safeStorage.isEncryptionAvailable() } catch { return false } }
 const newer = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return false }
 async function checkMac() {
@@ -326,8 +335,7 @@ app.whenReady().then(async () => {
       ses.setPermissionRequestHandler((wc, perm, cb, details) => {
         if (perm !== 'media' || !mine(wc) || (details && details.mediaTypes && details.mediaTypes.includes('video'))) return cb(false)
         if (process.platform !== 'darwin') return cb(true)
-        if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return cb(true)
-        systemPreferences.askForMediaAccess('microphone').then(ok => cb(!!ok)).catch(() => cb(false))
+        micOK().then(ok => cb(!!ok))
       })
       ses.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && mine(wc))
       ear = new BrowserWindow({ show: false, width: 320, height: 200, webPreferences: { session: ses, backgroundThrottling: false, contextIsolation: true, sandbox: true, nodeIntegration: false } })
