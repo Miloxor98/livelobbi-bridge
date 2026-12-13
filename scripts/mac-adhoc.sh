@@ -7,7 +7,7 @@
 set -euo pipefail
 PUBLISH="${1:-never}"
 rm -rf dist
-npx electron-builder --mac --dir -c.mac.identity=null -c.mac.notarize=false
+npx electron-builder --mac dir --universal -c.mac.identity=null -c.mac.notarize=false
 SRC=$(ls -d dist/mac-universal/*.app | head -1)
 [ -d "$SRC" ] || { echo "mac-adhoc: no app was built"; exit 1; }
 WORK=$(mktemp -d)
