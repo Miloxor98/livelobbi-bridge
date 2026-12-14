@@ -279,12 +279,12 @@ await asUser(B); await x.q(`update public.profiles set tiktok = 'bravo3' where i
   await x.admin.query(`set ll.confirm = 'remove security'`); await x.run(rb); await x.admin.query('reset ll.confirm')
   const arch = (await x.q(`select table_name t from information_schema.tables where table_schema = 'security_archive'`)).map(r => r.t)
   const cnt = async p => (await x.q(`select count(*)::int n from security_archive.${arch.find(a => a.startsWith(p))}`))[0].n
-  ok(await cnt('access_keys_') === keysBefore && (await x.q(`select to_regclass('public.access_keys') t`))[0].t === null, 'removal archives every private link first')
+  ok(await cnt('access_keys_') === keysBefore && (await x.q(`select count(*)::int n from public.access_keys`))[0].n === keysBefore && (await x.q(`select not has_table_privilege('authenticated', 'public.access_keys', 'select') and not has_table_privilege('anon', 'public.access_keys', 'select') v`))[0].v, 'removal archives every private link first and keeps them, closed (QA-117)')
   await asAnon(); ok(await x.rpc(x.user, 'has_premium', { handle: 'alpha' }) === true && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 0, 'after removal the old lookups answer again (even if the lockdown had been run) and the relay rules are gone')
   ok(usage === 0 || (await x.q(`select coalesce(sum(chars), 0)::int n from public.tts_usage t join public.profiles p on public.norm_handle(p.tiktok) = t.handle`))[0].n >= usage, 'voice usage counted per account is written back under the current @, so the month\'s count survives')
   await asUser(B); await x.q(`update public.profiles set relay = 'local' where id = $1`, [B], x.user); await x.q(`update public.profiles set is_admin = true where id = $1`, [B], x.user).catch(e => { if (e.code !== '42501') throw e })
   ok((await x.q(`select is_admin from public.profiles where id = $1`, [B]))[0].is_admin === false, 'the profile guard still works after removal')
   await x.run(SITE + 'supabase/migrations/2026-12-security.sql')
-  ok((await x.q(`select count(*)::int n from public.access_keys`))[0].n === 0 && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 2, 'and the security migration can be run again afterwards')
+  ok((await x.q(`select count(*)::int n from public.access_keys`))[0].n === keysBefore && (await x.q(`select count(*)::int n from pg_policies where schemaname = 'realtime'`))[0].n === 2, 'and the security migration can be run again afterwards, with the same private links (QA-117)')
 }
 const { fail } = T.done(); await x.close(); process.exit(fail ? 1 : 0)
