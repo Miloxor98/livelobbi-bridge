@@ -89,6 +89,19 @@ const done = code => { for (const d of dirs) { try { fs.rmSync(d, { recursive: t
   ok(live().length === 0 && calls === before, 'stopped: no channel left open and no token asked for afterwards')
 }
 
+// ---------- version check: a test build is never told to "update" to an older release ----------
+{
+  const SITE = (process.env.LL_SITE_REPO || fileURLToPath(new URL('../../ll-repo/', import.meta.url))).replace(/\/?$/, '/')
+  const srcs = [['core.mjs', new URL('../core.mjs', import.meta.url)], ['main.cjs', new URL('../main.cjs', import.meta.url)], ['site bridgecheck.js', SITE + 'assets/bridgecheck.js']]
+  const cases = [['3.4.2', '3.4.3-test.1', false], ['3.4.3', '3.4.3-test.1', true], ['3.4.3', '3.4.2', true], ['3.4.2', '3.4.2', false], ['3.4.2', '3.4.10', false], ['3.10.0', '3.9.9', true], ['3.4.2', '0', true], ['v3.5.0', '3.4.3-test.1', true]]
+  for (const [name, f] of srcs) {
+    let src = ''; try { src = fs.readFileSync(f, 'utf8') } catch {}
+    const line = (src.match(/const newer = \(a, b\) => .*/) || [''])[0]
+    let bad = ['not found']; try { const newer = new Function(line + '; return newer')(); bad = cases.filter(([a, b, want]) => newer(a, b) !== want).map(([a, b]) => a + ' vs ' + b) } catch {}
+    ok(!bad.length, `${name}: version check reads test builds (3.4.3-test.1 is newer than 3.4.2, older than 3.4.3)` + (bad.length ? ': wrong for ' + bad.join(', ') : ''))
+  }
+}
+
 // ---------- 3 and 4. the real Bridge with a stand-in TikTok ----------
 const PORT = 8787, B = 'http://127.0.0.1:' + PORT
 if (await fetch(B + '/api/state', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) { ok(false, 'port 8787 is free for this test (another Bridge is running)'); done() }

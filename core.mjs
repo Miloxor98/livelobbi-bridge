@@ -597,7 +597,9 @@ process.on('uncaughtException', e => {
 
 // ---------- updates: tell the streamer the moment a new Bridge is out ----------
 let latest = ''
-const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false } return false }
+// a test build (3.4.3-test.1) is newer than 3.4.2 and older than 3.4.3: the old reading turned '3-test' into 0, so a test build
+// was told to "update" to the older release (the site showed its update bar and popup over every page)
+const newer = (a, b) => { const p = v => String(v || 0).replace(/^v/, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0), x = p(a), y = p(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return !/-/.test(String(a)) && /-/.test(String(b)) }
 async function checkUpdate() {
   if (STAGING) return   // a staging Bridge asks production nothing, not even for the newest version
   try {
