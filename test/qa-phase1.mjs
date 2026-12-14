@@ -278,7 +278,7 @@ for (const where of ['extensions', 'public']) {
   const arch = await x.q(`select table_name t from information_schema.tables where table_schema = 'phase1_archive'`)
   const cnt = async p => (await x.q(`select count(*)::int n from phase1_archive.${arch.find(a => a.t.startsWith(p)).t}`))[0].n
   ok(await cnt('entitlements_') === n.ent && await cnt('app_events_') === n.ev, 'QA-007 full removal archives every row first')
-  ok((await x.q(`select to_regclass('public.entitlements') t`))[0].t === null && await prem() === false, 'QA-007 full removal leaves the pre-Phase-1 behaviour')
+  ok((await x.q(`select count(*)::int n from public.entitlements`))[0].n === n.ent && (await x.q(`select not has_table_privilege('authenticated', 'public.entitlements', 'select') and not has_table_privilege('anon', 'public.entitlements', 'select') v`))[0].v && await prem() === false, 'QA-007 full removal leaves the pre-Phase-1 behaviour and keeps every row, closed (QA-117)')
   await x.as(x.user, 'anon'); ok((await throws(x.q(`select * from phase1_archive.${arch[0].t}`, [], x.user)))?.code === '42501', 'QA-007 the archive is private')
   await x.close()
 }
