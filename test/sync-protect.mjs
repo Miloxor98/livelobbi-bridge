@@ -289,6 +289,15 @@ ok(row.sc === 2 && /ZED/.test(GO(row.v)) && !/OLD/.test(GO(row.v)), 'the server 
 ok(B.sync.get('llsb_miloxor:data').schema === 2 && /ZED/.test(GO(B.sync.get('llsb_miloxor:data').v)) && B.sync.history('llsb_miloxor:data').some(h => /OLD/.test(GO(h.v))), 'the outdated computer takes the newer shape, and what it had typed is kept as a version')
 ok(B.cloud.status().waiting === 0, 'and it stops trying to send it')
 
+// QA-116: running the settings sync file again (how its edits reach a database that already has it) after 2026-12-hq-plus.sql
+// keeps settings sync on its feature stage instead of putting the older team-only rule back. hq-plus is played by its two
+// functions here; the whole chain is covered by the site's hqplus_sql and rollback_keep_sql suites.
+{ await x.q(`create or replace function public.ll_feature_open(p uuid, f text) returns boolean language sql stable as $$ select f = 'sync' $$`)
+  await x.q(`create or replace function public.ll_sync_allowed(p uuid) returns boolean language sql stable security definer set search_path = public, extensions, pg_temp as $$ select public.ll_feature_open(p, 'sync') $$`)
+  await x.run(SITE + 'supabase/migrations/2026-12-settings-sync.sql')
+  ok(/ll_feature_open/.test((await x.q(`select prosrc from pg_proc where oid = 'public.ll_sync_allowed(uuid)'::regprocedure`))[0].prosrc), 'running the settings sync file again after hq-plus keeps settings sync on its feature stage (QA-116)')
+  await x.q(`drop function public.ll_feature_open(uuid, text)`); await x.run(SITE + 'supabase/migrations/2026-12-settings-sync.sql')
+  ok(/founder/.test((await x.q(`select prosrc from pg_proc where oid = 'public.ll_sync_allowed(uuid)'::regprocedure`))[0].prosrc), 'without hq-plus the file sets the team-only rule, as before') }
 for (const c of [A, B, A2]) { try { c.sync.close() } catch {}; try { c.cloud.stop() } catch {} }
 for (const tr of tracks) try { tr.stop() } catch {}
 const { fail } = T.done(); try { await api.close?.() } catch {}; process.exit(fail ? 1 : 0)
