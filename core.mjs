@@ -100,7 +100,8 @@ const capFor = c => {
 }
 // Stages set from Headquarters (stages.mjs): asked at start and every minute; the built-in table when LiveLobbi has not answered.
 // Settings may only make these shorter.
-const STAGES = makeStages({ ask: () => TRACK ? TRACK.stages() : Promise.reject(new Error('off')),
+// The last answer is saved in this Bridge's own data folder (stages.json) so a feature LiveLobbi turned off stays off offline.
+const STAGES = makeStages({ ask: () => TRACK ? TRACK.stages() : Promise.reject(new Error('off')), file: path.join(HOME, 'stages.json'),
   every: Math.min(Number(process.env.LL_STAGE_EVERY) || 60000, 60000), keep: Math.min(Number(process.env.LL_STAGE_KEEP) || 600000, 600000) })
 const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES.of(f),
   isCore: f => teamFor(f, v => v.founder === true || (Array.isArray(v.early) && v.early.includes('dev'))),
