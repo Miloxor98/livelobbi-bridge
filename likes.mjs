@@ -13,7 +13,7 @@
 // makeLikeBundler(): the cloud relay's two-second bundles for overlays on other devices, without losing viewers
 import { likeOf } from './tkmap.mjs'
 
-export function makeLikeLedger({ now = () => Date.now(), keepSeen = 4000 } = {}) {
+export function makeLikeLedger({ now = () => Date.now(), keepSeen = 4000, keepViewers = 20000 } = {}) {
   let L = null, last = 0
   const seen = new Set(), seenQ = []
   const fresh = () => ({ since: now(), messages: 0, taps: 0, named: 0, unnamed: 0, unnamedMsgs: 0, dup: 0, back: 0, noTotal: 0, totalFirst: 0, totalLast: 0,
@@ -37,7 +37,11 @@ export function makeLikeLedger({ now = () => Date.now(), keepSeen = 4000 } = {})
     last = total; L.totalLast = total
     const p = who ? who(u ?? d) : { id: String(u?.userId ?? '') }
     L.messages++; L.taps += n; L.biggest = Math.max(L.biggest, n)
-    if (p && p.id) { L.named += n; const v = L.viewers.get(p.id) || { taps: 0, msgs: 0 }; v.taps += n; v.msgs++; L.viewers.set(p.id, v) }
+    if (p && p.id) { L.named += n; let v = L.viewers.get(p.id)
+      // the per-viewer table is for the top tappers on the diagnostic: in a very long, very busy LIVE it stops taking NEW
+      // viewers at keepViewers (their taps still count in the totals above), so it cannot grow without end
+      if (!v && L.viewers.size < keepViewers) L.viewers.set(p.id, v = { taps: 0, msgs: 0 }); else if (!v) L.viewersOver = (L.viewersOver || 0) + 1
+      if (v) { v.taps += n; v.msgs++ } }
     else { L.unnamed += n; L.unnamedMsgs++ }
     return { type: 'like', user: p, count: n, total }
   }
@@ -69,7 +73,7 @@ export function makeLikeBundler({ emit, ready = () => true, ms = 2000, maxBy = 5
     t = 0; if (!buf) return
     if (!ready()) { if (now() - buf.started > holdMs) { buf.lost = (buf.lost || 0) + buf.count; buf = null } else t = timers.set(flush, ms); return }
     const all = Object.values(buf.by).sort((a, b) => b.count - a.count), by = all.slice(0, maxBy), rest = all.slice(maxBy)
-    const others = (rest.length || buf.unnamed) ? { viewers: rest.length, count: rest.reduce((a, b) => a + b.count, 0) + buf.unnamed } : null
+    const others = (rest.length || buf.unnamed || buf.over) ? { viewers: rest.length + buf.over, count: rest.reduce((a, b) => a + b.count, 0) + buf.unnamed + buf.overTaps } : null
     // each part's count is its own taps, so adding the parts up gives the bundle's taps exactly; only the last part has the others
     const parts = []; let cur = [], size = 0
     for (const b of by) { const n = JSON.stringify(b).length + 1; if (cur.length && size + n > partChars) { parts.push(cur); cur = []; size = 0 } cur.push(b); size += n }
@@ -87,12 +91,17 @@ export function makeLikeBundler({ emit, ready = () => true, ms = 2000, maxBy = 5
   }
   function add(ev) {
     const at = Number(ev.time) || now()
-    if (!buf) buf = { count: 0, total: 0, by: {}, unnamed: 0, started: now(), t0: at, time: ev.time, test: !!ev.test }
+    if (!buf) buf = { count: 0, total: 0, by: {}, n: 0, unnamed: 0, over: 0, overTaps: 0, started: now(), t0: at, time: ev.time, test: !!ev.test }
     buf.total = Math.max(buf.total, Number(ev.total) || 0); buf.time = ev.time || buf.time
     const n = Math.floor(Number(ev.count) || 0); if (!(n > 0)) return   // a message with no taps adds nothing (its room total still counts)
     buf.count += n
     const u = ev.user || {}, k = String(u.id || u.handle || '')
-    if (k) {
+    // while the relay is down a bundle is held for up to holdMs, and in a very busy room that can be a great many viewers:
+    // past twice maxBy (only maxBy are ever named) a NEW viewer's taps go to `others` (its viewer count then counts each such
+    // message once, so it is an upper bound), and a held bundle cannot grow without end
+    if (k && !buf.by[k] && buf.n >= maxBy * 2) { buf.over++; buf.overTaps += n }
+    else if (k) {
+      if (!buf.by[k]) buf.n++
       const b = buf.by[k] || (buf.by[k] = { ...lean(u), count: 0, m: [] }), dt = Math.max(0, at - buf.t0)
       b.count += n
       if (b.m.length < MSGS) b.m.push([dt, n])
