@@ -24,6 +24,7 @@ import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
+import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
@@ -72,20 +73,20 @@ const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'),
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
 let teamSeen = null; const TEAM_GRACE = Math.min(Number(process.env.LL_TEAM_GRACE) || 15 * 60000, 15 * 60000)   // a setting may shorten it, never lengthen it
 const teamHas = (v, f) => v.founder === true || (Array.isArray(v.early) ? v.early : []).some(e => e === 'dev' || (!!f && e === f))
-const teamFor = f => {
+const teamFor = (f, has = teamHas) => {
   try {
     const a = ACCESS.v, fresh = !!(a && a.ok && !a.cached)
     if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
     // The experimental TikTok playback recording is stricter than everything else: it runs only on an answer the server
     // itself gave within the normal re-check time. A remembered answer never counts for it, not even for a minute, so if
     // LiveLobbi cannot be asked it is off at once (the re-check below asks early, so a healthy link never lapses).
-    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && teamHas(a, f)
+    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && has(a, f)
     // A fresh answer from the server decides, and a fresh "no" always wins. Only if LiveLobbi cannot be asked for a
     // moment (a network blip, or the server saying "slow down") does the last answer it gave during this run still count
     // for a short while, so a recording or listening session does not drop mid-LIVE. An answer kept on disk from an
     // earlier run never counts.
     const use = fresh ? a : (a && a.ok === false && !a.offline ? null : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null))
-    return !!use && teamHas(use, f)
+    return !!use && has(use, f)
   } catch { return false }
 }
 // Paid features: the capabilities in the same shared answer (caps.mjs). Like Premium on pages, a remembered answer counts while
@@ -97,7 +98,13 @@ const capFor = c => {
     return !!a && a.ok === true && capsOf(a).includes(c)
   } catch { return false }
 }
-const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor })
+// Stages set from Headquarters (stages.mjs): asked at start and every minute; the built-in table when LiveLobbi has not answered.
+// Settings may only make these shorter.
+const STAGES = makeStages({ ask: () => TRACK ? TRACK.stages() : Promise.reject(new Error('off')),
+  every: Math.min(Number(process.env.LL_STAGE_EVERY) || 60000, 60000), keep: Math.min(Number(process.env.LL_STAGE_KEEP) || 600000, 600000) })
+const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES.of(f),
+  isCore: f => teamFor(f, v => v.founder === true || (Array.isArray(v.early) && v.early.includes('dev'))),
+  isFounder: f => teamFor(f, v => v.founder === true), isBeta: f => teamFor(f, v => v.beta === true) })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
@@ -230,7 +237,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, testLevel, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), stages: STAGES.status(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, testLevel, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -450,6 +457,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 }
 try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
+STAGES.start()
 // Account-wide settings travel between the computers linked to this account, through that same link. Only while the
 // account may use settings sync; device-only things never leave (see cloudsync.mjs).
 if (TRACK) try { CLOUD = makeCloudSync({ HOME, sync: SYNC, track: TRACK, can: () => FEAT.can('sync'), every: Number(process.env.LL_CLOUD_EVERY) || 5 * 60000, quiet: Number(process.env.LL_CLOUD_QUIET) || 4000, gap: Number(process.env.LL_CLOUD_GAP) || 6000 }) } catch { CLOUD = null }

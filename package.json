@@ -61,6 +61,7 @@
       "moments.mjs",
       "obs-replay.mjs",
       "features.mjs",
+      "stages.mjs",
       "caps.mjs",
       "sync.mjs",
       "cloudsync.mjs",

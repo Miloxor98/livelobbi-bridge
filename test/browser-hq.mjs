@@ -45,7 +45,9 @@ await q(`insert into public.feedback_reports (kind, message, page, handle, profi
 await q(`insert into public.capability_grants (profile_id, plan_id, source, ends_at, granted_by, note) values ($1, 'plus', 'promo', now() + interval '30 days', $2, 'launch promo')`, [ids.sunnysid, BOSS])
 
 const browser = await launch(chromium)
-const pageFor = async (vp = { width: 1440, height: 900 }) => { const ctx = await localContext(browser, { viewport: vp }); const page = await ctx.newPage(); return { ctx, page, st: watch(page) } }
+// this suite runs Headquarters WITHOUT 2026-12-hq-plus.sql (the older server): the page asks once for the revenue numbers and the feature stages,
+// gets "no such function" and keeps the older card. That one expected answer is not counted as an error.
+const pageFor = async (vp = { width: 1440, height: 900 }) => { const ctx = await localContext(browser, { viewport: vp }); const page = await ctx.newPage(); return { ctx, page, st: watch(page, { ignore: [/\/rpc\/hq_(revenue|feature_stages)\b/] }) } }
 const signIn = async (page, email, pw) => {
   await page.goto(S + '/hq/', { waitUntil: 'load' })
   await page.evaluate(async ([e, p]) => { const c = window.supabase.createClient(window.LL_CONFIG.supabaseUrl, window.LL_CONFIG.supabaseKey); await c.auth.signInWithPassword({ email: e, password: p }) }, [email, pw])
