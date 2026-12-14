@@ -175,7 +175,7 @@ ok(/Not removed/.test((await throws(x.run(ROLLBACK)) || {}).message || ''), 'the
 await x.sql(`set ll.confirm = 'remove founder hq'`); await x.run(ROLLBACK); await x.sql(`reset ll.confirm`)
 const gone = (await x.q(`select count(*)::int n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname like 'hq\\_%'`))[0].n
 const arch = (await x.q(`select count(*)::int n from information_schema.tables where table_schema = 'founder_hq_archive'`))[0].n
-ok(gone === 0 && !(await x.q(`select to_regclass('public.feedback_reports') is not null v`))[0].v && arch === 1, 'the rollback removes every function and the reports table, after copying the reports to an archive')
+ok(gone === 0 && (await x.q(`select to_regclass('public.feedback_reports') is not null v`))[0].v && (await x.q(`select not has_table_privilege('authenticated', 'public.feedback_reports', 'select') and not has_table_privilege('anon', 'public.feedback_reports', 'select') v`))[0].v && arch === 1, 'the rollback removes every function, copies the reports to an archive and keeps the reports table, closed (QA-117)')
 ok((await x.q(`select count(*)::int n from public.capability_grants`))[0].n === grantsBefore && await auditN() === auditBefore && (await x.q(`select public.ll_plan($1) v`, [PLAIN]))[0].v === 'premium', 'grants, the audit history and what accounts have are untouched by the rollback')
 await x.run(HQ)
 await asUser(BOSS); ok((await call('hq_me')).allowed === true, 'and the file can be run again after the rollback')
