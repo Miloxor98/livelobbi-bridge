@@ -176,10 +176,11 @@ ok(/Not removed/.test((await throws(x.run(ROLLBACK)))?.message || ''), 'removal 
 await x.admin.query(`set ll.confirm = 'remove capabilities'`); await x.run(ROLLBACK); await x.admin.query('reset ll.confirm')
 ok((await x.q(`select pg_get_functiondef('public.ll_access(uuid)'::regprocedure) d`))[0].d === before, 'the rollback puts the access answer back exactly')
 ok((await x.q(`select pg_get_functiondef('public.my_access()'::regprocedure) d`))[0].d === beforeMy, 'the rollback puts my_access back exactly')
-ok(to(await x.q(`select to_regclass('public.capability_grants') r`)) === null && (await x.q(`select count(*)::int n from information_schema.tables where table_schema = 'capabilities_archive' and table_name like 'capability_grants_%'`))[0].n === 1, 'tables are archived, then removed')
+const keptGrants = (await x.q(`select count(*)::int n from public.capability_grants`))[0].n
+ok(keptGrants > 0 && (await x.q(`select not has_table_privilege('authenticated', 'public.capability_grants', 'select') and not has_table_privilege('anon', 'public.capability_grants', 'select') v`))[0].v && (await x.q(`select count(*)::int n from information_schema.tables where table_schema = 'capabilities_archive' and table_name like 'capability_grants_%'`))[0].n === 1, 'tables are archived, then kept with their rows and closed to the API (QA-117)')
 ok((await x.q(`select public.has_premium('acct2') v`))[0].v === true && (await x.q(`select public.ll_access($1) v`, [LIFE]))[0].v.premium === true, 'Premium works as before after the rollback')
 await x.run(CAPS)
-ok(has(await caps(PAID), 'themes.premium'), 'the file can be applied again after a rollback')
+ok(has(await caps(PAID), 'themes.premium') && (await x.q(`select count(*)::int n from public.capability_grants`))[0].n === keptGrants, 'the file can be applied again after a rollback, with the same grants (QA-117)')
 await x.close()
 function to(rows) { return rows[0].r }
 
