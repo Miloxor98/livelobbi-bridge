@@ -134,12 +134,12 @@ ok(M.unclassified(REAL_SITE).length === 0, 'every .sql file in the site repo\'s 
 { const { x, db } = await fresh()
   await x.run(REAL_SITE + 'supabase.sql'); await x.run(REAL_SITE + 'supabase/migrations/2026-12-phase1.sql')
   const p = await M.plan(db, REAL_SITE, R)
-  ok(p.ok && p.untracked.join() === 'supabase.sql,supabase/migrations/2026-12-phase1.sql' && p.pending.join() === 'supabase/migrations/2026-12-security.sql,supabase/migrations/2026-12-settings-sync.sql', 'files installed by hand are reported as untracked, not pending')
+  ok(p.ok && p.untracked.join() === 'supabase.sql,supabase/migrations/2026-12-phase1.sql' && p.pending.join() === 'supabase/migrations/2026-12-security.sql,supabase/migrations/2026-12-settings-sync.sql,supabase/migrations/2026-12-capabilities.sql', 'files installed by hand are reported as untracked, not pending')
   const a = await M.apply(db, REAL_SITE, R)
   ok(!a.ok && /--adopt/.test(a.stopped) && !(await reg(x, 'll_ops.applied_sql')), 'apply refuses to touch them without --adopt (nothing changed)')
   const b = await M.apply(db, REAL_SITE, { ...R, adopt: true })
   const r = await recs(x)
-  ok(b.ok && r.map(z => z.outcome).join() === 'baseline,applied,applied,applied', 'with --adopt the base is recorded without running, safe-to-rerun files run again, the rest applies: ' + (b.stopped || ''))
+  ok(b.ok && r.map(z => z.outcome).join() === 'baseline,applied,applied,applied,applied', 'with --adopt the base is recorded without running, safe-to-rerun files run again, the rest applies: ' + (b.stopped || ''))
   ok((await M.status(db, REAL_SITE, R)).upToDate, 'and then status is up to date')
   await x.close() }
 
