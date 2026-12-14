@@ -80,7 +80,8 @@ ok(!replaced.length, 'no test replaces NODE_OPTIONS (which would drop the guard)
   ok(/if \(text\.includes\(PROD\)\) \{ res\.writeHead\(500\)/.test(kit) && /export const PROD = 'towipxebbouslkhygfvb'/.test(kit), 'the test site server refuses any page or script that still names production (so config.js is always rewritten first)') }
 // the site repo's own guard for its Node and Python tests
 if (fs.existsSync(SITE + 'ops/tests/net_isolation.mjs')) {
-  const r = spawnSync(process.execPath, [SITE + 'ops/tests/net_isolation.mjs'], { encoding: 'utf8', timeout: 60000 })
+  // (that guard checks itself by trying production and livelobbi.com on purpose: its refusals go to its own log, not the runner's)
+  const r = spawnSync(process.execPath, [SITE + 'ops/tests/net_isolation.mjs'], { env: { ...process.env, LL_NONET_LOG: path.join(tmp, 'site-guard') }, encoding: 'utf8', timeout: 60000 })
   const m = /passed (\d+), failed (\d+)/.exec(r.stdout || '')
   ok(m && +m[2] === 0 && r.status === 0, 'the site repo\'s own test guard passes (its Node tests load the guard, its Python browsers deny the internet)' + (m && +m[2] ? ': ' + r.stdout.split('\n').filter(l => /FAIL/.test(l)).join('; ').slice(0, 200) : ''))
 } else skip('the site repo was not found (set LL_SITE_REPO)')
