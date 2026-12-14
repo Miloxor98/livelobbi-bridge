@@ -139,6 +139,16 @@ await page.fill('#aWhoQ', 'quiet'); await until(() => page.$('#aSugg button'), 4
 await page.click('#aKind [data-k=early]'); await page.selectOption('#aFeat', 'lobbiview'); await page.click('#aGo'); await until(() => page.isVisible('#dlg'), 3000); await page.click('#dYes')
 await until(async () => (await q(`select count(*)::int n from public.entitlements where profile_id = $1 and kind = 'early:lobbiview'`, [ids.quietquinn]))[0].n === 1, 4000)
 ok((await q(`select action from public.capability_audit where profile_id = $1`, [ids.quietquinn])).map(r => r.action).join() === 'early_grant', 'early access to a Bridge feature: saved and recorded')
+// team access (A6, QA-145): its own box, the word TEAM typed in, never through ordinary early access
+{ const teamN = async () => (await q(`select count(*)::int n from public.entitlements where profile_id = $1 and kind = 'early:dev' and revoked_at is null`, [ids.quietquinn]))[0].n
+  await page.selectOption('#aFeat', 'dev'); await page.click('#aGo'); await until(() => page.isVisible('#teamWord'), 3000)
+  ok(/does not open Headquarters/.test(await page.textContent('#dB')) && /Type TEAM/.test(await page.textContent('#dB')) && await page.getAttribute('#dYes', 'class') === 'btn danger', 'team access opens its own box: what it opens, that it does not open Headquarters, the word to type, a red button')
+  await page.click('#dYes'); await until(() => page.isVisible('#toast'), 3000)
+  ok(await teamN() === 0 && await page.isVisible('#teamWord') && /Type TEAM/.test(await page.textContent('#tMsg')), 'nothing typed: nothing is given, the box stays open and says what to type')
+  await page.fill('#teamWord', 'team'); await page.click('#dYes'); await until(async () => await teamN() === 1, 4000)
+  ok(await teamN() === 1 && (await q(`select action from public.capability_audit where profile_id = $1 order by id desc limit 1`, [ids.quietquinn]))[0].action === 'team_grant' && /team access/.test(await page.textContent('#tMsg')), 'TEAM typed: team access given and recorded as team access')
+  await page.click('#tUndo'); await until(async () => await teamN() === 0, 4000)
+  ok(await teamN() === 0, 'Undo right after giving ends it again') }
 // features
 await page.click('#nav a[data-s=features]'); await until(() => page.$('#s-features tbody tr'), 4000)
 const feat = JSON.parse(fs.readFileSync(SITE + 'hq/features.json', 'utf8')).features
