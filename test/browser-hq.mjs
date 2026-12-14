@@ -84,7 +84,7 @@ await until(() => page.$('.kpi .v'), 6000); await sleep(400)
 const kpis = await page.$$eval('.kpi', els => els.map(e => e.innerText.replace(/\s+/g, ' ')))
 const accounts = (await q(`select count(*)::int n from public.profiles`))[0].n
 ok(/accounts/i.test(kpis[0]) && kpis[0].includes(String(accounts)), 'Overview: total accounts from the server (' + accounts + ')')
-ok(/monthly revenue not available yet/i.test(kpis[3]) && !/\$0|: 0\b/.test(kpis[3]), 'Overview: revenue says "Not available yet", never 0')
+ok(/subscriptions worth per month\s*not available yet/i.test(kpis[3]) && !/\$0|: 0\b/.test(kpis[3]), 'Overview: what subscriptions are worth says "Not available yet", never 0 (A4-3 label)')
 ok(await page.$$eval('#s-overview svg.chart', s => s.length) >= 3 && await page.$$eval('#s-overview .hb .r', s => s.length) >= 8, 'Overview: charts drawn inline (activity, sign-ups, health, versions, memberships)')
 ok(/Founding Creators are not stored yet/.test(await page.textContent('#s-overview')), 'Overview: Founding Creators shown as not available, not as 0')
 ok(/TikTok connection dropped/.test(await page.textContent('#s-overview')), 'Overview: the latest error reports from Bridges')

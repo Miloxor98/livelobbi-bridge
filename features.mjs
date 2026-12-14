@@ -38,8 +38,10 @@ export const NEEDS = {
 //   beta      testers and every beta creator (an accepted beta invitation, "beta" in the access answer)
 //   public    released: everyone, or for a feature that is sold (NEEDS), accounts whose plan or grants include it
 //   disabled  turned off: nobody, the founder included
-// Safety: a feature in TEAM_ONLY never opens past testers, whatever the server says (the server refuses it too). With no
-// answer from the server (never reached, or not for a while: stages.mjs) every feature follows the table above.
+// Safety: a feature in TEAM_ONLY never opens past the team (founder entitlement or early:dev), whatever the server says and
+// whatever early access an account has: a per-feature grant (early:capture, early:census, early:diag) does not open it (A4-3,
+// H2; the server refuses to give those grants too). With no answer from the server (never reached, or not for a while:
+// stages.mjs) every feature follows the table above, except a feature last turned off by the server, which stays off.
 export const TEAM_ONLY = ['capture', 'census', 'diag']
 export const STAGES = ['dev', 'founder', 'testers', 'beta', 'ready', 'public', 'disabled']
 const RANK = { off: 0, founder: 1, dev: 2, testers: 3, beta: 4, plans: 5, everyone: 6 }
@@ -50,7 +52,7 @@ export function ruleOf(f, server, table = FEATURES, needs = NEEDS) {
   let r = STAGES.includes(server)
     ? ({ disabled: 'off', founder: 'founder', dev: 'dev', testers: 'testers', ready: 'testers', beta: 'beta', public: typeof needs[f] === 'string' ? 'plans' : 'everyone' })[server]
     : b === 'paid' ? 'plans' : b === 'public' ? 'everyone' : 'testers'
-  if (TEAM_ONLY.includes(f) && RANK[r] > RANK.testers) r = 'testers'
+  if (TEAM_ONLY.includes(f) && RANK[r] > RANK.dev) r = 'dev'
   return r
 }
 // isDev(f): the team or early access to f. isCore(f): the team only. isFounder(f): the founder entitlement. isBeta(f): a beta
