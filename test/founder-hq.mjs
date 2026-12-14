@@ -163,11 +163,46 @@ ok(!!(await throws(call('hq_triage', { p_id: REPORT, p_status: 'done', p_priorit
 const fns = await x.q(`select p.proname n, p.prosecdef d, array_to_string(p.proconfig, ',') c, pg_get_functiondef(p.oid) src,
   has_function_privilege('authenticated', p.oid, 'execute') auth, has_function_privilege('anon', p.oid, 'execute') anon
   from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname like 'hq\\_%'`)
-ok(fns.length === 18 && fns.every(f => f.d && /search_path=public, extensions, pg_temp/.test(f.c)), 'all 18 functions run as their owner with a fixed search path (' + fns.length + ')')
+ok(fns.length === 19 && fns.every(f => f.d && /search_path=public, extensions, pg_temp/.test(f.c)), 'all 19 functions run as their owner with a fixed search path (' + fns.length + ')')
 ok(fns.every(f => !f.anon), 'none can be called signed out')
 const open = fns.filter(f => f.auth && !['hq_me'].includes(f.n) && !/perform public\.hq_check\(\)/.test(f.src))
 ok(!open.length, 'every function a signed-in account may call checks the founder rule first (except the yes or no question)' + (open.length ? ': ' + open.map(f => f.n).join(', ') : ''))
-ok(fns.filter(f => f.auth).map(f => f.n).sort().join() === ['hq_audit', 'hq_creator', 'hq_creators', 'hq_end_early', 'hq_feature_testers', 'hq_grant', 'hq_inbox', 'hq_me', 'hq_overview', 'hq_restore', 'hq_restore_early', 'hq_revoke', 'hq_set_early', 'hq_set_end', 'hq_triage'].join(), 'the helpers (hq_allowed, hq_check, hq_row) cannot be called through the API')
+ok(fns.filter(f => f.auth).map(f => f.n).sort().join() === ['hq_audit', 'hq_creator', 'hq_creators', 'hq_end_early', 'hq_feature_testers', 'hq_grant', 'hq_inbox', 'hq_me', 'hq_overview', 'hq_restore', 'hq_restore_early', 'hq_revoke', 'hq_set_early', 'hq_set_end', 'hq_team_grant', 'hq_triage'].join(), 'the helpers (hq_allowed, hq_check, hq_row) cannot be called through the API')
+
+// ---- team access (A6, QA-145): early:dev only through hq_team_grant (founder, the word TEAM, audited); never Headquarters ----
+{ const TEAMY = id('a'); await x.q(`insert into auth.users (id) values ($1)`, [TEAMY]); await x.q(`insert into public.profiles (id, tiktok, plan) values ($1, 'teamone', 'free')`, [TEAMY])
+  const err = async p => { const e = await throws(p); return e ? e.code + ' ' + e.message : 'no error' }
+  const teamOf = async () => (await x.q(`select count(*)::int n from public.entitlements where profile_id = $1 and kind = 'early:dev' and revoked_at is null`, [TEAMY]))[0].n
+  await asUser(BOSS)
+  ok(/team access is given only as team access/.test(await err(call('hq_set_early', { p_profile: TEAMY, p_feature: 'dev', p_ends_at: null, p_note: null }))) && /team access/.test(await err(call('hq_set_early', { p_profile: TEAMY, p_feature: ' DEV ', p_ends_at: null, p_note: null }))) && await teamOf() === 0,
+    'early access to "dev" (every feature in development) is refused as per-feature early access, whatever the spelling')
+  ok(/type TEAM/.test(await err(call('hq_team_grant', { p_profile: TEAMY, p_confirm: 'yes', p_ends_at: null, p_note: null, p_entitlement: null }))) && /type TEAM/.test(await err(call('hq_team_grant', { p_profile: TEAMY, p_confirm: null, p_ends_at: null, p_note: null, p_entitlement: null }))) && await teamOf() === 0,
+    'hq_team_grant without the word TEAM gives nothing')
+  const a0 = await auditN(), tid = await call('hq_team_grant', { p_profile: TEAMY, p_confirm: 'team', p_ends_at: null, p_note: 'joins the team', p_entitlement: null })
+  const ta = (await x.q(`select action, actor, profile_id, details from public.capability_audit order by id desc limit 1`))[0]
+  ok(tid && await teamOf() === 1 && await auditN() === a0 + 1 && ta.action === 'team_grant' && ta.actor === BOSS && ta.profile_id === TEAMY && ta.details.entitlement === tid && ta.details.note === 'joins the team', 'the founder gives team access with the word TEAM: one early:dev entitlement and one audit row (who, whom, note)')
+  ok(await call('hq_end_early', { p_entitlement: tid }) === true && await teamOf() === 0, 'team access is ended like any early access')
+  ok(/given back only as team access/.test(await err(call('hq_restore_early', { p_entitlement: tid }))) && await teamOf() === 0, 'giving it back through per-feature early access is refused')
+  ok(await call('hq_team_grant', { p_profile: TEAMY, p_confirm: 'TEAM', p_ends_at: null, p_note: null, p_entitlement: tid }) === tid && await teamOf() === 1 && (await x.q(`select action from public.capability_audit order by id desc limit 1`))[0].action === 'team_restore', 'given back with the word TEAM through hq_team_grant: the same entitlement, audited as team_restore')
+  for (const [who, as] of [['an admin without founder', () => asUser(ADMIN)], ['a founder without admin', () => asUser(FOUNDER)], ['the team member', () => asUser(TEAMY)], ['a plain account', () => asUser(PLAIN)]]) {
+    await as(); ok(/founder only/.test(await err(call('hq_team_grant', { p_profile: PLAIN, p_confirm: 'TEAM', p_ends_at: null, p_note: null, p_entitlement: null }))), who + ' cannot give team access') }
+  // every other way in through the API is refused by the database itself
+  for (const [who, as] of [['signed in as the account itself', () => asUser(TEAMY)], ['signed out', asAnon], ['the server key', asServer]]) {
+    await as(); const e = await err(uq(`insert into public.entitlements (profile_id, kind) values ($1, 'early:dev')`, [PLAIN]))
+    ok(/42501/.test(e) && (await x.q(`select count(*)::int n from public.entitlements where profile_id = $1 and kind = 'early:dev'`, [PLAIN]))[0].n === 0, 'early:dev cannot be written directly through the API (' + who + '): ' + e.slice(0, 60)) }
+  await asServer(); const e2 = await err(uq(`update public.entitlements set revoked_at = now() where id = $1`, [tid]))
+  ok(!/42501/.test(e2) || /permission denied/.test(e2), 'ending it is never blocked by the team guard')
+  await x.q(`update public.entitlements set revoked_at = null where id = $1`, [tid])
+  await x.q(`insert into public.entitlements (profile_id, kind, ends_at) values ($1, 'early:dev', now() + interval '1 day')`, [PLAIN])
+  ok((await x.q(`select count(*)::int n from public.entitlements where profile_id = $1 and kind = 'early:dev'`, [PLAIN]))[0].n === 1, 'the SQL Editor (no sign-in) can still fix a row by hand')
+  await x.q(`delete from public.entitlements where profile_id = $1 and kind = 'early:dev'`, [PLAIN])
+  // team access never opens Headquarters: not money, not memberships, not the audit, not the inbox
+  await asUser(TEAMY)
+  const hqfns = [['hq_me', {}], ['hq_overview', {}], ['hq_creators', { p_search: null, p_filter: 'all', p_limit: 10, p_offset: 0 }], ['hq_creator', { p_profile: PAID }], ['hq_audit', { p_profile: null, p_limit: 10, p_before: null }], ['hq_inbox', { p_status: 'all', p_limit: 10 }], ['hq_feature_testers', {}],
+    ['hq_grant', { p_profile: TEAMY, p_source: 'gift', p_plan: 'premium', p_capability: null, p_ends_at: null, p_note: null }]]
+  const leaks = []; for (const [fn, args] of hqfns) { const r = await throws(call(fn, args)); if (fn === 'hq_me') { const v = await call(fn, args); if (v && v.allowed !== false) leaks.push(fn) } else if (!r || !/founder only/.test(r.message)) leaks.push(fn) }
+  ok(!leaks.length, 'a team member (early:dev) gets "founder only" from every Headquarters function (memberships, creators, audit, inbox, grants)' + (leaks.length ? ': ' + leaks.join(', ') : ''))
+  await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'early:dev'`, [TEAMY]) }
 
 // ---- rollback ----
 const grantsBefore = (await x.q(`select count(*)::int n from public.capability_grants`))[0].n, auditBefore = await auditN()
