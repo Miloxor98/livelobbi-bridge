@@ -189,10 +189,11 @@ const gift = (t, c) => t.event({ type: 'gift', count: 1, coins: c })
   ok(Tk.status().handle === 'q15.c' && saved.handle === 'q15.c', `QA-015 a late "ok" answer for the old account does not relabel the new one (shows ${Tk.status().handle}, saved ${saved.handle})`)
   // QA-015c: an error for the old account must not put the new account into a long wait
   const D1 = await api.acct('q15.d'), g3 = gate(); held = 0
-  api.before = async (fn) => { if (fn === 'bridge_sync' && !held) { held = 1; await g3.wait } }
-  api.down = (fn, body) => fn === 'bridge_sync' && held === 1 && (held = 2)   // only the held call fails
+  // only the held call (the old account's) fails, after the switch. (Before: api.down failed the next bridge_sync to arrive,
+  // which was usually the NEW account's first one, so the test measured the retry wait after a real error and flaked in CI.)
+  api.before = async (fn) => { if (fn === 'bridge_sync' && !held) { held = 1; await g3.wait; held = 2; return 'fail' } }
   gift(Tk, 1); await until(() => held, 3000); api.before = null
-  r = await Tk.link(await api.code(D1)); await api.backdate(); g3.open(); await sleep(300); api.down = null
+  r = await Tk.link(await api.code(D1)); await api.backdate(); g3.open(); await until(() => held === 2, 2000)
   gift(Tk, 9)
   ok(await until(async () => await coins(D1) === 9, 3000), `QA-015 a late error for the old account does not delay the new one (D coins ${await coins(D1)}, expected 9)`)
   // two links racing

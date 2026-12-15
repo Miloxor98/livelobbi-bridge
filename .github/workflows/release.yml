@@ -1,15 +1,35 @@
-# Builds the Mac .dmg and Windows installer and publishes them as a GitHub Release.
-# Runs whenever the version in package.json changes on main, or from the Actions tab (Run workflow).
+# Builds the Mac .dmg and Windows installer and publishes them as a GitHub Release (everyone's Bridge then updates itself).
+# RELEASE GATE (A6, QA-140): a merge to main NEVER publishes, whatever it changes. A release starts only in one of two ways:
+#   1. Actions tab, "Release", "Run workflow" on main, typing the version exactly as package.json has it (for example 3.4.3);
+#   2. pushing the tag v<version> (for example v3.4.3) on a commit that is on main and whose package.json has that version.
+# The "gate" job checks this before anything is built; if it does not match, nothing is built or published.
 name: Release
 on:
-  push:
-    branches: [main]
-    paths: ['package.json', '.github/workflows/release.yml']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Type the version to publish, exactly as in package.json (for example 3.4.3). Anything else stops the release.'
+        required: true
+        type: string
+  push:
+    tags: ['v*']
 permissions:
   contents: write
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: The version asked for must be the version in package.json, on main
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ASKED: ${{ github.event.inputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-gate.mjs
   build:
+    needs: gate
     strategy:
       fail-fast: false
       matrix:
