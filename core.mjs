@@ -24,6 +24,7 @@ import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
+import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
@@ -87,7 +88,16 @@ const teamFor = f => {
     return !!use && teamHas(use, f)
   } catch { return false }
 }
-const FEAT = makeFeatures({ isDev: teamFor })
+// Paid features: the capabilities in the same shared answer (caps.mjs). Like Premium on pages, a remembered answer counts while
+// LiveLobbi cannot be reached (up to the access grace); a fresh "no" from the server, an unlink or a revoke applies at once.
+const capFor = c => {
+  try {
+    const a = ACCESS.v
+    if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
+    return !!a && a.ok === true && capsOf(a).includes(c)
+  } catch { return false }
+}
+const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
@@ -301,7 +311,7 @@ const server = http.createServer((req, res) => {
   if (LIVE && LIVE.route(url, req, res, cors)) return
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
   if (url.pathname === '/api/access' && req.method === 'GET') {
-    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
+    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, capabilities: capsOf(a), plan: typeof a.plan === 'string' ? a.plan : (a.premium ? 'premium' : 'free'), cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
     return
   }
   if (url.pathname === '/api/lan') return lanApi(req, res, cors, local, trusted)
