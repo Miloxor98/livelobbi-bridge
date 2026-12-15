@@ -5,6 +5,7 @@ process.env.LL_TIKTOK_OFF = '1'   // a test Bridge never reaches TikTok or its s
 import { fileURLToPath } from 'url'
 import { spawn, spawnSync } from 'child_process'; import http from 'http'; import { pathToFileURL } from 'url'; import fs from 'fs'; import os from 'os'; import path from 'path'
 import { chromium } from 'playwright-core'
+import { launch } from './browser-guard.mjs'
 import { tally, SITE as REPO } from './pg.mjs'
 const T = tally('staging-isolation'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const PROD = /towipxebbouslkhygfvb|sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG/, PRODNET = /towipxebbouslkhygfvb|(^|[./])livelobbi\.com|stripe\.com|supabase\.co/
@@ -54,7 +55,7 @@ ok(files.length > 100 && leaks.length === 0 && refused.length === 0, `none of th
 const cfg = await (await fetch(S + '/assets/config.js')).text()
 ok(cfg.includes("supabaseUrl: 'http://localhost:8092'") && cfg.includes('staging: true') && !/stripe[A-Za-z]*: 'h/.test(cfg) && (await fetch(S + '/supabase/migrations/2026-12-security.sql')).status === 404, 'the staging site points at the staging server, has payments switched off, and does not serve the private folders')
 // a real browser on the main pages
-const browser = await chromium.launch({ executablePath: process.env.LL_CHROME || '/usr/bin/google-chrome', args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--no-sandbox'] }), ctx = await browser.newContext(), hosts = new Map()
+const browser = await launch(chromium, { args: ['--no-sandbox'] }), ctx = await browser.newContext(), hosts = new Map()   // browser-guard.mjs (QA-160)
 ctx.on('request', q => { try { const h = new URL(q.url()).host; if (PRODNET.test(h) && process.env.LL_SHOW) console.log('   LEAK', q.url().slice(0, 110), 'from', q.frame().url().slice(0, 70)); hosts.set(h, (hosts.get(h) || 0) + 1) } catch {} })
 await ctx.route(u => !/^(http|ws)s?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), r => r.abort())   // recorded above, then stopped: nothing leaves this machine in the test
 for (const u of [S + '/', S + '/app/', S + '/play/hangon/?u=stagingtest', S + '/play/hangon/control.html?u=stagingtest', S + '/play/tts/?u=stagingtest#k=llk_' + 'S'.repeat(43), S + '/play/tts/control.html?u=stagingtest', S + '/play/live/?u=stagingtest', S + '/lobbiview/?u=stagingtest', B + '/', B + '/control']) { const p = await ctx.newPage(); await p.goto(u, { waitUntil: 'domcontentloaded' }).catch(() => {}); await sleep(900) }
