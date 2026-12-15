@@ -5,7 +5,7 @@ import fs from 'fs'; import os from 'os'; import path from 'path'; import readli
 import { spawn, spawnSync, execFileSync } from 'child_process'; import { fileURLToPath, pathToFileURL } from 'url'
 import { PROD_REF, LL_HOME, stagingRef as storedRef } from './ll/guard.mjs'
 import * as S from './ll/state.mjs'; import * as secrets from './ll/secrets.mjs'; import * as safe from './ll/safe.mjs'
-import * as remotes from './ll/remotes.mjs'; import * as obs from './ll/obs.mjs'; import * as diagMod from './ll/diag.mjs'; import * as migrate from './ll/migrate.mjs'; import * as accounts from './ll/accounts.mjs'; import { openTasks } from './ll/tasks.mjs'; import * as workflow from './ll/workflow.mjs'; import * as handoffMod from './ll/handoff.mjs'; import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
+import * as remotes from './ll/remotes.mjs'; import * as obs from './ll/obs.mjs'; import * as diagMod from './ll/diag.mjs'; import * as migrate from './ll/migrate.mjs'; import * as accounts from './ll/accounts.mjs'; import * as nettrap from './ll/nettrap.mjs'; import { openTasks } from './ll/tasks.mjs'; import * as workflow from './ll/workflow.mjs'; import * as handoffMod from './ll/handoff.mjs'; import * as verify from './ll/verify.mjs'; import * as hosted from './ll/hosted.mjs'; import { writeReport } from './ll/report.mjs'
 
 const BRIDGE = path.resolve(fileURLToPath(new URL('..', import.meta.url))), LLDIR = path.join(BRIDGE, 'scripts', 'll')
 const isSite = d => fs.existsSync(path.join(d, 'supabase.sql')) && fs.existsSync(path.join(d, 'assets', 'config.js'))
@@ -107,7 +107,7 @@ async function update() {
 }
 
 // ---------- checks ----------
-const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'songs-queue', 'songs-queue-p1', 'package-files', 'live-recap', 'tkmap', 'media', 'moments', 'gift-target', 'gift-target-p1', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices', 'sync', 'sync-files', 'cloud-sync', 'sync-protect', 'browser-sync-protect', 'browser-sync-pages', 'capabilities', 'caps-bridge', 'browser-caps', 'release-gate']
+const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'songs-queue', 'songs-queue-p1', 'package-files', 'live-recap', 'tkmap', 'media', 'moments', 'gift-target', 'gift-target-p1', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices', 'sync', 'sync-files', 'cloud-sync', 'sync-protect', 'browser-sync-protect', 'browser-sync-pages', 'capabilities', 'caps-bridge', 'browser-caps', 'release-gate', 'prod-guard', 'founder-hq', 'browser-hq', 'beta-sql', 'browser-beta', 'hqplus-sql', 'feature-stages', 'browser-hqplus', 'rollback-keep', 'stripe-unit', 'stripe-deno', 'rollout-sql', 'rollback-equiv']
 const QUICK = ['ll', 'tasks', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
 const needs = n => { const src = fs.readFileSync(path.join(BRIDGE, 'test', n + '.mjs'), 'utf8'); return { db: /makeDb\(/.test(src) && n !== 'll', chrome: /chromium/.test(src), port: /8787/.test(src) || /staging\.mjs|core\.mjs/.test(src) } }
 async function runLocal(name, stamp) {
@@ -116,13 +116,21 @@ async function runLocal(name, stamp) {
   if (nd.chrome && !CHROME) return { name, where: 'local', pass: 0, fail: 0, skip: 1, note: 'not run: Google Chrome was not found' }
   // every Node process a local suite starts (the test and any Bridge it launches) is refused connections to anything but this
   // computer, so no local test can reach production or any real service, whatever network the computer has (QA-051)
-  const nonet = S.logFile(`${stamp}-${name}.nonet`), env = { ...process.env, LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}), NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --import=' + pathToFileURL(path.join(BRIDGE, 'test', 'no-net.mjs')).href).trim(), LL_NONET_LOG: nonet }
+  // KI-NEW-3: every proxy setting points at a trap on this computer that writes down the host and refuses it, so a program
+  // that ignores the Node guard (a browser, Python, curl, Deno) is caught and reported instead of reaching a real proxy
+  const nonet = S.logFile(`${stamp}-${name}.nonet`), trap = await nettrap.startTrap(nonet)
+  const env = { ...process.env, ...nettrap.trapEnv(trap.url), LL_SITE_REPO: SITE, ...(PG_BIN ? { LL_PG_BIN: PG_BIN } : {}), ...(CHROME ? { LL_CHROME: CHROME } : {}), NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --import=' + pathToFileURL(path.join(BRIDGE, 'test', 'no-net.mjs')).href).trim(), LL_NONET_LOG: nonet }
   const r = await new Promise(res => { let o = ''; const p = spawn(process.execPath, [path.join(BRIDGE, 'test', name + '.mjs')], { cwd: BRIDGE, env }); const t = setTimeout(() => { o += '\nTIMED OUT after 15 minutes'; p.kill('SIGKILL') }, 900000); p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); p.on('exit', code => { clearTimeout(t); res({ code, o }) }) })
+  trap.close()
   fs.writeFileSync(S.logFile(`${stamp}-${name}.log`), secrets.scrub(r.o))
   const m = [...r.o.matchAll(/passed (\d+), failed (\d+)(?:, skipped (\d+))?/g)].pop(), fails = r.o.split('\n').filter(l => /^\s*FAIL\b/.test(l)).map(l => secrets.scrub(l.trim().replace(/^FAIL\s*/, '')).slice(0, 260))
-  let refusedHosts = []; try { refusedHosts = [...new Set(fs.readFileSync(nonet, 'utf8').split('\n').filter(Boolean))].slice(0, 6) } catch {}
-  if (!m) return { name, where: 'local', pass: 0, fail: 1, fails: ['did not finish: ' + secrets.scrub(r.o.trim().split('\n').slice(-2).join(' / ')).slice(0, 240)] }
-  return { name, where: 'local', pass: +m[1], fail: +m[2] + (r.code && !+m[2] ? 1 : 0), skip: +(m[3] || 0), fails: fails.length ? fails : (r.code ? ['exit code ' + r.code] : []), ...(refusedHosts.length ? { outside: refusedHosts } : {}) }
+  let allHosts = []; try { allHosts = [...new Set(fs.readFileSync(nonet, 'utf8').split('\n').filter(Boolean))] } catch {}
+  const refusedHosts = allHosts.slice(0, 6)
+  // a test that even tried production's database fails, whether the guard or the trap stopped it (KI-NEW-3)
+  const prod = nettrap.prodTried(allHosts).length ? ['tried to reach the production database (refused on this computer): every test must use a local stand-in'] : []
+  if (!m) return { name, where: 'local', pass: 0, fail: 1 + prod.length, fails: [...prod, 'did not finish: ' + secrets.scrub(r.o.trim().split('\n').slice(-2).join(' / ')).slice(0, 240)] }
+  const fl = +m[2] + (r.code && !+m[2] ? 1 : 0)
+  return { name, where: 'local', pass: +m[1], fail: fl + prod.length, skip: +(m[3] || 0), fails: [...prod, ...(fails.length ? fails : (r.code ? ['exit code ' + r.code] : []))], ...(refusedHosts.length ? { outside: refusedHosts.map(h => secrets.scrub(h)) } : {}) }
 }
 async function check(args) {
   const mode = ['quick', 'local', 'hosted', 'full', 'suite'].includes(args[0]) ? args[0] : 'quick', nightly = args.includes('--nightly'), startedAt = Date.now(), stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12)
