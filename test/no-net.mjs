@@ -24,6 +24,13 @@ net.Socket.prototype.connect = function (...args) {
 { const me = '--import ' + import.meta.url, cur = process.env.NODE_OPTIONS || ''
   if (!cur.includes(import.meta.url)) process.env.NODE_OPTIONS = (cur + ' ' + me).trim() }
 
-// no proxy either: a proxy on this computer (127.0.0.1) would carry a request to any host, so the proxy settings are removed
-// from this process and from every process it starts (browsers, Python, Node, curl)
-for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'NODE_USE_ENV_PROXY']) delete process.env[k]
+// no way around it through a proxy either. Under `ll check` (LL_NONET_TRAP set) every proxy setting points at the runner's
+// trap on this computer, which writes down the host and refuses it (scripts/ll/nettrap.mjs, KI-NEW-3): a program that ignores
+// this guard (a browser, Python, curl, Deno) and follows a proxy setting is caught and reported instead of reaching the
+// computer's real proxy. Run on its own (no trap), the proxy settings are removed from this process and every process it starts.
+export const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'npm_config_proxy', 'npm_config_https_proxy',
+  'YARN_HTTP_PROXY', 'YARN_HTTPS_PROXY', 'DOCKER_HTTP_PROXY', 'DOCKER_HTTPS_PROXY', 'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'ELECTRON_GET_USE_PROXY']
+{ const trap = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LL_NONET_TRAP || '') ? process.env.LL_NONET_TRAP : ''
+  for (const k of PROXY_VARS) { if (trap && k !== 'ELECTRON_GET_USE_PROXY') process.env[k] = trap; else delete process.env[k] }
+  for (const k of ['NO_PROXY', 'no_proxy']) process.env[k] = 'localhost,127.0.0.1,::1'
+  for (const k of ['NODE_USE_ENV_PROXY', 'CLOUDSDK_PROXY_ADDRESS', 'CLOUDSDK_PROXY_PORT', 'CLOUDSDK_PROXY_TYPE']) delete process.env[k] }
