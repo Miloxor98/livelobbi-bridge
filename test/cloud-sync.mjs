@@ -159,6 +159,6 @@ ok(await until(async () => { const d = (await rows()).find(z => z.k === 'llfloat
 r = await A.cloud.cycle(); ok(A.sync.get('llfloat_local:opts') && A.sync.get('llfloat_local:opts').v.pins.join() === 'cc,test,moment', 'and the other computer\'s store')
 A.sync.put('llsongs_local:opts', { cmd: '!tune', perUser: 4 }, Date.now()); await A.cloud.cycle()
 ok(await until(async () => { const z = await getJ('/api/songs'); return z && z.opts && z.opts.cmd === '!tune' && z.opts.perUser === 4 }, 12000, 300), 'real Bridge: Song Requests options changed on the other computer are in use by the Bridge\'s Song Requests a few seconds later')
-const extra = [...new Set(api.calls.map(c => c.fn))].filter(f => f && !['bridge_hello', 'bridge_pair', 'bridge_sync', 'bridge_access', 'bridge_unlink', 'relay_token_device', 'bridge_settings_pull', 'bridge_settings_push', 'create_pair_code'].includes(f))
+const extra = [...new Set(api.calls.map(c => c.fn))].filter(f => f && !['bridge_hello', 'bridge_pair', 'bridge_sync', 'bridge_access', 'bridge_unlink', 'relay_token_device', 'bridge_settings_pull', 'bridge_settings_push', 'create_pair_code', 'feature_stages_public'].includes(f))
 ok(!extra.length, 'only the existing link calls and the two new ones were used' + (extra.length ? ': also ' + extra.join(' ') : ''))
 const { fail } = T.done(); bridge.kill('SIGKILL'); for (const tr of tracks) try { tr.stop() } catch {} await api.close().catch(() => {}); process.exit(fail ? 1 : 0)

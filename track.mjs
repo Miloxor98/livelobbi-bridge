@@ -222,7 +222,9 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   const stop = () => { for (const t of timers) clearInterval(t); clearTimeout(endT); clearTimeout(saveT); write('track-queue.json', Q) }
   const status = () => ({ linked: !!creds, handle: info?.handle || '', name: info?.name || '', install: inst.id, queued: Q.length, lastSync, error: lastErr, live: !!S, lost, rejected: lastReject })
 
-  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'), relayToken: () => asDevice('relay_token_device'),
+  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'),
+    // feature stages set from Headquarters (stages.mjs): the same for every computer, so no key is sent
+    stages: () => rpc('feature_stages_public', {}), relayToken: () => asDevice('relay_token_device'),
     // settings between this account's computers (cloudsync.mjs): the same key, and an answer for an older link is dropped
     settingsPull: since => asDevice('bridge_settings_pull', { p_since: Number(since) || 0 }), settingsPush: rows => asDevice('bridge_settings_push', { p_rows: rows }), onLink: f => linkWatch.push(f), _q: () => Q, _end: end }
 }
