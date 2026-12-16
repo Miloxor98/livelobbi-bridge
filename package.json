@@ -84,6 +84,8 @@
       "float.mjs",
       "float-win.cjs",
       "float.html",
+      "recog.mjs",
+      "lvsync.mjs",
       "build-info.json"
     ],
     "directories": {
