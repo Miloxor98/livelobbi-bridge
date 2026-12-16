@@ -50,7 +50,9 @@ export function privateClient(createClient, url, key, realtime) {
   return c
 }
 export function makeRelay({ client, getToken, onMessage, onLegacy, now = () => Date.now(), timers = { set: setTimeout, clear: clearTimeout } }) {
-  let tok = null, chs = null, ready = 0, timer = 0, busy = false, gen = 0, err = ''
+  // epoch: goes up on restart and stop, so a token fetch that was on its way for the old link is never used.
+  // rerun: a tick asked for while one was running (a relink) runs right after it, instead of being dropped.
+  let tok = null, chs = null, ready = 0, timer = 0, busy = false, gen = 0, err = '', epoch = 0, rerun = false, stopped = false
   const guard = makeGuard(), snd = newSender()
   // (the channels are forgotten first: removing one makes the library report it closed, which must not start another leave)
   const leave = () => { const old = chs; chs = null; ready = 0; gen++; if (old) for (const n in old) { try { client.removeChannel(old[n]) } catch {} } }
@@ -67,24 +69,28 @@ export function makeRelay({ client, getToken, onMessage, onLegacy, now = () => D
     }
   }
   async function tick() {
-    if (busy) return; busy = true
+    if (stopped) return
+    if (busy) { rerun = true; return } busy = true; rerun = false
+    const e0 = epoch
     try {
       const t = await getToken()
+      if (e0 !== epoch) return                                                                   // the link changed meanwhile: ask again (below)
       if (!t) { leave(); tok = null; err = 'not linked'; later(60000) }                          // no account linked: nothing to do
       else if (!t.ok) { leave(); tok = null; err = t.error || 'refused'; later(t.error === 'off' ? 600000 : 60000) }   // removed, or the relay is not set up
       else {
         err = ''; if (onLegacy) { try { onLegacy(!!t.legacy) } catch {} }
         await client.realtime.setAuth(t.token)
+        if (e0 !== epoch) return
         if (!chs || !tok || tok.room !== t.room) join(t)
         tok = t; later(Math.max(20000, (t.exp - t.now) * 600))
       }
-    } catch (e) { err = String(e?.message || e); later(20000) }                                  // offline: keep what we have, try again
-    busy = false
+    } catch (e) { if (e0 === epoch) { err = String(e?.message || e); later(20000) } }           // offline: keep what we have, try again
+    finally { busy = false; if (!stopped && (rerun || e0 !== epoch)) { rerun = false; later(0) } }
   }
   return {
-    start: () => later(0),
-    restart: () => { leave(); tok = null; later(0) },                                            // the link changed
-    stop: () => { timers.clear(timer); leave(); tok = null },
+    start: () => { stopped = false; later(0) },
+    restart: () => { epoch++; leave(); tok = null; later(0) },                                   // the link changed
+    stop: () => { stopped = true; epoch++; timers.clear(timer); leave(); tok = null },
     ready: () => !!chs && ready >= 4,
     status: () => ({ on: !!chs && ready >= 4, error: err }),
     send(ev) { if (!chs || ready < 4) return false; const name = route(ev); try { chs[name].send({ type: 'broadcast', event: 'm', payload: stamp(JSON.parse(JSON.stringify(ev, (k, v) => typeof v === 'bigint' ? v.toString() : v)), snd, now()) }) } catch { return false } return true }
