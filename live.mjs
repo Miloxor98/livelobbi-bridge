@@ -27,7 +27,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
-  function reset(quiet) { archive(); S = fresh(); save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   let topT = 0, topKey = ''
@@ -38,6 +38,12 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   }
 
   const CHATS = new Map(), NAMES = new Map()
+  // coins per viewer: the recap and the top gifters need the biggest ones. A LIVE with more than COINS_MAX different gifters
+  // keeps the biggest 80% of that many (the LIVE's coin total is never touched), so the table and the file saved after every
+  // gift cannot grow without end in a very long LIVE
+  const COINS_MAX = 10000
+  let coinN = Object.keys(S.coins || {}).length
+  function trimCoins() { const keep = Object.entries(S.coins).sort((a, b) => b[1].c - a[1].c).slice(0, Math.floor(COINS_MAX * 0.8)); S.coins = Object.fromEntries(keep); coinN = keep.length + 1 }
   function onEvent(ev) {
     if (!ev || !ev.type) return
     if (ev.type === 'liveTop?') return top(true)
@@ -60,6 +66,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     if (ev.sim && !['llwin'].includes(ev.type)) return
     if (ev.type === 'gift') {
       touch(); const id = uid(ev.user); if (!id) return
+      if (!S.coins[id] && ++coinN > COINS_MAX) trimCoins()
       const p = S.coins[id] || (S.coins[id] = { name: ev.user.name || ev.user.handle || id, avatar: '', c: 0 })
       p.c += Number(ev.coins) || 0; if (ev.user.avatar) p.avatar = ev.user.avatar; p.name = ev.user.name || p.name
       S.total += Number(ev.coins) || 0; S.gifts += Number(ev.count) || 1; save(); top()
