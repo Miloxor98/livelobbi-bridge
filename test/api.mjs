@@ -20,9 +20,9 @@ export async function makeApi({ migration = true, port = 8899, conns = 5, securi
       const fn = req.url.split('/rpc/')[1], body = JSON.parse(b || '{}')
       api.calls.push({ fn, body })
       if (api.down && (api.down === true || api.down(fn, body))) { res.writeHead(503); return res.end() }
-      // api.before can hold a call and then fail that same call: it returns 'down' (api.down is judged when the call arrives,
-      // so it cannot pick out a call that is already being held)
-      if (api.before && await api.before(fn, body) === 'down') { res.writeHead(503); return res.end() }
+      // api.before can hold a call and then fail that same call (503) when it is let go: it returns 'fail' (or 'down', the
+      // older name). api.down is judged when a call arrives, so it cannot pick out a call that is already being held.
+      if (api.before) { const said = await api.before(fn, body); if (said === 'fail' || said === 'down') { res.writeHead(503); return res.end() } }
       if (Array.isArray(body.p_free)) body.p_free = '{' + body.p_free.join(',') + '}'   // a list of text, as the real API passes it
       const c = await take(); let status = 200, v
       // the server key (as the voice function uses) acts as the server; everything else is a signed-out caller

@@ -98,7 +98,7 @@ ok(held && held.queued >= 1, 'a "retry" answer keeps the event (' + (held ? held
 await lk.query('rollback'); lockTimeout = 0
 let seen = 0; for (let i = 0; i < 30; i++) { await T2.flush(true); await sleep(100); seen = (await db.query(`select r.n[3]::int v from public.live_session_runs r join public.live_sessions s on s.id = r.session_id where s.room_hash = $1 order by r.first_t desc limit 1`, [rh7])).rows[0].v; if (seen >= 107) break }
 ok(seen === 107 && T2.status().lost === 0, 'sent again once the problem clears: that computer\'s total moves 100 -> 107, nothing lost (' + seen + ')')
-ok(+(await db.query(`select likes from public.live_sessions where room_hash = $1`, [rh7])).rows[0].likes === 357, 'and the 7 likes both computers saw are counted once (357)')
+{ const lk7 = +(await db.query(`select likes from public.live_sessions where room_hash = $1`, [rh7])).rows[0].likes; const b1 = T1b.status(); ok(lk7 === 357, 'and the 7 likes both computers saw are counted once (357; got ' + lk7 + ', other computer queued ' + b1.queued + ', error ' + (b1.error || 'none') + ')') }
 const dup = (await db.query('select count(*)::int n, count(distinct id)::int d from public.app_events')).rows[0]; ok(dup.n === dup.d, 'still no duplicates after retries')
 // corrupted files on disk don't break anything
 const H4 = fs.mkdtempSync(path.join(os.tmpdir(), 'llh4-')); fs.writeFileSync(path.join(H4, 'track-queue.json'), '{{{nope'); fs.writeFileSync(path.join(H4, 'install.json'), 'garbage'); fs.writeFileSync(path.join(H4, 'track-session.json'), '[1,2')

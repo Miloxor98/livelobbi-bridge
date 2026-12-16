@@ -34,7 +34,7 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
     if (!secure && c) write('device.json', c, 0o600)
     return secure
   }
-  let creds = loadCreds(), lastErr = '', lastSync = 0, back = 0, nextTry = 0, busy = false, lost = 0, lastReject = '', info = creds ? { handle: creds.handle, name: creds.name } : null
+  let creds = loadCreds(), lastErr = '', lastSync = 0, back = 0, nextTry = 0, lost = 0, lastReject = '', info = creds ? { handle: creds.handle, name: creds.name } : null
   // Everything that is waiting to be sent, and the LIVE being counted, belongs to ONE link (this computer's key for one account).
   // owner() names it. gen goes up every time the link changes, so an answer to a request made under an older link is ignored.
   const owner = () => (creds && creds.device_id) || ''
@@ -79,9 +79,21 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   // the key never leaves this module, and an answer that arrives after the link changed is thrown away
   const linkWatch = []
   const asDevice = async (fn, extra) => { const c = creds, g = gen; if (!c) return null; const j = await rpc(fn, { p_device: c.device_id, p_secret: c.secret, ...(extra || {}) }); return g === gen ? j : null }
-  async function flush(force) {
-    if (busy || (!force && Date.now() < nextTry)) return
-    busy = true
+  // One send at a time. A forced send asked for while another is on its way used to be dropped without a word, so
+  // `await flush(true)` could return before anything was tried (and its error was not set yet), and an event queued during
+  // the send waited for the next timer. Now that caller waits for the send on its way AND one more that starts after it.
+  let running = null, follow = null
+  function flush(force) {
+    if (running) {
+      if (!force) return running
+      if (!follow) follow = running.then(() => { follow = null; return flush(true) })
+      return follow
+    }
+    if (!force && Date.now() < nextTry) return Promise.resolve()
+    running = flushNow().finally(() => { running = null })
+    return running
+  }
+  async function flushNow() {
     const g = gen, c = creds          // this request belongs to this link, whatever happens while it is on its way
     try {
       if (!c) {
@@ -91,7 +103,9 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
         return
       }
       const mine = e => e.a === c.device_id
-      while (Q.some(mine)) {
+      // events queued while a batch is on its way go out in the same send (a heartbeat can arrive during a slow answer);
+      // every round removes what it sent or stops with an error, and a steady stream cannot keep one send going forever
+      for (let round = 0; round < 50 && Q.some(mine); round++) {
         const batch = Q.filter(mine).slice(0, BATCH)
         // only what the server needs: internal fields stay here
         const j = await rpc('bridge_sync', { p_device: c.device_id, p_secret: c.secret, p_events: batch.map(({ a, tries, ...e }) => e), p_now: Date.now() })
@@ -114,14 +128,12 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
         info = { handle: j.handle, name: j.name, premium: j.premium }
         if (c.handle !== j.handle || c.name !== j.name) { c.handle = j.handle; c.name = j.name; saveCreds(c) }
         if (again) throw new Error('server busy, retrying ' + again)
-        if (batch.length < BATCH) break
       }
       lastSync = Date.now(); lastErr = ''; back = 0
     } catch (e) {
       // offline or the server is down: try again later, waiting longer each time (up to 10 minutes). Not if this was for an old link.
       if (g === gen) { back = Math.min(600000, back ? back * 2 : 20000); nextTry = Date.now() + back; lastErr = String(e?.message || e) }
     } finally {
-      busy = false
       if (g !== gen) setTimeout(() => flush(true), 0)   // the link changed meanwhile: send for the new one now
     }
   }
@@ -222,7 +234,9 @@ export function makeTrack({ HOME, VERSION, isTest, desk }) {
   const stop = () => { for (const t of timers) clearInterval(t); clearTimeout(endT); clearTimeout(saveT); write('track-queue.json', Q) }
   const status = () => ({ linked: !!creds, handle: info?.handle || '', name: info?.name || '', install: inst.id, queued: Q.length, lastSync, error: lastErr, live: !!S, lost, rejected: lastReject })
 
-  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'), relayToken: () => asDevice('relay_token_device'),
+  return { push, live, event, state, onSource, link, unlink, status, flush, stop, access: () => asDevice('bridge_access'),
+    // feature stages set from Headquarters (stages.mjs): the same for every computer, so no key is sent
+    stages: () => rpc('feature_stages_public', {}), relayToken: () => asDevice('relay_token_device'),
     // settings between this account's computers (cloudsync.mjs): the same key, and an answer for an older link is dropped
     settingsPull: since => asDevice('bridge_settings_pull', { p_since: Number(since) || 0 }), settingsPush: rows => asDevice('bridge_settings_push', { p_rows: rows }), onLink: f => linkWatch.push(f), _q: () => Q, _end: end }
 }

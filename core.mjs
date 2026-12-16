@@ -24,6 +24,8 @@ import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
 import { makeFeatures } from './features.mjs'
+import { makeStages } from './stages.mjs'
+import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
@@ -71,23 +73,39 @@ const SYNCFILES = makeSyncFiles({ HOME, sync: SYNC, can: () => FEAT.can('sync'),
 // cached one the rest of the Bridge uses (refreshed in the background, kept for a short while offline).
 let teamSeen = null; const TEAM_GRACE = Math.min(Number(process.env.LL_TEAM_GRACE) || 15 * 60000, 15 * 60000)   // a setting may shorten it, never lengthen it
 const teamHas = (v, f) => v.founder === true || (Array.isArray(v.early) ? v.early : []).some(e => e === 'dev' || (!!f && e === f))
-const teamFor = f => {
+const teamFor = (f, has = teamHas) => {
   try {
     const a = ACCESS.v, fresh = !!(a && a.ok && !a.cached)
     if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
     // The experimental TikTok playback recording is stricter than everything else: it runs only on an answer the server
     // itself gave within the normal re-check time. A remembered answer never counts for it, not even for a minute, so if
     // LiveLobbi cannot be asked it is off at once (the re-check below asks early, so a healthy link never lapses).
-    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && teamHas(a, f)
+    if (f === 'capture') return fresh && Date.now() - ACCESS.at <= ACC_TTL && has(a, f)
     // A fresh answer from the server decides, and a fresh "no" always wins. Only if LiveLobbi cannot be asked for a
     // moment (a network blip, or the server saying "slow down") does the last answer it gave during this run still count
     // for a short while, so a recording or listening session does not drop mid-LIVE. An answer kept on disk from an
     // earlier run never counts.
     const use = fresh ? a : (a && a.ok === false && !a.offline ? null : (teamSeen && Date.now() - teamSeen.at < TEAM_GRACE ? teamSeen.v : null))
-    return !!use && teamHas(use, f)
+    return !!use && has(use, f)
   } catch { return false }
 }
-const FEAT = makeFeatures({ isDev: teamFor })
+// Paid features: the capabilities in the same shared answer (caps.mjs). Like Premium on pages, a remembered answer counts while
+// LiveLobbi cannot be reached (up to the access grace); a fresh "no" from the server, an unlink or a revoke applies at once.
+const capFor = c => {
+  try {
+    const a = ACCESS.v
+    if (!a || !a.ok || Date.now() - ACCESS.at > ACC_TTL) access().catch(() => {})
+    return !!a && a.ok === true && capsOf(a).includes(c)
+  } catch { return false }
+}
+// Stages set from Headquarters (stages.mjs): asked at start and every minute; the built-in table when LiveLobbi has not answered.
+// Settings may only make these shorter.
+// The last answer is saved in this Bridge's own data folder (stages.json) so a feature LiveLobbi turned off stays off offline.
+const STAGES = makeStages({ ask: () => TRACK ? TRACK.stages() : Promise.reject(new Error('off')), file: path.join(HOME, 'stages.json'),
+  every: Math.min(Number(process.env.LL_STAGE_EVERY) || 60000, 60000), keep: Math.min(Number(process.env.LL_STAGE_KEEP) || 600000, 600000) })
+const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES.of(f),
+  isCore: f => teamFor(f, v => v.founder === true || (Array.isArray(v.early) && v.early.includes('dev'))),
+  isFounder: f => teamFor(f, v => v.founder === true), isBeta: f => teamFor(f, v => v.beta === true) })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
@@ -220,7 +238,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/api/state') {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, testLevel, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
+    return res.end(JSON.stringify({ app: 'livelobbi-bridge', version: VERSION, build: BUILD, update: DESK ? '' : latest, desk: DESK ? DESK.info() : null, fxDev: FX.isDev(), features: FEAT.map(), stages: STAGES.status(), active: { moments: (() => { try { return MOMENTS.working() } catch { return false } })(), voice: (() => { try { return !!(VOICE && VOICE._engine()) } catch { return false } })() }, username, avatar: hostPic, state, test: testOn, testLevel, cloud: roomOk, error: lastError, games: wss.clients.size, live: LIVE ? LIVE.info() : null, account: TRACK ? TRACK.status() : null }))
   }
   if (url.pathname === '/api/user' && req.method === 'POST') {
     let body = ''
@@ -301,7 +319,7 @@ const server = http.createServer((req, res) => {
   if (LIVE && LIVE.route(url, req, res, cors)) return
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
   if (url.pathname === '/api/access' && req.method === 'GET') {
-    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
+    access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, capabilities: capsOf(a), plan: typeof a.plan === 'string' ? a.plan : (a.premium ? 'premium' : 'free'), cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
     return
   }
   if (url.pathname === '/api/lan') return lanApi(req, res, cors, local, trusted)
@@ -440,6 +458,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
 }
 try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
+STAGES.start()
 // Account-wide settings travel between the computers linked to this account, through that same link. Only while the
 // account may use settings sync; device-only things never leave (see cloudsync.mjs).
 if (TRACK) try { CLOUD = makeCloudSync({ HOME, sync: SYNC, track: TRACK, can: () => FEAT.can('sync'), every: Number(process.env.LL_CLOUD_EVERY) || 5 * 60000, quiet: Number(process.env.LL_CLOUD_QUIET) || 4000, gap: Number(process.env.LL_CLOUD_GAP) || 6000 }) } catch { CLOUD = null }
@@ -584,7 +603,7 @@ function diag(where, e) {
     m = m.replace(/llk_[\w-]+/g, 'key').replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
       .replace(/\/(Users|home|root|var\/folders)\/[^/\s]+/g, '/~').replace(/[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+/gi, '~').replace(/@[\w.]{2,}/g, '@user')
       .replace(/\b(sb_[a-z]+_|eyJ)[\w.-]+/g, 'key').replace(/\b[a-f0-9]{16,}\b/gi, '#').replace(/\b\d{6,}\b/g, '#').replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, 'ip')
-    const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
+    const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; if (Object.keys(diagSeen).length > 300) for (const x in diagSeen) delete diagSeen[x]; diagSeen[k] = Date.now()
     TRACK.push('diag', { d: (where + ': ' + m).slice(0, 300) })
   } catch {}
 }
@@ -597,7 +616,9 @@ process.on('uncaughtException', e => {
 
 // ---------- updates: tell the streamer the moment a new Bridge is out ----------
 let latest = ''
-const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false } return false }
+// a test build (3.4.3-test.1) is newer than 3.4.2 and older than 3.4.3: the old reading turned '3-test' into 0, so a test build
+// was told to "update" to the older release (the site showed its update bar and popup over every page)
+const newer = (a, b) => { const p = v => String(v || 0).replace(/^v/, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0), x = p(a), y = p(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) } return !/-/.test(String(a)) && /-/.test(String(b)) }
 async function checkUpdate() {
   if (STAGING) return   // a staging Bridge asks production nothing, not even for the newest version
   try {
@@ -639,7 +660,7 @@ const who = u => ({
   ...badgesOf(u)
 })
 // opponent chat rooms for LobbiView (see opp.mjs)
-const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: WebcastEvent, can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
+const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: { ...WebcastEvent, DISCONNECTED: ControlEvent.DISCONNECTED },   /* the connector's 'disconnected' is a ControlEvent */ can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
 setInterval(() => OPP.tick(), 15000).unref?.()
 // profile picture: a size browsers can show (TikTok sometimes lists a .heic first, which most browsers can't)
 function pic(u) {
@@ -700,6 +721,10 @@ function startLive() {
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
+  // one retry per connection: TikTok's "stream ended" is followed by its own "disconnected", and the second must not start a
+  // second timer (the first one was left running and tore down the next connection a few seconds after it came up)
+  let retrying = false
+  const retryIn = ms => { if (my !== gen || retrying) return; retrying = true; clearTimeout(retryT); retryT = setTimeout(startLive, ms) }
   on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
   // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
   // Only the new level is in the notice; nothing is guessed here.
@@ -772,7 +797,7 @@ function startLive() {
     const mm = all.match(/"multi"[^0-9]{0,40}"value"\s*:\s*"?([23])/) || all.match(/\b[xX]\s?([23])\b/) || all.match(/\b([23])\s?[xX]\b/)
     if (!mm) return
     const multi = Number(mm[1]), key = method + ':' + multi + ':' + Math.floor(Date.now() / 20000)
-    if (buffSeen[key]) return; buffSeen[key] = 1
+    if (buffSeen[key]) return; if (Object.keys(buffSeen).length > 200) buffSeen = {}; buffSeen[key] = 1   // a key per 20 seconds: kept small in a long LIVE
     send({ type: 'battleTask', kind: 'buff', multi, shown: multi, result: 0, text: method + ' ' + all.slice(0, 400) })
   }
   if (typeof c.processProtoMessageFetchResult === 'function') {
@@ -812,8 +837,10 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live') ; retryT = setTimeout(startLive, 20000) })
-  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryT = setTimeout(startLive, 4000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
+  // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped
+  // connection was only noticed by the 45-second watchdog below, and pages said "Reading chat" while nothing came in.
+  c.on(ControlEvent.DISCONNECTED, () => { if (my !== gen || retrying) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryIn(4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
@@ -821,8 +848,9 @@ function startLive() {
       if (my !== gen) return
       retry++
       const wait = Math.min(30, 5 * retry)
+      if (retrying) return
       setState('offline', whyNot(err))
-      retryT = setTimeout(startLive, wait * 1000)
+      retryIn(wait * 1000)
     })
 }
 // Why there is no LIVE connection, in one word the app can explain honestly:

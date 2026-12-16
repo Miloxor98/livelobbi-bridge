@@ -21,6 +21,9 @@ The database tests run on a real PostgreSQL server set up the way hosted Supabas
   - `local-api.mjs` (31): the real Bridge process: other websites, and other devices on the network with and without the network key.
   - `compat-pages.mjs` (46): every kind of page in headless Chrome against the real Bridge with the site in its after-lockdown state, plus a private link with the key after `#`.
   - `hosted-relay-check.mjs`: NOT part of the automated run. Checks the relay, token reach and limits against a real staging project; instructions at the top of the file and in the site repo's `QA/STAGING_RUNBOOK.md`.
+- `founder-hq.mjs` (70): Founder Headquarters SQL (site `2026-12-founder-hq.sql`): only the founder gets answers, audit rows for every change, no leaks, rollback.
+- `browser-hq.mjs` (43): the `/hq/` page in headless Chrome against the stand-in server: gate, every section, confirmations, undo, phone width, contrast. `LL_SHOTS=<folder>` saves screenshots.
+- `prod-guard.mjs`: no local suite can try production (proxy trap, guard, browser flags, the site's own test guard). KI-NEW-3.
 - `api.mjs`, `child.mjs`: the stand-in for the Supabase API (can hold or fail single calls) and the one-Bridge-per-process runner.
 - `qa-repro-v1.mjs`: shows each defect in revision 1 of the migration: `npm run test:repro-v1 -- path/to/old-migration.sql`.
 

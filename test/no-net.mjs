@@ -40,10 +40,18 @@ net.Socket.prototype.connect = function (...args) {
 { const me = '--import ' + import.meta.url, cur = process.env.NODE_OPTIONS || ''
   if (!cur.includes(import.meta.url)) process.env.NODE_OPTIONS = (cur + ' ' + me).trim() }
 
-// no proxy either: the proxy settings are removed from this process and from every process it starts (browsers, Python,
-// Node, curl, npm, yarn, docker, gcloud), and Node's own proxy support is switched off for the processes it starts
-for (const k of Object.keys(process.env)) if (PROXY_KEYS(k) || /^(NODE_USE_ENV_PROXY|CLOUDSDK_PROXY_TYPE|ELECTRON_GET_USE_PROXY)$/.test(k)) delete process.env[k]
-for (const k of ['NO_PROXY', 'no_proxy']) process.env[k] = 'localhost,127.0.0.1,::1'
+// no way around it through a proxy either. Under `ll check` (LL_NONET_TRAP set) every proxy setting points at the runner's
+// trap on this computer, which writes down the host and refuses it (scripts/ll/nettrap.mjs, KI-NEW-3): a program that ignores
+// this guard (a browser, Python, curl, Deno) and follows a proxy setting is caught and reported instead of reaching the
+// computer's real proxy. Run on its own (no trap), the proxy settings are removed from this process and every process it starts.
+export const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'npm_config_proxy', 'npm_config_https_proxy',
+  'YARN_HTTP_PROXY', 'YARN_HTTPS_PROXY', 'DOCKER_HTTP_PROXY', 'DOCKER_HTTPS_PROXY', 'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'ELECTRON_GET_USE_PROXY']
+{ const trap = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LL_NONET_TRAP || '') ? process.env.LL_NONET_TRAP : ''
+  for (const k of PROXY_VARS) { if (trap && k !== 'ELECTRON_GET_USE_PROXY') process.env[k] = trap; else delete process.env[k] }
+  for (const k of ['NO_PROXY', 'no_proxy']) process.env[k] = 'localhost,127.0.0.1,::1'
+  for (const k of ['NODE_USE_ENV_PROXY', 'CLOUDSDK_PROXY_ADDRESS', 'CLOUDSDK_PROXY_PORT', 'CLOUDSDK_PROXY_TYPE']) delete process.env[k] }
+// (QA-160, this branch) also every other proxy-looking setting, unless the runner's trap holds it
+for (const k of Object.keys(process.env)) if ((PROXY_KEYS(k) || /^(NODE_USE_ENV_PROXY|CLOUDSDK_PROXY_TYPE|ELECTRON_GET_USE_PROXY)$/.test(k)) && !(PROXY_VARS.includes(k) && /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LL_NONET_TRAP || '') && k !== 'ELECTRON_GET_USE_PROXY')) delete process.env[k]
 if (/--use-env-proxy/.test(process.env.NODE_OPTIONS || '')) process.env.NODE_OPTIONS = process.env.NODE_OPTIONS.replace(/\s*--use-env-proxy\b/g, '').trim()
 // and in this process: if Node already put fetch() behind the proxy, put it back on a direct connection (which the guard
 // above then judges like any other). The proxy's address stays refused either way.

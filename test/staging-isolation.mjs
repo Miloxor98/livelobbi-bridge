@@ -10,7 +10,9 @@ import { tally, SITE as REPO } from './pg.mjs'
 const T = tally('staging-isolation'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
 const PROD = /towipxebbouslkhygfvb|sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG/, PRODNET = /towipxebbouslkhygfvb|(^|[./])livelobbi\.com|stripe\.com|supabase\.co/
 const here = path.dirname(fileURLToPath(import.meta.url)), siteScript = REPO + 'scripts/staging-site.mjs', bridgeScript = path.join(here, '..', 'scripts', 'staging.mjs')
-const run = (file, env) => spawnSync(process.execPath, [file], { env: { PATH: process.env.PATH, HOME: os.tmpdir(), ...env }, timeout: 8000 })
+// (KI-NEW-3) a fresh environment, but never without the network guard: these start with production's address on purpose
+const NONET = '--import ' + pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'no-net.mjs')).href
+const run = (file, env) => spawnSync(process.execPath, [file], { env: { PATH: process.env.PATH, HOME: os.tmpdir(), NODE_OPTIONS: NONET, ...(process.env.LL_NONET_LOG ? { LL_NONET_LOG: process.env.LL_NONET_LOG } : {}), ...(process.env.LL_NONET_TRAP ? { LL_NONET_TRAP: process.env.LL_NONET_TRAP } : {}), ...env }, timeout: 8000 })
 // refusals
 ok(run(siteScript, {}).status === 2 && run(siteScript, { LL_STAGING_URL: 'https://towipxebbouslkhygfvb.supabase.co', LL_STAGING_KEY: 'k' }).status === 3 && run(siteScript, { LL_STAGING_URL: 'https://stage.supabase.co', LL_STAGING_KEY: 'sb_publishable_4h1QuVszyMvqKJGjlAsWqg_itsdlEPG' }).status === 3, 'the staging site refuses to start without settings, with production\'s address, or with production\'s key')
 const core = path.join(here, '..', 'core.mjs'), tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'llsd-'))
@@ -43,7 +45,7 @@ const env = { ...process.env, LL_STAGING_URL: 'http://localhost:8092', LL_STAGIN
 const site = spawn(process.execPath, [siteScript], { env, stdio: 'ignore' }); process.on('exit', () => site.kill('SIGKILL'))
 const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'llsh-')), data = path.join(fakeHome, 'staging-data'), netlog = path.join(fakeHome, 'net.log')
 fs.mkdirSync(data); fs.writeFileSync(path.join(data, 'bridge.json'), JSON.stringify({ username: 'stagingtest' }))
-const bridge = spawn(process.execPath, [bridgeScript], { env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, LL_STAGING_DATA: data, LL_NO_OPEN: '1', LL_NETLOG: netlog, NODE_OPTIONS: '--import ' + pathToFileURL(path.join(here, 'net-log.mjs')).href }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGTERM'))
+const bridge = spawn(process.execPath, [bridgeScript], { env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, LL_STAGING_DATA: data, LL_NO_OPEN: '1', LL_NETLOG: netlog, NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --import ' + pathToFileURL(path.join(here, 'net-log.mjs')).href).trim() }, stdio: 'ignore' }); process.on('exit', () => bridge.kill('SIGTERM'))
 const S = 'http://localhost:8091', B = 'http://localhost:8787'
 let up = false; for (let i = 0; i < 50 && !up; i++) { await sleep(250); try { up = (await fetch(S + '/assets/config.js')).ok && (await fetch(B + '/api/state')).ok } catch {} }
 ok(up, 'the staging site and the staging Bridge start')

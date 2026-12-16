@@ -14,8 +14,9 @@ import { launch, LOCAL_URL } from './browser-guard.mjs'
 import fs from 'fs'; import os from 'os'; import path from 'path'; import http from 'http'; import net from 'net'
 import { spawn } from 'child_process'; import { fileURLToPath } from 'url'
 const T = tally('net-guard'), ok = T.ok
-const PROD = 'towipxebbouslkhygfvb.supabase.co.invalid', SITE = 'livelobbi.com.invalid'
-const red = s => String(s).replace(/towipxebbouslkhygfvb/g, '<prod>')
+// a decoy project name: the runner fails a test that names production's project (KI-NEW-3)
+const PROD = 'prod-decoy-ref.supabase.co.invalid', SITE = 'livelobbi.com.invalid'
+const red = s => String(s).replace(/prod-decoy-ref/g, '<prod>')
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const NONET = fileURLToPath(new URL('./no-net.mjs', import.meta.url))
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'll-netguard-')); process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }))
