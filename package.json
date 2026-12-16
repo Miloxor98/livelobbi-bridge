@@ -86,6 +86,8 @@
       "float.html",
       "recog.mjs",
       "lvsync.mjs",
+      "testmode.mjs",
+      "testmode.html",
       "build-info.json"
     ],
     "directories": {

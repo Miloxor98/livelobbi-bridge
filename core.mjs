@@ -34,6 +34,8 @@ import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
+import { makeTestMode } from './testmode.mjs'
+const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
@@ -121,7 +123,6 @@ let username = clean(cfg.username)
 let hostPic = cfg.avatar && cfg.avatarFor === username ? cfg.avatar : ''
 let state = username ? 'connecting' : 'setup'   // setup | connecting | live | offline
 let lastError = ''
-let testT = null
 
 // ---------- friendly console ----------
 const LOG = []
@@ -278,16 +279,7 @@ const server = http.createServer((req, res) => {
     })
     return
   }
-  if (url.pathname === '/api/test' && req.method === 'POST') {
-    // { level: 'quiet' | 'normal' | 'busy' | 'viral' | 'stress' } starts (or changes) the test; { on: false } stops it; nothing toggles
-    let b = ''; req.on('data', d => { b += d; if (b.length > 500) req.destroy() })
-    req.on('end', () => {
-      let j = {}; try { j = JSON.parse(b || '{}') } catch {}
-      if (j.on === false) setTest(false); else if (j.level && LEVELS[j.level]) setTest(true, j.level); else setTest(!testOn)
-      res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, test: testOn, level: testLevel }))
-    })
-    return
-  }
+  if (TM.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)), page: TEST_HTML })) return   // Test mode's page and its controls (testmode.mjs)
   // the Control Center and Overlay FX screens load from livelobbi.com so they update without a new Bridge;
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
@@ -407,7 +399,7 @@ const wss = new WebSocketServer({ server })
 let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
-let testOn = false, testMid = 0
+let testOn = false
 const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
@@ -595,6 +587,7 @@ wss.on('connection', (ws, req) => {
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
+      if (m.type === 'sim' && testOn) TM.heard(m.event)   // a game saying what it is doing: Test mode's contestants answer it
       // LiveLobbi is speaking (Chat Voices reads a message out): LobbiVoice ignores commands for as long as that takes, so
       // the computer's own voice coming back through the microphone can never press anything
       if (m.type === 'sim' && m.event?.type === 'ttsstate' && m.event.state?.now && VOICE) { const k = m.event.state.now.key; if (k !== lastSpoken) { lastSpoken = k; VOICE.hold(Math.min(15000, 1500 + 75 * String(m.event.state.now.text || '').length)) } }
@@ -875,73 +868,10 @@ function whyNot(err) {
 // TikTok can go quiet without saying so: reconnect if nothing arrives for a while
 setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive() }, 5000)
 
-// ---------- test mode: pretend viewers are chatting ----------
-const FAKE = ['skypops', 'halo_queen', 'zay', 'cloudrider', 'milofan99', 'nova', 'kai', 'ava']
-const WORDS = ['A', 'E', 'I', 'O', 'U', 'R', 'S', 'T', 'N', 'L', 'lets gooo', 'W stream', 'cat', 'pizza', 'guitar', 'angel', 'rocket', 'is it a dog', 'hello!']
-let testLikes = 0
-// how busy the pretend LIVE is: events per tick and ticks per second. Everything is marked test: no real like total, win
-// record, session, recap, gift credit or paid voice ever counts it (Chat Voices reads pretend lines with the free voice).
-const LEVELS = {
-  quiet:  { ms: 2600, n: 1, gift: .03, big: .002, join: .05, like: .2, battle: false, burst: 0 },
-  normal: { ms: 1300, n: 1, gift: .06, big: .02, join: .08, like: .3, battle: false, burst: 0 },
-  busy:   { ms: 450, n: 1, gift: .1, big: .03, join: .12, like: .5, battle: true, burst: 0 },
-  viral:  { ms: 180, n: 2, gift: .14, big: .04, join: .2, like: .7, battle: true, burst: .01 },
-  stress: { ms: 60, n: 3, gift: .2, big: .05, join: .3, like: .9, battle: true, burst: .02 }
-}
-let testLevel = 'normal', testBattleT = null
-const LONG = ['ThisIsAVeryLongTikTokUsername_2026', '✨Princess Nessa 💖✨', 'official.dan.the.creator.real', '中文名字的观众', 'Big Yella 😩❤️']
-function fakeUser(i) {
-  const pool = testLevel === 'quiet' || testLevel === 'normal' ? FAKE : FAKE.concat(LONG), n = pool[(i ?? Math.random() * pool.length) | 0]
-  const k = Math.abs([...n].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7)), lvl = testLevel === 'quiet' || testLevel === 'normal' ? FAKE.indexOf(n) * 6 + 1 : 1 + k % 50
-  return { id: 'test_' + n, handle: n, name: n, avatar: '', lvl, fan: k % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }
-}
-function testTick() {
-  const L = LEVELS[testLevel] || LEVELS.normal
-  for (let i = 0; i < L.n; i++) {
-    const u = fakeUser(), t = WORDS[Math.random() * WORDS.length | 0], r = Math.random()
-    send({ type: 'chat', user: u, text: t, mid: 'test' + (++testMid), test: true })
-    if (Math.random() < L.join) send({ type: 'join', user: u, test: true })
-    if (r < L.gift) {
-      // a streak: taps as it builds, then one final gift with the total (the way TikTok sends real streaks)
-      const n = 1 + (Math.random() * (testLevel === 'quiet' ? 3 : 15) | 0)
-      if (n > 3 && testLevel !== 'quiet') for (let k = 1; k < n; k += 3) setTimeout(() => { if (testOn) send({ type: 'giftTap', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: k, image: '', test: true }) }, k * 120)
-      setTimeout(() => { if (testOn) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: n, coins: n, image: '', test: true }) }, n * 120)
-    } else if (r < L.gift + L.big) { const g = Math.random() < .5 ? ['Galaxy', 1000] : Math.random() < .7 ? ['Lion', 29999] : ['TikTok Universe', 44999]; send({ type: 'gift', user: u, gift: g[0], giftId: 0, coinsEach: g[1], count: 1, coins: g[1], image: '', test: true }) }
-    else if (r < L.gift + L.big + .04) send({ type: 'follow', user: u, test: true })
-    else if (r < L.gift + L.big + .06) send({ type: 'share', user: u, test: true })
-    if (Math.random() < .03) send({ type: 'viewers', count: { quiet: 20, normal: 120, busy: 900, viral: 12000, stress: 40000 }[testLevel] + (Math.random() * 60 | 0), test: true })
-    if (Math.random() < L.like) { const c = { quiet: 3, normal: 7, busy: 15, viral: 40, stress: 90 }[testLevel] || 7; testLikes += c; send({ type: 'like', user: u, count: c, total: likeTotal + testLikes, test: true }) }   // the real like total is never touched
-  }
-  // a sudden rush: a wave of chat and gifts at once
-  if (L.burst && Math.random() < L.burst) for (let k = 0; k < 30; k++) setTimeout(() => { if (!testOn) return; const u = fakeUser(); send({ type: 'chat', user: u, text: 'W', mid: 'test' + (++testMid), test: true }); if (k % 5 === 0) send({ type: 'gift', user: u, gift: 'Finger Heart', giftId: 5487, coinsEach: 5, count: 1, coins: 5, image: '', test: true }) }, k * 40)
-}
-// a pretend battle with an opponent, a 2x window and a result, on the busier levels (battle ids start with "test", so
-// Battle Tools never counts it in the win record)
-function testBattle() {
-  clearTimeout(testBattleT); if (!testOn || !(LEVELS[testLevel] || {}).battle) return
-  const id = 'test' + Date.now(), start = Date.now(), end = start + 90000; let us = 0, them = 0
-  const hosts = () => [{ userId: 'test_me', handle: username || 'you', name: username || 'You', score: us, me: true, top: [] }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', score: them, top: [] }]
-  send({ type: 'battleStart', battleId: id, anchors: [{ userId: 'test_me', nickname: username || 'You' }, { userId: 'test_opp', nickname: 'opponent.test' }], test: true })
-  const tick = () => {
-    if (!testOn) return
-    us += Math.random() * 400 | 0; them += Math.random() * 420 | 0
-    send({ type: 'battleScore', battleId: id, hosts: hosts(), start, end, now: Date.now(), test: true })
-    const o = fakeUser(); if (Math.random() < .5) send({ type: 'oppChat', room: 'opponent.test', user: o, text: 'push!', test: true })
-    if (Math.random() < .2) send({ type: 'oppEv', kind: 'gift', room: 'opponent.test', at: Date.now(), user: o, gift: 'Rose', coins: 5, test: true })
-    if (Date.now() - start > 30000 && Date.now() - start < 33000) send({ type: 'battleTask', kind: 'buff', multi: 2, shown: 2, result: 0, battleId: id, test: true })
-    if (Date.now() < end) testBattleT = setTimeout(tick, 2000)
-    else { send({ type: 'battleEnd', battleId: id, test: true, results: [{ userId: 'test_me', handle: username || 'you', name: username || 'You', result: us >= them ? 'win' : 'lose', score: us }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', result: us >= them ? 'lose' : 'win', score: them }] }); testBattleT = setTimeout(testBattle, 20000) }
-  }
-  tick()
-}
-function setTest(on, level) {
-  if (level && LEVELS[level]) testLevel = level
-  testOn = on; clearInterval(testT); clearTimeout(testBattleT); testLikes = 0
-  if (!on) { say('   Test mode off.'); return }
-  say('   Test mode on (' + testLevel + '): pretend viewers are chatting.')
-  testT = setInterval(testTick, (LEVELS[testLevel] || LEVELS.normal).ms)
-  if ((LEVELS[testLevel] || {}).battle) testBattleT = setTimeout(testBattle, 3000)
-}
+// ---------- test mode: pretend viewers, contestants, recognition and battles (testmode.mjs) ----------
+const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
+let testLevel = TM.level()
+const setTest = (on, level) => TM.set(on, level)
 
 let tries = 0
 async function busy() {
@@ -1052,7 +982,7 @@ label.f{font-size:13px;color:#ddd6f5}
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
   <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
   <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="lvb" style="margin-top:10px" hidden><img src="/ui/eye.webp" alt=""><span>LobbiView</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
-  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
+  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><a class="btn" href="/test" target="_blank" rel="noopener" style="min-height:44px;display:inline-flex;align-items:center;text-decoration:none"><span>Test settings</span></a><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>

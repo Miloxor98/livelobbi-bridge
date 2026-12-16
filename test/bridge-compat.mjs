@@ -109,7 +109,9 @@ const likesSrc = fs.readFileSync(path.join(ROOT, 'likes.mjs'), 'utf8'), likeLive
 // joins go through recog.mjs since S02: the fields every join has are the ones memberOf starts with (act, rankNo and note only when TikTok sends them)
 const recogSrc = fs.readFileSync(path.join(ROOT, 'recog.mjs'), 'utf8'), joinLive = (recogSrc.match(/const o = \{ type: 'join', ([^\n]*?) \}/) || [])[1]
 const live = { chat: liveKeys('chat'), like: core.includes('LIKES.take(d, who)') && likeLive ? keysOf(likeLive) : liveKeys('like'), follow: liveKeys('follow'), share: liveKeys('share'), join: joinLive ? keysOf(joinLive) : liveKeys('join'), gift: [...keysOf(giftBase.replace(/\([^)]*\)/g, '')), 'count', 'coins'] }
-const testKeys = [...core.matchAll(/send\(\{ type: '([a-z]+)', ([^\n]*?), test: true \}\)/g)].reduce((o, m) => { (o[m[1]] ||= new Set()); for (const k of keysOf(m[2])) o[m[1]].add(k); return o }, {})
+// Test mode lives in testmode.mjs since Assignment 01 task 3: its events go out through out({...}) (marked test there) or send({..., test: true })
+const tmSrc = fs.readFileSync(path.join(ROOT, 'testmode.mjs'), 'utf8')
+const testKeys = [...tmSrc.matchAll(/(?:out\(\{ type: '([a-z]+)', ([^\n]*?) \}\))|(?:send\(\{ type: '([a-z]+)', ([^\n]*?), test: true \}\))/g)].map(m => [m[0], m[1] || m[3], m[2] || m[4]]).reduce((o, m) => { (o[m[1]] ||= new Set()); for (const k of keysOf(m[2])) o[m[1]].add(k); return o }, {})
 const gaps = Object.entries(live).filter(([t, ks]) => ks && testKeys[t]).map(([t, ks]) => [t, ks.filter(k => !testKeys[t].has(k))]).filter(([, g]) => g.length)
 ok(Object.values(live).every(Boolean) && Object.keys(testKeys).length >= 6 && gaps.length === 0, 'every field of a live TikTok event is also in its Test mode version (chat, like, gift, join, follow, share)' + (gaps.length ? ': missing ' + gaps.map(([t, g]) => t + '.' + g.join('/')).join(', ') : ''))
 
