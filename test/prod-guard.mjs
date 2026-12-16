@@ -63,12 +63,16 @@ ok(/nettrap\.startTrap\(nonet\)/.test(ll) && /nettrap\.trapEnv\(trap\.url\)/.tes
 
 // ---- 3. the test files ----
 const files = fs.readdirSync(DIR).filter(f => f.endsWith('.mjs') && f !== 'prod-guard.mjs').map(f => [f, fs.readFileSync(path.join(DIR, f), 'utf8')])
-const launches = files.flatMap(([f, s]) => s.split('\n').map((l, i) => [f + ':' + (i + 1), l])).filter(([, l]) => /chromium\.launch\(/.test(l))
-const kitSrc = files.find(x => x[0] === 'browser-kit.mjs')[1], kitFlags = /const NOWHERE = \['--no-proxy-server', '--host-resolver-rules=MAP \* ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127\.0\.0\.1'\]/.test(kitSrc) && /\.\.\.NOWHERE\]/.test(kitSrc)
-const openLaunch = launches.filter(([w, l]) => !(/--no-proxy-server/.test(l) && /--host-resolver-rules=MAP \* ~NOTFOUND/.test(l)) && !(w.startsWith('browser-kit.mjs:') && kitFlags))
-ok(launches.length >= 4 && !openLaunch.length, `every browser a test starts has no proxy and resolves no outside names (${launches.length} launches)` + (openLaunch.length ? ': open in ' + openLaunch.map(x => x[0]).join(', ') : ''))
+const launches = files.flatMap(([f, s]) => s.split('\n').map((l, i) => [f + ':' + (i + 1), l])).filter(([, l]) => /chromium\.launch\(/.test(l) && !/^\s*\/\//.test(l))
+// the one place browsers start (QA-160): browser-guard.mjs, whose NOWHERE carries both flags; the kit's launch() goes through it
+const guardSrc = (files.find(x => x[0] === 'browser-guard.mjs') || [, ''])[1]
+const guardFlags = /NO_PROXY_FLAG = '--no-proxy-server'/.test(guardSrc) && /NO_NAMES_FLAG = '--host-resolver-rules=MAP \* ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127\.0\.0\.1'/.test(guardSrc) && /export const NOWHERE = \[NO_PROXY_FLAG, NO_NAMES_FLAG/.test(guardSrc) && /\.\.\.NOWHERE\]/.test(guardSrc)
+const kitSrc = files.find(x => x[0] === 'browser-kit.mjs')[1], kitFlags = (/const NOWHERE = \['--no-proxy-server', '--host-resolver-rules=MAP \* ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127\.0\.0\.1'\]/.test(kitSrc) && /\.\.\.NOWHERE\]/.test(kitSrc)) || (/from '\.\/browser-guard\.mjs'/.test(kitSrc) && guardFlags)
+// net-guard.mjs's control browser deliberately keeps a proxy setting (pointed at the test's own trap) to prove the guard is needed
+const openLaunch = launches.filter(([w, l]) => !(/--no-proxy-server/.test(l) && /--host-resolver-rules=MAP \* ~NOTFOUND/.test(l)) && !(w.startsWith('browser-kit.mjs:') && kitFlags) && !(w.startsWith('browser-guard.mjs:') && guardFlags) && !(w.startsWith('net-guard.mjs:') && /QA-160 control/.test(l) && /--proxy-server=' \+ TRAP/.test(l)))
+ok(launches.length >= 2 && !openLaunch.length, `every browser a test starts has no proxy and resolves no outside names (${launches.length} launches)` + (openLaunch.length ? ': open in ' + openLaunch.map(x => x[0]).join(', ') : ''))
 const kitUsers = files.filter(([, s]) => /launch\(chromium/.test(s)).map(([f]) => f)
-ok(kitUsers.every(f => /from '\.\/browser-kit\.mjs'|browser-kit\.mjs/.test(files.find(x => x[0] === f)[1]) || f === 'browser-kit.mjs'), 'the other browser suites start Chrome through the kit (same flags)')
+ok(kitUsers.every(f => /from '\.\/browser-(kit|guard)\.mjs'|browser-(kit|guard)\.mjs/.test(files.find(x => x[0] === f)[1]) || f === 'browser-kit.mjs' || f === 'browser-guard.mjs'), 'the other browser suites start Chrome through the kit (same flags)')
 // a process started with a fresh environment (env: { PATH: ... }) still gets the guard
 const fresh = files.flatMap(([f, s]) => s.split('\n').map((l, i) => [f + ':' + (i + 1), l])).filter(([, l]) => /env: \{ PATH: process\.env\.PATH/.test(l) && /process\.execPath/.test(l))
 const unguarded = fresh.filter(([, l]) => !/NONET|no-net/.test(l))

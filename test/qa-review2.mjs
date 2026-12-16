@@ -188,12 +188,15 @@ const gift = (t, c) => t.event({ type: 'gift', count: 1, coins: c })
   const saved = (() => { try { return JSON.parse(fs.readFileSync(path.join(H, 'device.json'), 'utf8')) } catch { return {} } })()
   ok(Tk.status().handle === 'q15.c' && saved.handle === 'q15.c', `QA-015 a late "ok" answer for the old account does not relabel the new one (shows ${Tk.status().handle}, saved ${saved.handle})`)
   // QA-015c: an error for the old account must not put the new account into a long wait
-  const D1 = await api.acct('q15.d'), g3 = gate(); held = 0
-  // only the held call (the old account's) fails, after the switch. (Before: api.down failed the next bridge_sync to arrive,
-  // which was usually the NEW account's first one, so the test measured the retry wait after a real error and flaked in CI.)
-  api.before = async (fn) => { if (fn === 'bridge_sync' && !held) { held = 1; await g3.wait; held = 2; return 'fail' } }
+  // (the held call itself is the one that fails. Until 2026-12-14, found while fixing QA-160, the test failed whatever
+  // bridge_sync came next, which was the new account's first one: it then waited 20 seconds, and the test passed only when
+  // the Bridge's one-off start-up send happened to land in the 3 seconds after the switch, so a slower computer failed it)
+  const D1 = await api.acct('q15.d'), g3 = gate(); held = 0; let failed = ''
+  api.before = async (fn, body) => { if (fn === 'bridge_sync' && !held) { held = 1; await g3.wait; failed = body.p_device; return 'down' } }
   gift(Tk, 1); await until(() => held, 3000); api.before = null
-  r = await Tk.link(await api.code(D1)); await api.backdate(); g3.open(); await until(() => held === 2, 2000)
+  r = await Tk.link(await api.code(D1)); await api.backdate(); g3.open(); await until(() => failed, 2000)
+  const dDev = (await x.q(`select id from public.devices where profile_id = $1 and revoked_at is null`, [D1]))[0]?.id
+  ok(failed && failed !== dDev, 'QA-015 the late error is the answer to the old account\'s call (not to the new account\'s first send)')
   gift(Tk, 9)
   ok(await until(async () => await coins(D1) === 9, 3000), `QA-015 a late error for the old account does not delay the new one (D coins ${await coins(D1)}, expected 9)`)
   // two links racing

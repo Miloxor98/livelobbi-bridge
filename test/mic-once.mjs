@@ -1,4 +1,5 @@
 // The microphone popup is asked at most once while the Bridge runs (it kept coming back on an unsigned Mac build).
+import './no-net.mjs'   // default deny: no test reaches anything but this computer
 import fs from 'fs'
 const src = fs.readFileSync(new URL('../main.cjs', import.meta.url), 'utf8')
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('  FAIL ' + m) } }

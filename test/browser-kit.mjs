@@ -5,6 +5,7 @@
 // Production is never contacted: the site server refuses to serve any file that still names it, and the browser blocks
 // every address that is not localhost.
 import './no-net.mjs'   // default deny: no test reaches anything but this computer
+import { launch as guardedLaunch } from './browser-guard.mjs'
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'; import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import crypto from 'crypto'
 import { SITE } from './pg.mjs'
@@ -185,21 +186,18 @@ export async function startBridge({ site, cloud, username = 'miloxor', env = {} 
 export const bridgeFree = async () => { try { await fetch(B + '/api/state', { signal: AbortSignal.timeout(800) }); return false } catch { return true } }
 
 // ---------- headless Chrome ----------
+// Every test browser starts through browser-guard.mjs (QA-160): no proxy, no outside names, no Chrome background traffic,
+// service workers blocked, every outside request and WebSocket aborted. This adds the kit's usual flags and clean-up.
 export async function launch(chromium, opts = {}) {
-  // NOWHERE: page routes do not see WebSockets, and through the machine's proxy the host name leaves the browser, so the
-  // browser goes direct (no proxy) and any name other than this computer does not resolve at all: a page's Realtime socket to
-  // the hosted database can never leave this machine
-  const NOWHERE = ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']
-  const browser = await chromium.launch({ executablePath: CHROME, ...opts, args: [...(opts.args || ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), ...NOWHERE] })
+  const browser = await guardedLaunch(chromium, { executablePath: CHROME, ...opts, args: opts.args || ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
   onExit(() => { browser.close().catch(() => {}) })
   return browser
 }
-// a browser context where nothing outside this computer can be reached; what was refused is recorded
+// a browser context where nothing outside this computer can be reached; what was refused is recorded (ctx.blocked)
 export async function localContext(browser, opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, ...opts })
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, ...opts })   // guarded by browser-guard.mjs
+  if (!browser.guarded) throw new Error('localContext: start the browser with launch() from browser-kit.mjs or browser-guard.mjs')
   ctx.setDefaultTimeout(8000)
-  ctx.blocked = []
-  await ctx.route(u => !/^(http|ws)s?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(u.toString()), r => { ctx.blocked.push(r.request().url()); return r.abort('blockedbyclient') })
   return ctx
 }
 // what went wrong on a page: script errors, console errors, failed requests and error answers from this computer
