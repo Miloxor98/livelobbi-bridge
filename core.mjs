@@ -603,7 +603,7 @@ function diag(where, e) {
     m = m.replace(/llk_[\w-]+/g, 'key').replace(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/gi, 'email').replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, 'url')
       .replace(/\/(Users|home|root|var\/folders)\/[^/\s]+/g, '/~').replace(/[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+/gi, '~').replace(/@[\w.]{2,}/g, '@user')
       .replace(/\b(sb_[a-z]+_|eyJ)[\w.-]+/g, 'key').replace(/\b[a-f0-9]{16,}\b/gi, '#').replace(/\b\d{6,}\b/g, '#').replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, 'ip')
-    const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; diagSeen[k] = Date.now()
+    const k = where + m.slice(0, 80); if (diagSeen[k] && Date.now() - diagSeen[k] < 3600000) return; if (Object.keys(diagSeen).length > 300) for (const x in diagSeen) delete diagSeen[x]; diagSeen[k] = Date.now()
     TRACK.push('diag', { d: (where + ': ' + m).slice(0, 300) })
   } catch {}
 }
@@ -660,7 +660,7 @@ const who = u => ({
   ...badgesOf(u)
 })
 // opponent chat rooms for LobbiView (see opp.mjs)
-const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: WebcastEvent, can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
+const OPP = makeOpp({ send: ev => send(ev), who, Conn: TikTokLiveConnection, Ev: { ...WebcastEvent, DISCONNECTED: ControlEvent.DISCONNECTED },   /* the connector's 'disconnected' is a ControlEvent */ can: () => FEAT.can('lobbiview'), off: process.env.LL_TIKTOK_OFF === '1' })
 setInterval(() => OPP.tick(), 15000).unref?.()
 // profile picture: a size browsers can show (TikTok sometimes lists a .heic first, which most browsers can't)
 function pic(u) {
@@ -721,6 +721,10 @@ function startLive() {
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
   const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
+  // one retry per connection: TikTok's "stream ended" is followed by its own "disconnected", and the second must not start a
+  // second timer (the first one was left running and tore down the next connection a few seconds after it came up)
+  let retrying = false
+  const retryIn = ms => { if (my !== gen || retrying) return; retrying = true; clearTimeout(retryT); retryT = setTimeout(startLive, ms) }
   on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
   // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
   // Only the new level is in the notice; nothing is guessed here.
@@ -793,7 +797,7 @@ function startLive() {
     const mm = all.match(/"multi"[^0-9]{0,40}"value"\s*:\s*"?([23])/) || all.match(/\b[xX]\s?([23])\b/) || all.match(/\b([23])\s?[xX]\b/)
     if (!mm) return
     const multi = Number(mm[1]), key = method + ':' + multi + ':' + Math.floor(Date.now() / 20000)
-    if (buffSeen[key]) return; buffSeen[key] = 1
+    if (buffSeen[key]) return; if (Object.keys(buffSeen).length > 200) buffSeen = {}; buffSeen[key] = 1   // a key per 20 seconds: kept small in a long LIVE
     send({ type: 'battleTask', kind: 'buff', multi, shown: multi, result: 0, text: method + ' ' + all.slice(0, 400) })
   }
   if (typeof c.processProtoMessageFetchResult === 'function') {
@@ -833,8 +837,10 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live') ; retryT = setTimeout(startLive, 20000) })
-  c.on(WebcastEvent.DISCONNECTED, () => { if (my !== gen) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryT = setTimeout(startLive, 4000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
+  // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped
+  // connection was only noticed by the 45-second watchdog below, and pages said "Reading chat" while nothing came in.
+  c.on(ControlEvent.DISCONNECTED, () => { if (my !== gen || retrying) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryIn(4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
     .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
@@ -842,8 +848,9 @@ function startLive() {
       if (my !== gen) return
       retry++
       const wait = Math.min(30, 5 * retry)
+      if (retrying) return
       setState('offline', whyNot(err))
-      retryT = setTimeout(startLive, wait * 1000)
+      retryIn(wait * 1000)
     })
 }
 // Why there is no LIVE connection, in one word the app can explain honestly:

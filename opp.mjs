@@ -18,7 +18,7 @@ export function makeOpp({ send, who, Conn, Ev, can = () => true, off = false, no
   const status = () => send({ type: 'oppRoom', rooms: [...rooms.values()].map(pub), wanted: wanted() })
   function close(id, why) {
     const r = rooms.get(id); if (!r) return
-    clearT(r.closeT); r.gen = -1; try { r.conn && r.conn.disconnect && r.conn.disconnect() } catch {}
+    clearT(r.closeT); r.gen = -1; try { r.conn && r.conn.removeAllListeners && r.conn.removeAllListeners() } catch {} try { r.conn && r.conn.disconnect && Promise.resolve(r.conn.disconnect()).catch(() => {}) } catch {}
     rooms.delete(id); if (why !== 'quiet') status()
   }
   function open(h) {
