@@ -22,6 +22,10 @@ import crypto from 'crypto'
 const KEY_OK = /^[A-Za-z0-9_.@-]{1,80}:(opts|layout|ui|data)$/
 const MAX = 256 * 1024, TOTAL = 20 * 1024 * 1024, KEEP = 20, POINTS = 30, FILE_MAX = 8 * 1024 * 1024, FILE_KEYS = 2000
 const FILE_APP = 'livelobbi-settings', FILE_FORMAT = 1
+// the shape of store.json itself. A Bridge that finds a store saved in a newer shape (an older Bridge after a downgrade) reads it
+// but never writes to it: it cannot know what it would be damaging (QA-070)
+export const STORE_FORMAT = 2
+const LOCKED = { error: 'This Bridge is older than your saved settings, so it will not change them. Update the Bridge. Nothing was lost.', locked: true }
 
 // ---------- what belongs to this computer only ----------
 // Everything else is account-wide. A rule names whole keys (key), or entries inside a bundle of saved browser values
@@ -133,12 +137,15 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   try { fs.mkdirSync(BK, { recursive: true }) } catch {}
   // S[key] = { v: value, at: ms, sc: shape number, imp?: true (taken from the old backup, no page has saved it yet), hist: [{ v, at, sc, why }] }
   // meta = { version, lastPoint, device, pts: { file: { why, version, n } }, session: { at, reads, resets }, missing: {} }
-  let S = {}, meta = {}, damaged = false
-  try { const j = JSON.parse(fs.readFileSync(F, 'utf8')); S = j.store || {}; meta = j.meta || {} } catch {
+  let S = {}, meta = {}, damaged = false, locked = false
+  // (a save is written to a temp file and renamed, so F is whole or old; if F is gone or broken but the temp file is whole, that one is used)
+  const readStore = f => { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (!plain(j) || !plain(j.store)) throw new Error('not a store'); return j }
+  try { let j; try { j = readStore(F) } catch (e) { j = readStore(F + '.tmp') } S = j.store || {}; meta = j.meta || {} } catch {
     // a damaged store: start from the newest restore point instead of from nothing
     const pts = points(); if (pts.length) try { S = JSON.parse(fs.readFileSync(path.join(BK, pts[0].file), 'utf8')).store || {}; damaged = true } catch {}
     for (const k in S) S[k] = { v: S[k].v, at: S[k].at, sc: S[k].sc ?? 1, hist: [] }
   }
+  if (Number(meta.fmt) > STORE_FORMAT) locked = true
   if (!meta.device) meta.device = crypto.randomBytes(8).toString('hex')
   if (!plain(meta.pts)) meta.pts = {}
   if (!plain(meta.missing)) meta.missing = {}
@@ -148,10 +155,11 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   const back = k => { const g = meta.gone[k]; if (!g) return []; delete meta.gone[k]; return Array.isArray(g.hist) ? g.hist : [] }
   const device = () => ({ id: meta.device, name: String(deviceName || os.hostname() || 'This computer').replace(/\.local$/, '').slice(0, 40) })
   let dirty = null
-  const write = () => { clearTimeout(dirty); dirty = setTimeout(flush, 300) }
+  const write = () => { if (locked) return; clearTimeout(dirty); dirty = setTimeout(flush, 300) }
+  // written whole to a temp file, pushed to the disk, then renamed over the old one: a crash or a dropped drive mid-save leaves the old file
   function flush() {
-    clearTimeout(dirty); const tmp = F + '.tmp'
-    try { fs.writeFileSync(tmp, JSON.stringify({ meta, store: S })); fs.renameSync(tmp, F) } catch {}
+    clearTimeout(dirty); if (locked) return; const tmp = F + '.tmp'
+    try { meta.fmt = STORE_FORMAT; const fd = fs.openSync(tmp, 'w'); try { fs.writeSync(fd, JSON.stringify({ meta, store: S })); try { fs.fsyncSync(fd) } catch {} } finally { fs.closeSync(fd) } fs.renameSync(tmp, F) } catch {}
   }
   const snap = () => Object.fromEntries(Object.entries(S).map(([k, o]) => [k, { v: o.v, at: o.at, sc: o.sc ?? 1 }]))
   const older = (cur, why) => [{ v: cur.v, at: cur.at, sc: cur.sc ?? 1, why: why || '' }, ...(cur.hist || [])].slice(0, KEEP)
@@ -187,11 +195,13 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   meta.version = version || meta.version
   // 3. Old shapes are upgraded, each once (see MIGRATIONS).
   const upgraded = []
+  let migPoint = false   // the first upgrade of a run makes a restore point first (unless an update already did)
   function upgrade(k) {
     const o = S[k]; if (!o) return false
     let did = false
     for (let guard = 0; guard < 20; guard++) {
       const sc = o.sc ?? 1, m = migrations.find(x => x.match.test(k) && x.from === sc); if (!m) break
+      if (!migPoint && !locked) { migPoint = true; if (!updatedFrom) point('before the settings upgrade') }
       let nv; try { nv = m.up(JSON.parse(JSON.stringify(o.v)), k) } catch { nv = undefined }
       // an upgrade that cannot read the value leaves it exactly as it is (and stops trying): nothing is thrown away
       if (nv === undefined) { o.stuck = m.id; break }
@@ -200,7 +210,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     if (did) { upgraded.push(k); write() }
     return did
   }
-  for (const k of Object.keys(S)) { if (S[k].sc == null) S[k].sc = 1; if (!S[k].stuck) upgrade(k) }
+  for (const k of Object.keys(S)) { if (S[k].sc == null) S[k].sc = 1; if (!S[k].stuck && !locked) upgrade(k) }
   write()
   const daily = setInterval(() => { if (now() - (meta.lastPoint || 0) > 86400000) point('daily') }, 600000); daily.unref?.()
   if (now() - (meta.lastPoint || 0) > 86400000) point('daily')
@@ -210,11 +220,15 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   //   schema  the shape number the page saved in (pages that never say are shape 1)
   //   keep    this is an upgrade of what was already saved, not a new change: the time stamp stays
   function put(k, v, at, o = {}) {
+    if (locked) return LOCKED
     if (!KEY_OK.test(k)) return { error: 'bad key' }
     const len = Buffer.byteLength(JSON.stringify(v ?? null)); if (len > MAX) return { error: 'too big' }
     const cur = S[k], sc = Number.isInteger(o.schema) && o.schema >= 0 && o.schema < 1000 ? o.schema : (cur && !cur.imp ? Math.max(1, cur.sc ?? 1) : 1)
     at = Number(at) || (o.keep && cur ? cur.at : now())
     if (cur && cur.at > at) return { ok: true, stale: true, at: cur.at, v: cur.v, schema: cur.sc ?? 1 }   // an older copy cannot overwrite a newer one
+    // a page or tool that still saves in an older shape than what is here is out of date (a source nobody refreshed after an update):
+    // it never overwrites the newer shape, whatever its clock says. It is told, so it can reload.
+    if (cur && !cur.imp && sc < (cur.sc ?? 1) && !o.keep) return { ok: true, stale: true, outdated: true, at: cur.at, v: cur.v, schema: cur.sc ?? 1 }
     if (!cur && meta.gone[k] && meta.gone[k].at > at) return { ok: true, stale: true, gone: true, at: meta.gone[k].at }   // it was removed after this copy was made
     // the same moment in an older shape is the copy from before an upgrade (another open page that has not upgraded yet)
     if (cur && cur.at === at && sc < (cur.sc ?? 1)) return { ok: true, stale: true, at: cur.at, v: cur.v, schema: cur.sc ?? 1 }
@@ -237,6 +251,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   //   carry   these are values a browser held from before it joined LobbiSync: they fill gaps and never replace what is
   //           here; where they differ from what is here they are filed as a version, so nothing is lost
   function patch(k, items, at, o = {}) {
+    if (locked) return LOCKED
     if (!KEY_OK.test(k) || !plain(items)) return { error: 'bad key' }
     const cur = S[k]; if (cur && !plain(cur.v)) return { error: 'not a bundle' }
     const base = cur ? cur.v : {}, it = { ...((cur && cur.it) || {}) }, nv = { ...base }, stamps = plain(o.stamps) ? o.stamps : {}, lost = {}, took = []
@@ -274,6 +289,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   }
   // restore(file, keys?, tool?): everything in the restore point, only the keys named, or only one tool's
   function restore(file, keys, tool) {
+    if (locked) return LOCKED
     const j = readPoint(file); if (j === null) return { error: 'no such restore point' }; if (!j) return { error: 'unreadable' }
     let want = Array.isArray(keys) && keys.length ? keys.map(String) : Object.keys(j.store || {})
     if (tool) want = want.filter(k => toolOf(k) === tool)
@@ -282,15 +298,55 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     return { ok: true, restored: bring(j.store, want, 'before restoring from ' + file.slice(0, 10)), point: made }
   }
   function undo(k, i = 0) {
+    if (locked) return LOCKED
     const cur = S[k]; if (!cur || !cur.hist || !cur.hist[i]) return { error: 'nothing to go back to' }
     const back = cur.hist[i]; S[k] = { v: back.v, at: now(), sc: back.sc ?? 1, hist: [{ v: cur.v, at: cur.at, sc: cur.sc ?? 1, why: 'before going back to an earlier version' }, ...cur.hist.filter((_, j) => j !== i)].slice(0, KEEP) }
     upgrade(k); forget(k); reset()
     write(); send({ type: 'llsync', k, at: S[k].at }); return { ok: true, at: S[k].at }
   }
+  // ---------- reset everything ----------
+  // A restore point first (so it can be undone), then every saved key is removed the way a single tool is (a marker, so other
+  // computers remove it too instead of sending it back). Nothing outside the settings store (media files, voice enrolment) is touched.
+  function factory() {
+    if (locked) return LOCKED
+    const ks = Object.keys(S); if (!ks.length) return { error: 'nothing saved yet' }
+    const made = point('before everything was reset'); if (!made) return { error: 'could not make a restore point first, so nothing was reset' }
+    reset(); let n = 0
+    for (const k of ks) if (remove(k, { why: 'before everything was reset' }).ok) n++
+    return { ok: true, removed: n, point: made }
+  }
+  // what would change if the keys of a snapshot were put back: [{ k, state }] state is 'changes', 'new' (not saved now) or 'same'
+  function diff(store, keys) {
+    const out = []
+    for (const k of keys) { const o = (store || {})[k]; if (!o) continue; const cur = S[k]
+      out.push({ k, state: !cur ? 'new' : JSON.stringify(cur.v) === JSON.stringify(o.v) ? 'same' : 'changes' }) }
+    return out
+  }
+  function previewPoint(file, tool = '') {
+    const j = readPoint(file); if (j === null) return { error: 'no such restore point' }; if (!j) return { error: 'unreadable' }
+    const ks = Object.keys(j.store || {}).filter(k => !tool || toolOf(k) === tool)
+    const items = diff(j.store, ks), n = st => items.filter(x => x.state === st).length
+    return { ok: true, at: j.at, why: j.why || '', version: j.version || '', changes: n('changes'), added: n('new'), same: n('same'), items: items.filter(x => x.state !== 'same').slice(0, 200) }
+  }
+  // what bringing in a checked file would do, tool by tool, before anything is changed
+  function previewFile(f) {
+    const same = !!f.device.id && f.device.id === meta.device, tools = {}
+    const add = (k, w) => { const t = (tools[toolOf(k)] = tools[toolOf(k)] || { tool: toolOf(k), changes: 0, keep: 0, added: 0, same: 0, onlyReplace: 0 }); t[w]++ }
+    for (const [k, o] of Object.entries(f.store)) {
+      if (!same && isDeviceKey(k)) continue
+      const cur = S[k], theirs = same ? o.v : (cur ? keepDevice(k, cur.v, o.v) : stripDevice(k, o.v)); if (theirs === undefined) continue
+      if (!cur) { add(k, 'added'); continue }
+      if (canon(same ? cur.v : stripDevice(k, cur.v)) === canon(same ? o.v : stripDevice(k, o.v))) { add(k, 'same'); continue }
+      if (o.at > cur.at && (o.sc ?? 1) >= (cur.sc ?? 1)) add(k, 'changes'); else { add(k, 'keep'); add(k, 'onlyReplace') }
+    }
+    const list = Object.values(tools), sum = w => list.reduce((a, t) => a + t[w], 0)
+    return { tools: list.sort((a, b) => a.tool < b.tool ? -1 : 1), changes: sum('changes'), keep: sum('keep'), added: sum('added'), same: sum('same') }
+  }
   // ---------- last good ----------
   const readGood = () => { try { const j = JSON.parse(fs.readFileSync(GOOD, 'utf8')); return plain(j.store) ? j : null } catch { return null } }
   const good = () => { const j = readGood(); if (!j) return null; const ks = Object.keys(j.store); return { at: j.at, from: j.from || 0, version: j.version || '', n: ks.length, differs: ks.filter(k => !S[k] || JSON.stringify(S[k].v) !== JSON.stringify(j.store[k].v)).length } }
   function goBack() {
+    if (locked) return LOCKED
     const j = readGood(); if (!j) return { error: 'there is no last good state yet' }
     const made = point('before going back to the last good settings'); reset()
     return { ok: true, restored: bring(j.store, Object.keys(j.store), 'before going back to the last good settings'), point: made }
@@ -344,6 +400,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // a version of that key. Keys only one side has are simply kept. A tool is never emptied as a whole, an empty value
   // never replaces a filled one, and device-only parts of this computer are never touched.
   function merge(store, { from = 'another computer', sameDevice = false, why = '', localAt = null, before = null, tieRemote = false } = {}) {
+    if (locked) return { ...LOCKED, took: [], kept: [], same: 0, deviceOnly: [] }
     let told = false; const first = () => { if (!told && before) { told = true; try { before() } catch {} } }
     const r = { ok: true, took: [], kept: [], same: 0, deviceOnly: [] }
     for (const [k, o] of Object.entries(store || {})) {
@@ -356,6 +413,17 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
       if (!cur) { if (empty) continue
         if (meta.gone[k] && meta.gone[k].at >= o.at) { r.kept.push(k); continue }   // removed here after that change was made: it stays removed
         first(); S[k] = { v: theirs, at: o.at, sc: o.sc ?? 1, hist: back(k) }; upgrade(k); r.took.push(k); send({ type: 'llsync', k, at: o.at }); continue }
+      // an older shape never replaces a newer one (another computer or a file from before an update); it is kept as a version
+      if ((o.sc ?? 1) < (cur.sc ?? 1)) {
+        const txt = canon(theirs)
+        if (!empty && !(cur.hist || []).some(h => canon(h.v) === txt)) cur.hist = [{ v: theirs, at: o.at, sc: o.sc ?? 1, why: 'an older change from ' + from + ' (saved by an older version, yours was kept)' }, ...(cur.hist || [])].sort((a, b) => b.at - a.at).slice(0, KEEP)
+        r.kept.push(k); continue
+      }
+      // and a newer shape wins over an older one even when the older one was changed later (it is the same settings, saved by a
+      // tool that has been updated since): the older copy is kept as a version so nothing is lost
+      if ((o.sc ?? 1) > (cur.sc ?? 1) && !empty && !(canon(theirs) === canon(cur.v))) {
+        first(); S[k] = { v: theirs, at: Math.max(o.at, 1), sc: o.sc ?? 1, hist: older(cur, why || 'replaced by the newer version of these settings from ' + from) }; upgrade(k); forget(k); r.took.push(k); send({ type: 'llsync', k, at: S[k].at }); continue
+      }
       // (localAt: when the part of this key that travels was last changed here, if the caller keeps track of that)
       const mineAt = (localAt && localAt(k)) || cur.at
       // (tieRemote: when both carry the same time, the copy every computer can see wins, so they all end up the same)
@@ -374,6 +442,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   }
   // remove(k): a key is taken out on purpose. What it held is kept with the marker, and a restore point holds it too.
   function remove(k, { at = 0, why = 'before it was removed' } = {}) {
+    if (locked) return LOCKED
     const cur = S[k]; if (!cur) return { error: 'nothing saved under that' }
     const ids = Object.keys(meta.gone); if (ids.length >= 300) delete meta.gone[ids[0]]
     meta.gone[k] = { at: Number(at) || now(), hist: older(cur, why).slice(0, 5) }
@@ -385,6 +454,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // then merged key by key: the newest change wins, what loses is kept as a version, device-only parts stay as they are
   // here, and an empty copy never empties a tool. before() is called once, just before the first thing changes.
   function applyRemote(rows, { localAt = null, before = null } = {}) {
+    if (locked) return LOCKED
     const r = { took: [], kept: [], removed: [], same: 0, skipped: [] }
     let told = false; const first = () => { if (!told && before) { told = true; try { before() } catch {} } }
     for (const row of Array.isArray(rows) ? rows.slice(0, 500) : []) {
@@ -408,6 +478,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // mode 'merge' (the default): newest change of each key wins. mode 'replace': the file wins for everything it holds.
   // Either way a restore point of how things are now is made first, so an import can always be taken back.
   function importFile(file, { mode = 'merge' } = {}) {
+    if (locked) return LOCKED
     const f = validate(file); if (!f.ok) return f
     const same = !!f.device.id && f.device.id === meta.device, name = f.device.name || 'another computer'
     const made = point('before bringing in a settings file')
@@ -487,6 +558,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // Brings the old backup's settings into the store without ever replacing something a page has saved here: a key is
   // taken only if the store does not have it, or still holds an earlier copy of the same backup entry.
   function adoptBackup(u, all) {
+    if (locked) return LOCKED
     u = safeU(u); if (!u || !plain(all)) return 0
     let n = 0
     for (const [k, b] of Object.entries(fromBackup(u, all))) {
@@ -512,6 +584,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // What the old backup may hand to a page: for anything the store holds, the store's copy (and its time stamp) replaces
   // the backup's, so the old backup can never put back something older than what is saved here.
   function overlayBackup(u, all) {
+    if (locked) return LOCKED
     u = safeU(u); const out = { ...(all || {}) }; if (!u) return out
     const mine = new RegExp('^ll[a-z0-9]{1,12}_' + reU(u) + ':'), pages = OWN_PAGES(u).map(p => p.key)
     for (const [k, o] of Object.entries(S)) {
@@ -533,10 +606,11 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // every creator's old backup that is on this computer, at start-up
   try { for (const f of fs.readdirSync(path.join(HOME, 'backup'))) { if (!f.endsWith('.json')) continue; try { adoptBackup(f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(HOME, 'backup', f), 'utf8'))) } catch {} } } catch {}
 
-  const info = () => ({ device: device(), version, updatedFrom, upgraded: upgraded.slice(0, 50), good: good(), session: { ...meta.session }, deviceOnly: DEVICE_ONLY.map(r => ({ id: r.id, what: r.what, where: r.where, outside: !!r.outside, keys: Object.keys(S).filter(k => r.key.test(k)) })), limits: { file: FILE_MAX, value: MAX } })
+  const info = () => ({ locked, storeFormat: STORE_FORMAT, device: device(), version, updatedFrom, upgraded: upgraded.slice(0, 50), good: good(), session: { ...meta.session }, deviceOnly: DEVICE_ONLY.map(r => ({ id: r.id, what: r.what, where: r.where, outside: !!r.outside, keys: Object.keys(S).filter(k => r.key.test(k)) })), limits: { file: FILE_MAX, value: MAX } })
   // GET  /api/sync?k=   /api/sync/keys   /api/sync/points   /api/sync/history?k=   /api/sync/info   /api/sync/tools
   //      /api/sync/versions?tool=   /api/sync/missing   /api/sync/export?scope=all|account&tool=
   // POST /api/sync {k,v,at,schema?,keep?} or {k,patch,at,stamps?,carry?}   /api/sync/point {why}   /api/sync/restore {file, keys?, tool?}
+  //      /api/sync/preview {file, tool?} (what a restore point would change)   /api/sync/factory {confirm: 'reset everything'}
   //      /api/sync/undo {k, i}   /api/sync/good   /api/sync/import {file, mode?}   /api/sync/check {file}
   //      /api/sync/missing {k, kind, ref, item}   /api/sync/remove {k} or {tool}
   function route(url, req, res, cors) {
@@ -566,12 +640,14 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
       let j = {}; try { j = JSON.parse(body || '{}') } catch { return json({ error: big ? 'This file could not be read as a settings file.' : 'bad json' }, 400) }
       if (!plain(j)) return json({ error: 'bad json' }, 400)
       if (p === '/api/sync') { const r = plain(j.patch) ? patch(String(j.k || ''), j.patch, j.at, { stamps: j.stamps, carry: j.carry === true }) : put(String(j.k || ''), j.v, j.at, { schema: j.schema, keep: j.keep === true }); return json(r, r.error ? 400 : 200) }
+      if (p === '/api/sync/preview') { const r = previewPoint(String(j.file || ''), j.tool ? String(j.tool) : ''); return json(r, r.error ? 400 : 200) }
+      if (p === '/api/sync/factory') { if (j.confirm !== 'reset everything') return json({ error: 'not confirmed' }, 400); const r = factory(); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/point') { const f = point(String(j.why || 'by hand')); return json({ ok: !!f, file: f }) }
       if (p === '/api/sync/restore') { const r = restore(String(j.file || ''), j.keys, j.tool ? String(j.tool) : ''); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/undo') { const r = undo(String(j.k || ''), +j.i || 0); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/good') { const r = goBack(); return json(r, r.error ? 400 : 200) }
-      if (p === '/api/sync/remove') { const k = String(j.k || ''), tool = String(j.tool || ''), ks = tool ? Object.keys(S).filter(x => toolOf(x) === tool) : S[k] ? [k] : []; if (!ks.length) return json({ error: 'nothing saved under that' }, 400); const made = point('before removing ' + (tool || k).slice(0, 30)); for (const x of ks) remove(x); return json({ ok: true, removed: ks, point: made }) }
-      if (p === '/api/sync/check') { const f = validate(j.file); return json(f.ok ? { ok: true, n: Object.keys(f.store).length, tools: [...new Set(Object.keys(f.store).map(toolOf))], skipped: f.skipped, from: f.device.name, sameDevice: !!f.device.id && f.device.id === meta.device, scope: f.scope, made: f.made, version: f.version } : f, f.ok ? 200 : 400) }
+      if (p === '/api/sync/remove') { const k = String(j.k || ''), tool = String(j.tool || ''), ks = tool ? Object.keys(S).filter(x => toolOf(x) === tool) : S[k] ? [k] : []; if (locked) return json(LOCKED, 400); if (!ks.length) return json({ error: 'nothing saved under that' }, 400); const made = point('before removing ' + (tool || k).slice(0, 30)); for (const x of ks) remove(x); return json({ ok: true, removed: ks, point: made }) }
+      if (p === '/api/sync/check') { const f = validate(j.file); return json(f.ok ? { ok: true, n: Object.keys(f.store).length, tools: [...new Set(Object.keys(f.store).map(toolOf))], skipped: f.skipped, from: f.device.name, sameDevice: !!f.device.id && f.device.id === meta.device, scope: f.scope, made: f.made, version: f.version, would: previewFile(f) } : f, f.ok ? 200 : 400) }
       if (p === '/api/sync/import') { const r = importFile(j.file, { mode: j.mode === 'replace' ? 'replace' : 'merge' }); return json(r, r.error ? 400 : 200) }
       if (p === '/api/sync/missing') return json(reportMissing(j))
       json({ error: 'unknown' }, 404)
@@ -579,5 +655,5 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
     return true
   }
   return { route, put, patch, get, point, points, pointList, restore, undo, flush, keys: () => Object.keys(S), history: k => (S[k]?.hist || []).map((h, i) => ({ i, at: h.at, why: h.why || '', schema: h.sc ?? 1, v: h.v })),
-    good, goBack, tools, versions, exportFile, importFile, validate, merge, remove, gone, applyRemote, entries: () => Object.entries(S).map(([k, o]) => ({ k, v: o.v, at: o.at, sc: o.sc ?? 1 })), missing, reportMissing, adoptBackup, overlayBackup, info, device, close: () => { clearInterval(daily); flush() } }
+    good, goBack, factory, previewPoint, tools, versions, exportFile, importFile, validate, merge, remove, gone, applyRemote, entries: () => Object.entries(S).map(([k, o]) => ({ k, v: o.v, at: o.at, sc: o.sc ?? 1 })), missing, reportMissing, adoptBackup, overlayBackup, info, device, close: () => { clearInterval(daily); flush() } }
 }
