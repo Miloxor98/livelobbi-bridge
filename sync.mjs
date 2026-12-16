@@ -496,7 +496,7 @@ export function makeSync({ HOME, version = '', send = () => {}, migrations = MIG
   // ---------- pictures, videos and themes that settings point at but that are gone ----------
   // Media added through Control Center lives in the Bridge's media folder and is used as /m/<name>. A page that finds a
   // theme or file missing reports it too (it shows its default for that one thing and changes nothing else).
-  const MEDIA_RE = /\/m\/([A-Za-z0-9_-]{4,64}\.(?:png|jpe?g|webp|gif|mp4|webm|mov))\b/g
+  const MEDIA_RE = /\/m\/([A-Za-z0-9_-]{4,64}\.(?:png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|ogg|m4a|aac|flac|weba))\b/g
   function mediaIn(v, name = '', out = [], depth = 0) {
     if (depth > 12) return out
     if (typeof v === 'string') { for (const m of v.matchAll(MEDIA_RE)) out.push({ ref: '/m/' + m[1], file: m[1], item: name }) }
