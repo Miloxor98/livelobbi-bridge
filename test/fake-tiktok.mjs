@@ -4,7 +4,7 @@
 // never emits is caught here too. Nothing reaches TikTok. A small control server on 127.0.0.1:LL_FAKE_TT_PORT lets the
 // test drive it:
 //   GET  /state           how many connections were made, which are still open, listener counts
-//   POST /emit {event, data}       one TikTok message on the open connection
+//   POST /emit {event, data}       one TikTok message on the open connection (or a list of them, sent in order)
 //   POST /drop            the network drops (the library's 'disconnected', as its WebSocket close handler sends it)
 //   POST /end             TikTok says the LIVE ended (streamEnd, then the library disconnects itself, as it really does)
 //   POST /burst {n, from, kind} n messages of a busy LIVE (chat, likes, gifts, joins, viewer counts in turn, or only `kind`
@@ -56,7 +56,7 @@ if (port) http.createServer((req, res) => {
       if (req.url === '/state') return out({ made: made.length, open: made.filter(x => x.open).length, listeners: made.map(counts), mode })
       if (req.url === '/mode') { mode = j.mode; return out({ ok: true }) }
       if (!c && req.url !== '/mem') return out({ ok: false, error: 'no open connection' })
-      if (req.url === '/emit') { c.emit(j.event, j.data); return out({ ok: true }) }
+      if (req.url === '/emit') { for (const x of Array.isArray(j) ? j : [j]) c.emit(x.event, x.data); return out({ ok: true }) }   // one message, or a list in order
       if (req.url === '/drop') { c.open = false; c.emit(ControlEvent.DISCONNECTED, { code: 1006, reason: '' }); return out({ ok: true }) }
       if (req.url === '/end') { c.emit(WebcastEvent.STREAM_END, { action: 3 }); await c.disconnect(); return out({ ok: true }) }
       if (req.url === '/burst') { burst(c, j.n, j.from, j.kind ?? -1); return out({ ok: true }) }

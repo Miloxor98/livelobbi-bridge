@@ -27,6 +27,8 @@ import { makeFeatures } from './features.mjs'
 import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
+import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf } from './recog.mjs'
+import { makeCatchup } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
@@ -408,7 +410,8 @@ let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like 
 let testOn = false, testMid = 0
 const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
-const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
+const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
+const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
 const send = ev => { fan(ev); cloudSend(ev) }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
@@ -476,6 +479,7 @@ const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken(
     // What each channel may do here is fixed: a question can only be answered, a command needs the control channel, and
     // winners and tool state for the recap and the stats are taken only from pages allowed to report (never from a view link).
     if (m.type === 'bridgeHello?') return cloudHello()
+    if (m.type === 'lvsync?') return cloudReplay()
     if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
     if (ch === 'ask' && m.type !== 'liveTop?' && !/hello$/.test(m.type)) return
     fan(m)
@@ -534,6 +538,7 @@ function joinRoom() {
   ch.on('broadcast', { event: 'm' }, ({ payload: m }) => {
     if (!m) return
     if (m.type === 'bridgeHello?') cloudHello()
+    if (m.type === 'lvsync?') cloudReplay()
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
@@ -542,7 +547,7 @@ function joinRoom() {
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
   room = ch
 }
-function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }) }
+function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }) }
 const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
 const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => !!((room && roomOk) || RELAY.ready()) })
 function cloudSend(ev) {
@@ -554,6 +559,20 @@ function cloudSend(ev) {
   emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
+// Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
+// already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
+let lastReplay = 0
+function cloudReplay() {
+  const t = Date.now(); if (t - lastReplay < 8000 || (!(room && roomOk) && !RELAY.ready())) return; lastReplay = t
+  CATCH.replay(state === 'live' ? 'live' : 'connecting').forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
+}
+// A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
+// the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
+setInterval(() => {
+  const b = CATCH.beat(state === 'live' ? 'live' : 'connecting', { mode: testOn ? 'test' : 'live', username }), msg = JSON.stringify(b)
+  for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) try { c.send(msg) } catch {}
+  if ((room && roomOk) || RELAY.ready()) try { emit(b) } catch {}
+}, Number(process.env.LL_BEAT_MS) || 15000).unref?.()
 const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
 wss.on('connection', (ws, req) => {
   // the LobbiVoice microphone page: audio in, nothing else. Only the Bridge's own page on this computer may connect.
@@ -567,10 +586,12 @@ wss.on('connection', (ws, req) => {
   if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
-  ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }))
+  ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
+      // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting')) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
@@ -668,27 +689,7 @@ function pic(u) {
   for (const L of lists) { const ok = L.find(x => x && !/\.heic(\?|$)/i.test(x)); if (ok) return ok }
   return u.profilePictureUrl || (typeof u.avatar === 'string' ? u.avatar : '') || ''
 }
-// gifter level (0 to 50), fan club level, moderator, subscriber, follows you
-function badgesOf(u) {
-  const o = {}
-  try {
-    const L = Array.isArray(u.badgeList) ? u.badgeList : Array.isArray(u.badges) ? u.badges : []
-    for (const b of L) {
-      const sc = Number(b.badgeSceneType ?? b.sceneType ?? 0), lv = parseInt(b.privilegeLogExtra?.level ?? b.level ?? 0) || 0
-      if (sc === 8 && lv) o.lvl = lv
-      else if (sc === 10 && lv) o.fan = lv
-      else if (sc === 1) o.mod = true
-      else if (sc === 4 || sc === 7) o.sub = true
-    }
-    if (u.gifterLevel) o.lvl = Number(u.gifterLevel)
-    if (u.teamMemberLevel) o.fan = Number(u.teamMemberLevel)
-    if (u.isModerator) o.mod = true
-    if (u.isSubscriber) o.sub = true
-    const fs = Number(u.followInfo?.followStatus ?? u.followRole ?? 0)
-    if (fs) o.fol = fs
-  } catch {}
-  return o
-}
+// gifter level, fan club level, moderator, subscriber, follows you, TikTok's other labelled badges: read in recog.mjs
 let conn = null, gen = 0, retryT = null, last = Date.now(), retry = 0
 function setState(st, err = '') {
   state = st; lastError = err
@@ -730,6 +731,7 @@ function startLive() {
   // Only the new level is in the notice; nothing is guessed here.
   on(WebcastEvent.BARRAGE, d => {
     const t = Number(d.msgType ?? -1), g = t === 8 ? d.userGradeParam : t === 10 ? d.fansLevelParam : null
+    if (t !== 8 && t !== 10) return recogSend(barrageBannerOf(d, who))
     if (!g || !(Number(g.currentGrade) > 0) || !g.user) return
     if (FEAT.can('lobbiview')) send({ type: 'levelup', kind: t === 8 ? 'gifter' : 'fan', user: who(g.user), level: Number(g.currentGrade), badge: d.badge?.combine?.icon?.url?.[0] || d.icon?.url?.[0] || '' })
   })
@@ -809,7 +811,12 @@ function startLive() {
   }
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
-  on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
+  on(WebcastEvent.MEMBER, d => { const ev = memberOf(d, who); if (CATCH.fresh(ev)) send(ev) })
+  // Entrance and subscriber banners TikTok shows on the LIVE, new subscribers, and TikTok's own rank notices. Only what the
+  // message carries is passed on (recog.mjs); a repeat within 30 seconds is dropped.
+  const recogSend = ev => { if (ev && FEAT.can('lobbiview') && CATCH.fresh(ev)) send(ev) }
+  on(WebcastEvent.SUB_NOTIFY, d => recogSend(subNotifyOf(d, who)))
+  on(WebcastEvent.RANK_TEXT, d => recogSend(rankTextOf(d)))
   on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
