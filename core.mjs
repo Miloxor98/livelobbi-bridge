@@ -259,7 +259,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     say('   Bridge turned off. Bye!'); setTimeout(() => DESK ? DESK.quit() : process.exit(0), 300); return
   }
-  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check', '/api/float'].includes(url.pathname)) {
+  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check', '/api/float', '/api/privacy'].includes(url.pathname)) {
     let body = ''
     req.on('data', d => { body += d; if (body.length > 2000) req.destroy() })
     req.on('end', () => {
@@ -269,6 +269,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
+      // privacy for streaming: two yes/no settings, from the Bridge's own window only
+      if (url.pathname === '/api/privacy' && DESK.privacy) DESK.privacy({ hide: j.hide, protect: j.protect })
       // Float: on or off, which size, and whether it stays above other windows
       if (url.pathname === '/api/float' && DESK.float) { if (typeof j.on === 'boolean') DESK.float(j.on); if (typeof j.mode === 'string' && DESK.floatMode) DESK.floatMode(j.mode); if (typeof j.top === 'boolean' && DESK.floatTop) DESK.floatTop(j.top) }
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
@@ -972,7 +974,8 @@ label.f{font-size:13px;color:#ddd6f5}
 .foot button{border:0;background:none;cursor:pointer;color:#ffb3c2;font:800 13px Inter;padding:6px}
 .foot span{font-size:12px;color:#cfc6f2}
 .note{font-size:12px;color:#cfc6f2;text-align:center}
-</style></head><body><div class="app">
+body.priv [data-priv]{filter:blur(7px);user-select:none;-webkit-user-select:none}
+</style></head><body class="priv"><div class="app">
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
 <div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button id="updH" title="How to update" aria-label="How to update" style="background:none;border:0;color:inherit;font:800 12px Inter;text-decoration:underline;cursor:pointer;padding:4px">How</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
@@ -982,15 +985,17 @@ label.f{font-size:13px;color:#ddd6f5}
 </div>
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
-  <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
+  <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who" data-priv></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
   <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="lvb" style="margin-top:10px" hidden><img src="/ui/eye.webp" alt=""><span>LobbiView</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
   <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><a class="btn" href="/test" target="_blank" rel="noopener" style="min-height:44px;display:inline-flex;align-items:center;text-decoration:none"><span>Test settings</span></a><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
+    <div class="set"><div><b>Hide private details</b><span>Blurs your account name, links and keys in this window, so a screen capture does not show them</span></div><button class="lnk" id="privPeek" hidden>Show for 10 s</button><button class="tg on" id="privH" aria-label="Hide private details"></button></div>
+    <div class="set"><div><b>Hide this window from screen capture</b><span id="privCI">Asks your computer to keep the Bridge out of screenshots and screen sharing. Some capture programs may ignore this.</span></div><button class="tg" id="privC" aria-label="Hide this window from screen capture"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>
-    <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo">Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
-    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo">Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
-    <div class="acc" id="lanOut" hidden></div>
+    <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo" data-priv>Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
+    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo" data-priv>Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
+    <div class="acc" id="lanOut" data-priv hidden></div>
     <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
 </div>
@@ -1012,6 +1017,7 @@ async function poll(){
     $('#sets').hidden=!d
     if(d){
       $('#login').classList.toggle('on',!!d.login)
+      const pv=d.privacy||{hide:true,protect:false};PRIV=pv;$('#privH').classList.toggle('on',!!pv.hide);$('#privC').classList.toggle('on',!!pv.protect);$('#privPeek').hidden=!pv.hide;paintPriv()
       const u=d.update||{}
       $('#upd').hidden=!(u.state==='ready'||u.state==='downloading'||u.state==='manual')
       if(u.state==='manual'){$('#updT').textContent='Bridge '+u.version+' is out';$('#updS').textContent='Tap Download, open the file and drag it into Applications. Choose Replace.';$('#updB').hidden=false;$('#updB').textContent='Download'}
@@ -1041,6 +1047,10 @@ $('#f').onsubmit=async e=>{e.preventDefault();editing=false;await post('/api/use
 $('#test').onclick=async()=>{await post('/api/test',S0.test?{on:false}:{level:$('#tlv').value});poll()}
 $('#tlv').onchange=async()=>{if(S0.test){await post('/api/test',{level:$('#tlv').value});poll()}}
 $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/'}):window.open('https://livelobbi.com/app/','_blank')
+var PRIV=PRIV||{hide:true,protect:false},peekT=peekT||0;function paintPriv(){document.body.classList.toggle('priv',!!PRIV.hide&&!peekT)}
+$('#privH').onclick=async()=>{await post('/api/privacy',{hide:!$('#privH').classList.contains('on')});poll()}
+$('#privC').onclick=async()=>{await post('/api/privacy',{protect:!$('#privC').classList.contains('on')});poll()}
+$('#privPeek').onclick=()=>{clearTimeout(peekT);peekT=setTimeout(()=>{peekT=0;paintPriv()},10000);paintPriv()}
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}

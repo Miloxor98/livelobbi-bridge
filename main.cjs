@@ -5,6 +5,7 @@ const path = require('path')
 const fs = require('fs')
 const os = require('os')
 const { safeBounds } = require('./winsafe.cjs')
+const { makePrivacy } = require('./privacy.cjs')
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
 let win = null, tray = null, port = 0, quitting = false
@@ -273,13 +274,18 @@ function macTidy() {
 }
 const KEYG = {}, KEYW = {}
 function regKeys() { globalShortcut.unregisterAll(); for (const g in KEYG) for (const { key, fn } of KEYG[g]) { try { globalShortcut.register(key, fn) } catch {} } }
+let PRIV = null
 app.whenReady().then(async () => {
   if (macTidy()) return
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
   Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }] : [{ role: 'editMenu' }]))
   process.env.LL_VERSION = app.getVersion()
+  // privacy for streaming: hide private details in the window, and (if chosen) keep every Bridge window out of screen capture
+  PRIV = makePrivacy(path.join(app.getPath('userData'), 'privacy.json'))
+  BrowserWindow.getAllWindows().forEach(w => PRIV.applyTo(w)); app.on('browser-window-created', (_e, w) => PRIV.applyTo(w))
   globalThis.LLD = {
-    info: () => ({ update: UPD, login: login(), cleaned, platform: process.platform }),
+    info: () => ({ update: UPD, login: login(), cleaned, platform: process.platform, privacy: PRIV ? PRIV.get() : { hide: true, protect: false } }),
+    privacy: patch => { if (!PRIV) return null; const r = PRIV.set(patch); BrowserWindow.getAllWindows().forEach(w => PRIV.applyTo(w)); return r },
     ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/'); if (floatOn) openFloat() },
     quit: () => { quitting = true; app.quit() },
     install, check, setLogin,
