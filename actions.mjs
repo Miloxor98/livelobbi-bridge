@@ -75,5 +75,7 @@ export const MAIN = {
 // keeps a double press, or a phrase heard twice, from skipping two questions.
 export function registerMain(A, emit) {
   for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => { emit({ type, cmd }) })
-  return Object.keys(MAIN).map(id => 'tool.' + id)
+  // Game Night: straight to the next game in the plan (the game on now is scored; the standings card is skipped)
+  A.register('gn.nextgame', { name: 'Next game in Game Night', group: 'Games and tools', cooldown: 1500 }, () => { emit({ type: 'gn', cmd: 'nextGame' }) })
+  return Object.keys(MAIN).map(id => 'tool.' + id).concat('gn.nextgame')
 }
