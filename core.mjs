@@ -27,7 +27,7 @@ import { makeFeatures } from './features.mjs'
 import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
-import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf } from './recog.mjs'
+import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, fixResults } from './recog.mjs'
 import { makeCatchup } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
@@ -818,7 +818,7 @@ function startLive() {
     Object.assign(anchorsSeen, anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }); OPP.ended() }
+    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results: fixResults(results) }); OPP.ended() }
     else if (!results.length && Object.keys(anchors).length) {
       const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
       // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out

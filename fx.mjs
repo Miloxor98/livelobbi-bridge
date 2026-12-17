@@ -25,7 +25,12 @@ export function makeFx({ HOME, send, getUser, allowed = () => false, act = null 
   const play = (id, prio) => { if (lib.items.some(i => i.id === id && i.ready)) send({ type: 'fx', cmd: 'play', id, manual: true, ...(prio ? { prio: +prio } : {}) }) }
   const syncKeys = () => { try { const L = globalThis.LLD; if (L && L.setKeys) L.setKeys(isDev() ? lib.items.filter(i => i.ready && i.key).map(i => ({ key: i.key, id: i.id })) : [], play) } catch {} }
   // auto: the rules that fire effects by themselves (gifts, battles, joins) can be switched off; tapping still plays
-  const libMsg = () => ({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer', auto: lib.auto !== false })
+  // mvpOn: which battle results celebrate the MVP ('win' by default; 'winDraw'; 'every')
+  const MVP_ON = ['win', 'winDraw', 'every'], mvpOn = () => MVP_ON.includes(lib.mvpOn) ? lib.mvpOn : 'win'
+  const libMsg = () => ({ type: 'fxLibrary', items: pub(), people: lib.people || [], sound: lib.sound || 'computer', auto: lib.auto !== false, mvpOn: mvpOn() })
+  // an MVP person's whole set, now, whatever their links say they wait for (a tap, LobbiVoice, a hotkey or Stream Deck)
+  const findPerson = k => { k = String(k || '').replace(/^@/, '').trim().toLowerCase(); return (lib.people || []).find(p => p.id === k || p.who === k) }
+  const playSet = k => { const p = findPerson(k); if (!p || !(p.links || []).some(l => l.id || l.sound)) return false; send({ type: 'fx', cmd: 'set', who: p.who, manual: true }); return true }
   const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send(libMsg()); syncKeys(); syncSound() }
   const isDev = () => { try { return !!allowed() } catch { return false } }
 
@@ -112,7 +117,7 @@ export function makeFx({ HOME, send, getUser, allowed = () => false, act = null 
     const m = p.match(/^\/ov\/(o[a-z0-9]+)\.(webm|png)$/); if (m) { file(m[1], '.' + m[2], res); return true }
     if (p === '/api/fx' && req.method === 'GET') {
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ dev: isDev(), auto: lib.auto !== false, sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
+      res.end(JSON.stringify({ dev: isDev(), auto: lib.auto !== false, sound: lib.sound || 'computer', blocked: soundBlocked, ffmpeg: !!FFMPEG, learn, learnN, learnFile: LEARN, people: isDev() ? (lib.people || []) : [], mvpOn: mvpOn(), items: isDev() ? lib.items.map(({ src, ...r }) => r) : [] })); return true
     }
     if (p === '/api/fx/play' && req.method === 'GET') {
       const id = url.searchParams.get('id'), nm = String(url.searchParams.get('name') || '').toLowerCase()
@@ -131,13 +136,18 @@ export function makeFx({ HOME, send, getUser, allowed = () => false, act = null 
       const ok = (o = {}) => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...o })) }
       if (p === '/api/fx/play') { play(j.id, j.prio); return ok() }
       if (p === '/api/fx/stop') { send({ type: 'fx', cmd: 'stop', id: j.id || '' }); return ok() }
+      if (p === '/api/fx/set') { if (!isDev()) { res.writeHead(403, cors); return res.end() } return ok({ played: playSet(j.who || j.id) }) }
       if (p === '/api/fx/blocked') { soundBlocked = !!j.on; return ok() }
       if (!isDev() || !fromApp(req)) { res.writeHead(403, cors); return res.end() }
       if (p === '/api/fx/pick') { const files = DESK ? await DESK.pickVideos() : []; if (files.length) add(files); return ok({ n: files.length }) }
       if (p === '/api/fx/save') { for (const u of j.items || []) { const it = lib.items.find(i => i.id === u.id); if (it) for (const k of ['name', 'rules', 'place', 'size', 'vol', 'prio', 'cool', 'key', 'fin', 'fout', 'x', 'y', 'loop', 'loopN']) if (u[k] !== undefined) it[k] = u[k] } if (j.sound === 'computer' || j.sound === 'overlay') lib.sound = j.sound
         // MVP people: an exact TikTok profile, the overlays linked to them, and the play order when several fire together
-        if (Array.isArray(j.people)) lib.people = j.people.slice(0, 50).map(p => ({ id: String(p.id || ''), who: String(p.who || '').replace(/^@/, '').trim().toLowerCase().slice(0, 40), on: p.on !== false,
-          links: (Array.isArray(p.links) ? p.links : []).slice(0, 12).map(l => ({ id: String(l.id || ''), when: ['join', 'gift', 'mvp', 'chat', 'follow', 'share', 'any'].includes(l.when) ? l.when : 'join' })) }))
+        // set: the links that fire for one moment play TOGETHER as one set (visuals layered in order, sounds with them), each
+        // after its own delay; a link is an overlay (id) or a sound from the media library (sound: /m/<file>)
+        if (Array.isArray(j.people)) lib.people = j.people.slice(0, 50).map(p => ({ id: String(p.id || '').replace(/[^\w-]/g, '').slice(0, 24), who: String(p.who || '').replace(/^@/, '').trim().toLowerCase().slice(0, 40), on: p.on !== false, set: p.set === true,
+          links: (Array.isArray(p.links) ? p.links : []).slice(0, 12).map(l => ({ id: String(l.id || '').replace(/[^\w]/g, '').slice(0, 24), when: ['join', 'gift', 'mvp', 'chat', 'follow', 'share', 'any'].includes(l.when) ? l.when : 'join',
+            ...(/^\/m\/[\w-]+\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(String(l.sound || '')) ? { sound: String(l.sound) } : {}), ...(+l.delay > 0 ? { delay: Math.min(10000, Math.round(+l.delay)) } : {}), ...(l.vol != null && l.vol !== '' ? { vol: Math.max(0, Math.min(100, Math.round(+l.vol) || 0)) } : {}) })) }))
+        if (MVP_ON.includes(j.mvpOn)) lib.mvpOn = j.mvpOn
         save(); return ok() }
       if (p === '/api/fx/delete') { const i = lib.items.findIndex(x => x.id === j.id); if (i >= 0) { const [it] = lib.items.splice(i, 1); for (const e of ['.webm', '.png']) try { fs.unlinkSync(path.join(DIR, it.id + e)) } catch {} } save(); return ok() }
       if (p === '/api/fx/retry') { const it = lib.items.find(i => i.id === j.id); if (it && it.src && fs.existsSync(it.src)) { it.state = 'queued'; it.error = ''; queue.push({ item: it, src: it.src }); next() } return ok() }
@@ -157,10 +167,12 @@ export function makeFx({ HOME, send, getUser, allowed = () => false, act = null 
     act.register('fx.play', { name: 'Play an Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, args: { id: 'fxeffect' }, feature: 'fx' }, a => { const k = String(a.id || '').trim(), it = ready().find(i => i.id === k) || ready().find(i => String(i.name || '').toLowerCase() === k.toLowerCase()); if (!it) return false; play(it.id) })   // by id, or by its name (hotkey and Stream Deck links)
     act.register('fx.random', { name: 'Play a random Overlay FX effect', group: 'Overlay FX', visual: true, cooldown: 1500, feature: 'fx' }, () => { const r = ready(); if (!r.length) return false; play(r[Math.floor(Math.random() * r.length)].id) })
     act.register('fx.stop', { name: 'Stop the effect playing now', group: 'Overlay FX', visual: true, cooldown: 300, feature: 'fx' }, () => { send({ type: 'fx', cmd: 'stop', id: '' }) })
+    act.register('fx.mvpset', { name: 'Play an MVP\'s overlay set', group: 'Overlay FX', visual: true, cooldown: 1500, args: { who: 'mvpperson' }, feature: 'fx' }, a => playSet(a.who || a.id) || false)
     act.register('fx.auto', { name: 'Automatic effects on or off (again switches back)', group: 'Overlay FX', cooldown: 800, args: { on: 'boolean' }, feature: 'fx' }, a => { lib.auto = a && typeof a.on === 'boolean' ? a.on : lib.auto === false; save() })
   }
   const effects = () => lib.items.filter(i => i.ready).map(i => ({ id: i.id, name: i.name }))
-  return { route, onDecoded, pub, isDev, STUDIO, effects, follow: () => { syncSound(); syncKeys() } }
+  const mvpPeople = () => (lib.people || []).filter(p => p.on !== false).map(p => ({ id: p.id, who: p.who, n: (p.links || []).filter(l => l.id || l.sound).length }))
+  return { route, onDecoded, pub, isDev, STUDIO, effects, mvpPeople, playSet, follow: () => { syncSound(); syncKeys() } }
 }
 
 // ---------- the Studio page (opens in its own Bridge window) ----------

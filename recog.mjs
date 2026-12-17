@@ -113,3 +113,14 @@ export function rankTextOf(d) {
   if (!text) return null
   return { type: 'banner', kind: 'rank', text, ...(d.curUserId && String(d.curUserId) !== '0' ? { uid: String(d.curUserId) } : {}) }
 }
+
+// A battle's results. TikTok's result field uses 0 for a win, and 0 is also what an empty field reads as: in a one-on-one,
+// both sides reading the same result (two wins, two losses) cannot be true, so the scores decide then. A result where one side
+// won and the other lost is TikTok's own and is kept, whatever the scores say.
+export function fixResults(results) {
+  if (!Array.isArray(results) || results.length !== 2) return results
+  const [a, b] = results, sa = Number(a.score), sb = Number(b.score)
+  if (a.result !== b.result || !Number.isFinite(sa) || !Number.isFinite(sb)) return results
+  if (sa === sb) return results.map(r => ({ ...r, result: 'draw' }))
+  return [{ ...a, result: sa > sb ? 'win' : 'lose' }, { ...b, result: sb > sa ? 'win' : 'lose' }]
+}

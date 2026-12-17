@@ -1,7 +1,7 @@
 // Recognition mapping: real TikTok-shaped messages (made with TikTok's own definitions) read into what LobbiView shows.
 // What TikTok does not send must come out as nothing.
 import './no-net.mjs'   // default deny: nothing here reaches anything but this computer
-import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, textOf } from '../recog.mjs'
+import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, textOf, fixResults } from '../recog.mjs'
 import { tally } from './tally.mjs'
 import * as K from './tk-payloads.mjs'
 const T = tally('recog'), ok = T.ok
@@ -55,4 +55,12 @@ let r = rankTextOf(K.rankText({ content: K.text('You are now number 1 this hour'
 ok(r.kind === 'rank' && r.text === 'You are now number 1 this hour', 'a rank notice keeps TikTok\'s words')
 ok(rankTextOf(K.rankText({})) === null, 'a rank message with no words says nothing')
 ok(textOf(K.text('<b>x</b>\u0007 hi')) === 'x hi'.replace('x', '<b>x</b>').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim(), 'text from TikTok is cleaned (no markup or control characters)')
+// battle results: an impossible one-on-one (both "win", which is also what an empty field reads as) is decided by the scores
+const R2 = (ra, sa, rb, sb) => fixResults([{ userId: 'a', result: ra, score: sa }, { userId: 'b', result: rb, score: sb }]).map(r => r.result).join()
+ok(R2('win', 100, 'win', 300) === 'lose,win', 'two "wins" in a one-on-one: the higher score wins')
+ok(R2('lose', 500, 'lose', 300) === 'win,lose', 'two "losses": the scores decide too')
+ok(R2('win', 200, 'win', 200) === 'draw,draw', 'two "wins" with equal scores: a draw')
+ok(R2('win', 100, 'lose', 300) === 'win,lose', 'a real win and loss from TikTok is kept even when the scores disagree')
+ok(R2('draw', 100, 'draw', 100) === 'draw,draw', 'a real draw is kept')
+ok(fixResults([{ result: 'win', score: 1 }, { result: 'win', score: 2 }, { result: 'lose', score: 0 }]).map(r => r.result).join() === 'win,win,lose', 'team battles (more than two) are left as TikTok sent them')
 T.done(); process.exit(T.fail ? 1 : 0)
