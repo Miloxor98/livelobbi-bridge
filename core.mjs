@@ -399,7 +399,7 @@ const wss = new WebSocketServer({ server })
 let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
-let testOn = false
+let testOn = false, ONAIR = null   // ONAIR: the game and layers on stream in the one source, as it last reported
 const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
@@ -451,7 +451,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   ACT.register('moment.play', { name: 'Play a moment on stream', group: 'Moments', visual: true, cooldown: 1500, args: { id: 'clip' } }, a => { const it = FEAT.can('essentials') && MOMENTS.list().find(i => i.id === String(a.id || '')); if (!it) return false; es('replay', { src: it.url, name: String(it.label || 'Moment').slice(0, 60), dur: it.dur || it.sec || 0 }) })
   ACT.register('moment.stop', { name: 'Stop the moment playing on stream', group: 'Moments', visual: true, cooldown: 300 }, () => es('replayStop'))
 }
-try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
+try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), onAir: () => ONAIR, HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 STAGES.start()
 // Account-wide settings travel between the computers linked to this account, through that same link. Only while the
@@ -534,6 +534,7 @@ function joinRoom() {
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
+    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
     if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
@@ -594,6 +595,7 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'reconnect') startLive()
       // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
       if (m.type === 'oppWant') OPP.want(!!m.on)
+      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
