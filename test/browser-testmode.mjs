@@ -66,8 +66,10 @@ try {
 
   // ---- the page
   const tp = await open(`${B}/test`, 1500)
+  await tp.evaluate(() => { const x = document.querySelector('.lls-tip [data-a="x"]'); if (x) x.click() }); await sleep(300)   // its first-open lesson closed for the checks below
   ok(await tp.evaluate(() => /Test mode/.test(document.body.innerText) && document.querySelectorAll('[data-r]').length === 8), 'local: the Test mode page shows its controls (8 "how often" sliders)')
-  const small = await tp.evaluate(() => [...document.querySelectorAll('button,select,input:not([type=checkbox]):not([type=range]),textarea')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).map(e => e.id || e.textContent.trim()))
+  // (the LobbiSchool card is the lesson engine's own, left out)
+  const small = await tp.evaluate(() => [...document.querySelectorAll('button,select,input:not([type=checkbox]):not([type=range]),textarea')].filter(e => e.offsetParent && !e.closest('.lls-tip') && e.getBoundingClientRect().height < 44).map(e => e.id || e.textContent.trim()))
   ok(!small.length, 'local: every button and field is at least 44 px tall', small)
   await tp.fill('#who', 'page_tester'); await tp.fill('#text', 'from the page'); await tp.click('#send')
   ok(await until(async () => (await lv.evaluate(() => document.body.innerText)).includes('from the page'), 6000, 300), 'local: typing on the page and pressing Send reaches LobbiView')
