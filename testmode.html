@@ -135,4 +135,5 @@ $('#bStart').onclick = async () => { await post('/api/test/battle', { action: 's
 $$('[data-s]').forEach(b => b.onclick = async () => { const [w, n] = b.dataset.s.split(':'); const r = await post('/api/test/battle', { action: 'score', us: w === 'us' ? +n : 0, them: w === 'them' ? +n : 0 }); if (!r || !r.ok) toast('Start a battle first'); poll() })
 $$('[data-e]').forEach(b => b.onclick = async () => { const r = await post('/api/test/battle', { action: 'end', result: b.dataset.e }); toast(r && r.ok ? 'Battle ended: ' + r.result : 'No battle is running'); poll() })
 poll(); setInterval(poll, 1500)
-</script></body></html>
+</script>
+<script src="/assets/school-tools.js?v=2" data-lesson="testmode"></script></body></html>
