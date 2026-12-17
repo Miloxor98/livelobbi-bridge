@@ -41,6 +41,8 @@ export const MANIFEST = {
       probe: `select to_regclass('public.beta_invitations') is not null and to_regprocedure('public.beta_invite_view(text)') is not null as present` },
     { file: 'supabase/migrations/2026-12-hq-plus.sql', rerunSafe: true, reopensLockdown: false,
       probe: `select to_regclass('public.feature_stages') is not null and to_regprocedure('public.hq_revenue()') is not null as present` },
+    { file: 'supabase/migrations/2026-12-fx-commissions.sql', rerunSafe: true, reopensLockdown: false,
+      probe: `select to_regclass('public.fx_commissions') is not null and to_regprocedure('public.fx_commission_open()') is not null as present` },
   ],
   recovery: [
     'supabase/migrations/2026-12-phase1-disable.sql',
@@ -51,6 +53,7 @@ export const MANIFEST = {
     'supabase/migrations/2026-12-founder-hq-rollback.sql',
     'supabase/migrations/2026-12-beta-rollback.sql',
     'supabase/migrations/2026-12-hq-plus-rollback.sql',
+    'supabase/migrations/2026-12-fx-commissions-rollback.sql',
   ],
   manual: [
     'supabase/migrations/2026-12-security-lockdown.sql',
