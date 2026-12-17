@@ -3,7 +3,7 @@
 // Float keeps a place and a size for each screen and for each of its two sizes, so it comes back where it was left on the
 // screen it was left on; if that screen is gone, or the saved spot would be off screen, it goes to a safe default.
 'use strict'
-const SIZE = { compact: { width: 92, height: 470, minW: 84, maxW: 130, minH: 260, maxH: 900 }, expanded: { width: 330, height: 620, minW: 290, maxW: 460, minH: 380, maxH: 1100 } }
+const SIZE = { compact: { width: 92, height: 470, minW: 84, maxW: 130, minH: 260, maxH: 900 }, expanded: { width: 330, height: 620, minW: 290, maxW: 460, minH: 380, maxH: 1500 } }
 const MODES = Object.keys(SIZE)
 const modeOf = m => (MODES.includes(m) ? m : 'compact')
 const num = v => typeof v === 'number' && Number.isFinite(v)
@@ -23,7 +23,9 @@ function clampSize(mode, w, h) { const s = SIZE[modeOf(mode)]; return { width: M
 // pull a rectangle fully inside a screen (smaller if the screen is smaller)
 function fit(b, d) { const a = area(d); if (!a) return b; const width = Math.min(b.width, a.width), height = Math.min(b.height, a.height); return { x: Math.round(Math.max(a.x, Math.min(a.x + a.width - width, b.x))), y: Math.round(Math.max(a.y, Math.min(a.y + a.height - height, b.y))), width, height } }
 // the default spot: top right of the screen, a little in from the edges
-function fallback(mode, d) { const a = area(d) || { x: 0, y: 0, width: 1280, height: 800 }, s = clampSize(mode); return fit({ x: a.x + a.width - s.width - 24, y: a.y + 80, width: s.width, height: s.height }, { workArea: a }) }
+// On a portrait (vertical) screen the panel opens taller, about half the screen, so more of it shows without scrolling;
+// a screen too short for the usual size gets one that fits (fit() below).
+function fallback(mode, d) { const a = area(d) || { x: 0, y: 0, width: 1280, height: 800 }, tall = a.height > a.width * 1.2, s = clampSize(mode, undefined, tall ? Math.round(a.height * (modeOf(mode) === 'expanded' ? .55 : .4)) : undefined); return fit({ x: a.x + a.width - s.width - 24, y: a.y + 80, width: s.width, height: s.height }, { workArea: a }) }
 // where to open: saved = { last: displayId, screens: { [displayId]: { compact: {x,y,width,height}, expanded: {...} } } }
 function place(saved, displays, mode, primaryId) {
   mode = modeOf(mode); displays = (displays || []).filter(area)

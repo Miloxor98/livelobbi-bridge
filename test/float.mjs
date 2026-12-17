@@ -36,6 +36,12 @@ ok(p.why === 'default' && p.display === 1 && FW.isVisible(p, [LAPTOP]), 'unplugg
 // a saved spot that is no longer on the screen (the screen got smaller, or the numbers are nonsense)
 p = FW.place({ v: 2, last: 1, screens: { 1: { compact: { x: 5000, y: 300, width: 92, height: 470 } } } }, [LAPTOP], 'compact', 1); ok(p.why === 'default on the same screen' && FW.isVisible(p, [LAPTOP]), 'a saved spot that is off the screen: the default spot on that screen')
 p = FW.place({ v: 2, last: 1, screens: { 1: { compact: { x: 'left', y: null } } } }, [LAPTOP], 'compact', 1); ok(FW.isVisible(p, [LAPTOP]), 'damaged numbers: still a visible spot')
+// a vertical (portrait) monitor: the panel opens taller, about half the screen; a short screen: it fits, nothing cut off
+{ const TALL = { id: 9, workArea: { x: 0, y: 0, width: 1080, height: 1880 } }, SHORT = { id: 8, workArea: { x: 0, y: 25, width: 1280, height: 655 } }, TINY = { id: 7, workArea: { x: 0, y: 0, width: 1024, height: 560 } }
+  let q = FW.place(null, [TALL], 'expanded', 9); ok(q.height > 900 && q.y + q.height <= 1880 && q.x + q.width <= 1080, 'portrait screen: the panel opens taller (' + q.height + ' px) and fully on screen')
+  q = FW.place(null, [TALL], 'compact', 9); ok(q.height > 470 && q.y + q.height <= 1880, 'portrait screen: the bar is taller too (' + q.height + ' px)')
+  for (const [d, nm] of [[SHORT, 'a short laptop screen'], [TINY, 'a 1024x560 screen']]) for (const m of ['compact', 'expanded']) { q = FW.place(null, [d], m, d.id); ok(q.y >= d.workArea.y && q.y + q.height <= d.workArea.y + d.workArea.height && q.x + q.width <= d.workArea.x + d.workArea.width, nm + ', ' + m + ': fully on screen (' + [q.x, q.y, q.width, q.height].join(',') + ')') }
+  const sv = FW.remember(null, { x: 10, y: 10, width: 330, height: 1400 }, [TALL], 'expanded'); ok(sv.screens['9'].expanded.height === 1400, 'a tall panel size chosen on a portrait screen is kept') }
 p = FW.place({ v: 2, last: 1, screens: { 1: { compact: { x: 1370, y: 800, width: 92, height: 470 } } } }, [LAPTOP], 'compact', 1)
 ok(p.why === 'saved' && p.x + p.width <= 1440 && p.y + p.height <= 900, 'a spot half over the edge is pulled fully onto the screen')
 p = FW.place({ v: 2, last: 3, screens: { 3: { expanded: { x: -1800, y: 100, width: 330, height: 620 } } } }, [LEFT, LAPTOP], 'expanded', 1); eq([p.x, p.y, p.display], [-1800, 100, 3], 'a screen to the left of the main one (negative positions) works')
@@ -179,6 +185,26 @@ try {
   await pg.reload(); await sleep(1500); if (pageWs) pageWs.send(JSON.stringify({ type: 'esstate', state: ES, sim: true })); await sleep(300)
   await pg.setViewportSize({ width: 92, height: 560 }); await pg.locator('#size').click(); await sleep(500)
   n = await names(pg); ok(n.includes('Chill') && !n.includes('Welcome banner') && !n.includes('x2'), 'sim: with that preference off, Essentials\' own pins stay off the bar but the one pinned in Float stays (' + n.join(', ') + ')')
+  // the show from Essentials: a break screen, a timer, slides and announcements are offered when Essentials has them
+  { ES.hideAll = false; ES.els.push({ id: 'el3', name: 'BRB', kind: 'inter', on: false }, { id: 'el4', name: 'Clock', kind: 'timer', on: true }, { id: 'el5', name: 'Deck', kind: 'slides', on: true }, { id: 'el6', name: 'News', kind: 'ticker', on: true }); ES.tm = { el4: ['1:00', true, false] }; tell()
+    const isC = () => pg.evaluate(() => document.getElementById('fl').classList.contains('compact'))
+    await pg.setViewportSize({ width: 330, height: 900 }); if (await isC()) await pg.locator('#size').click(); await sleep(800)
+    const txt = await pg.locator('#panel').innerText()
+    ok(['Be right back', 'Pause timer', 'Next slide', 'Next announcement', 'LobbiVoice'].every(w => txt.toLowerCase().includes(w.toLowerCase())), 'sim: the panel offers the show controls Essentials has (break, timer, slide, announcement) and LobbiVoice', txt.slice(0, 300))
+    await pg.locator('#panel .tool', { hasText: 'Be right back' }).first().scrollIntoViewIfNeeded().catch(() => {}); await pg.screenshot({ path: SHOTS + '/float-show-controls.png' })
+    for (const [label, id] of [['Be right back', 'es.intermission'], ['Pause timer', 'es.timer.pause'], ['Next slide', 'es.slides.next'], ['Next announcement', 'es.announce.next']]) {
+      const c0 = calls.length; await pg.locator('#panel .tool', { hasText: label }).first().click(); await sleep(400)
+      ok(calls.slice(c0).some(c => c[0] === 'act' && c[1] === id), 'sim: "' + label + '" runs the shared action ' + id) }
+    ES.tm = { el4: ['1:00', false, false] }; ES.els.find(e => e.id === 'el3').on = true; tell(); await sleep(600)
+    const t2 = await pg.locator('#panel').innerText(); ok(/Start timer/.test(t2) && /End the break/.test(t2), 'sim: the buttons follow what is on stream (timer stopped: Start timer; break on: End the break)')
+    ES.els = ES.els.filter(e => !['el3', 'el4', 'el5', 'el6'].includes(e.id)); delete ES.tm; tell(); await sleep(600)
+    ok(!/Be right back|End the break|Next slide|Next announcement|Start timer/.test(await pg.locator('#panel').innerText()), 'sim: and are not offered when Essentials has no such piece')
+    // small screens: the narrowest panel and the shortest bar never scroll sideways, and the bottom buttons stay in view
+    for (const [w, h, label] of [[290, 380, 'the smallest panel'], [330, 560, 'a short laptop screen']]) { await pg.setViewportSize({ width: w, height: h }); await sleep(300)
+      ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && (() => { const f = document.querySelector('.foot'); if (!f) return true; const r = f.getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.top >= 0 })()), 'sim: ' + label + ' (' + w + 'x' + h + '): nothing sideways, the bottom buttons in view') }
+    if (!(await isC())) await pg.locator('#size').click(); await pg.setViewportSize({ width: 84, height: 260 }); await sleep(400)
+    ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && (() => { const f = document.querySelector('.foot'); if (!f) return true; const r = f.getBoundingClientRect(); return r.bottom <= innerHeight + 1 })()), 'sim: the shortest bar (84x260): nothing sideways, its bottom buttons in view; the rest scrolls')
+    await pg.setViewportSize({ width: 92, height: 560 }); await sleep(300) }
   // the standard tools come back with one tap
   await pg.locator('#size').click(); await pg.setViewportSize({ width: 330, height: 760 }); await sleep(300); await pg.locator('#pfReset').click(); await sleep(500)
   prefs = await (await fetch(B + '/api/float/prefs')).json(); eq(prefs.pins, ['cc', 'moment', 'vmute', 'vpause', 'hideall', 'test'], 'local: Reset puts the standard tools back')
