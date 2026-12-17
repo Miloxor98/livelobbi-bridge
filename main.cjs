@@ -171,7 +171,7 @@ function makeTray() {
 }
 
 const login = () => { try { return app.getLoginItemSettings().openAtLogin } catch { return false } }
-function setLogin(on) { try { app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: ['--hidden'] }) } catch {} }
+function setLogin(on) { if (process.env.LL_STAGING === '1') return; try { app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: ['--hidden'] }) } catch {} }
 
 // ---------- updates ----------
 // Macs only let an app replace itself once it's signed with an Apple Developer ID. Until then the Mac Bridge
@@ -279,7 +279,7 @@ app.whenReady().then(async () => {
   if (macTidy()) return
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
   Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }] : [{ role: 'editMenu' }]))
-  process.env.LL_VERSION = app.getVersion()
+  process.env.LL_VERSION = app.getVersion() + (process.env.LL_STAGING === '1' ? '-staging' : '')
   // privacy for streaming: hide private details in the window, and (if chosen) keep every Bridge window out of screen capture
   PRIV = makePrivacy(path.join(app.getPath('userData'), 'privacy.json'))
   BrowserWindow.getAllWindows().forEach(w => PRIV.applyTo(w)); app.on('browser-window-created', (_e, w) => PRIV.applyTo(w))
@@ -364,7 +364,7 @@ app.whenReady().then(async () => {
   if (!hidden) create()
   makeTray()
   await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)
-  tidy().then(n => { cleaned = n })
+  if (process.env.LL_STAGING !== '1') tidy().then(n => { cleaned = n })   // a staging app never trashes old downloads
   setTimeout(check, 5000); setInterval(check, 60 * 60 * 1000)
 })
 app.on('activate', show)

@@ -881,7 +881,7 @@ let tries = 0
 async function busy() {
   let mine = null
   try { const r = await fetch(`http://127.0.0.1:${PORT}/api/state`); const j = await r.json(); if (j.app === 'livelobbi-bridge') mine = j } catch {}
-  if (mine && DESK && tries++ < 6) {
+  if (mine && DESK && !STAGING && tries++ < 6) {   // a staging Bridge never quits another Bridge
     // an older Bridge is still running: turn it off and take its place, so only one is ever running
     say(`   Replacing the older Bridge (${mine.version || 'old version'}) that was still running...`)
     try { await fetch(`http://127.0.0.1:${PORT}/api/quit`, { method: 'POST' }) } catch {}

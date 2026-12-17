@@ -18,6 +18,8 @@ if [ -z "$NODE" ]; then
 fi
 export PATH="$(dirname "$NODE"):$PATH"
 
+# Start the staging DESKTOP APP (its own settings folder, never the real Bridge). Use  LL_APP=0  to get the browser page instead.
+[ "$LL_APP" = "0" ] || export LL_APP=1
 if ! "$NODE" scripts/ll.mjs up; then
   echo
   echo "Staging did not start. If it says credentials are missing, run:  npm run ll -- setup"
@@ -25,8 +27,8 @@ if ! "$NODE" scripts/ll.mjs up; then
   read -r -p "Press Enter to close."; exit 1
 fi
 
-# Open the staging Bridge page in your browser (staging only: localhost 8787, never the real Bridge).
-[ "$LL_NO_OPEN" = "1" ] || open "http://localhost:8787" 2>/dev/null
+# Browser page only for the fallback (LL_APP=0). The normal start opens the staging desktop app itself.
+[ "$LL_NO_OPEN" = "1" ] || [ "$LL_APP" != "0" ] || open "http://localhost:8787" 2>/dev/null
 
 echo
 echo "Staging is running. Leave this window open while you test."
