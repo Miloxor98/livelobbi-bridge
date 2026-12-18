@@ -23,6 +23,7 @@ export const FEATURES = {
   fx: 'dev',           // Overlay FX studio and playback (was unlocked by the typed @ before)
   arcade: 'dev',       // LobbiArcade (was unlocked by the typed @ before)
   immersive: 'dev',    // Immersive mode: camera, game and panel on one canvas (site /immersive/)
+  layouts: 'dev',      // Layouts: the creator's own safe zones (face, TikTok's parts), games placed around them (layout.mjs, site /play/layout/)
   diag: 'dev'          // developer diagnostics (the like check): never for ordinary accounts
 }
 // the capability each feature needs once it is 'paid' (site 2026-12-capabilities.sql). capture, census and diag are never sold.
