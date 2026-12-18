@@ -141,7 +141,8 @@ export function makeTestMode({ HOME, send, username = () => '', likeTotal = () =
         if (Math.random() > (w.multi ? .25 : .35)) continue   // not everyone at once: answers trickle in like real chat
         const text = answer(w, n); if (!text) continue
         seen.add(n); const u = userOf(n)
-        later(() => out({ type: 'chat', user: { ...u, id: 'test_p_' + n }, text, mid: 'test' + (++mid) }), Math.random() * 900 | 0)
+        // a simulated viewer who is still typing when the question closes or the game moves on says nothing (QA O07)
+        later(() => { const cur = WANT.get(g); if (!cur || cur.round !== w.round) return; out({ type: 'chat', user: { ...u, id: 'test_p_' + n }, text, mid: 'test' + (++mid) }) }, Math.random() * 900 | 0)
         if (w.k === 'letter') w.used = [...w.used, text]
       }
     }
