@@ -466,6 +466,25 @@ async function rotate(name) {
   say(ok ? 'Done. Remember to revoke the OLD value where step 1 says, if you have not.' : 'The new value did not pass the checks above. Nothing hosted runs until it does.'); return ok ? 0 : 1
 }
 
+
+// ---------- point at a NEW staging project (founder at the keyboard; values typed hidden, never shown or logged) ----------
+async function newStaging() {
+  if (!TTY) { say('This needs you at the keyboard: run  ll newstaging  in Terminal.'); return 1 }
+  say('New staging project: type the four values for the NEW project, in this order. Enter on any line cancels with nothing changed.')
+  const names = ['STAGING_URL', 'STAGING_KEY', 'STAGING_DB_URL', 'SUPABASE_TOKEN'], vals = {}
+  for (const n of names) {
+    const v = await ask(`${n} (${secrets.SECRETS[n].ask}): `, n !== 'STAGING_URL'); if (!v) { say('Cancelled. Nothing changed.'); return 1 }
+    if (!secrets.SECRETS[n].ok(v)) { say(`That does not look like a valid ${n} (or it is production's). Nothing changed.`); return 1 }
+    vals[n] = v
+  }
+  const ref = secrets.refOf(vals.STAGING_URL)
+  if (!vals.STAGING_DB_URL.includes(ref)) { say('The database connection string does not name this project. Nothing changed.'); return 1 }
+  for (const n of names) { try { secrets.set(n, vals[n]) } catch (e) { say(e.message); return 1 } }
+  S.setState({ stagingRef: ref, verified: { ...(S.getState().verified || {}), isolation: null } })
+  say('Stored in the Keychain (never shown). Checking again...'); const ok = await doVerify(false)
+  say(ok ? 'Done. Next: ll up, then ll migrate apply, then ll check hosted.' : 'The new values did not pass the checks above. Nothing hosted runs until they do.'); return ok ? 0 : 1
+}
+
 // ---------- nightly (off unless the founder switches it on) ----------
 async function nightly(arg) {
   const label = 'com.livelobbi.dev.nightly', plist = path.join(os.homedir(), 'Library', 'LaunchAgents', label + '.plist')
@@ -486,6 +505,7 @@ const HELP = `ll <word>   LiveLobbi developer workflow. Staging only; production
   status             ten lines: where things stand (a new session reads this first)
   doctor [--fix]     what is wrong on this Mac and how to fix it; --fix repairs what it safely can (also: recover)
   verify             prove staging credentials cannot reach production; read GitHub's protection of main
+  newstaging         point at a NEW staging project: type its address, key, connection string and token (hidden), then verify
   up | down          start or stop the staging site and staging Bridge
   update             pull both review branches and install
   check quick|local|hosted|full|suite <name>   run tests and write a report (default quick)
@@ -506,7 +526,7 @@ const [cmd, ...rest] = process.argv.slice(2)
 const run = { help: async () => (say(HELP), 0), setup, status, doctor: () => doctor(rest.includes('--fix')), recover: () => doctor(true), verify: async () => (await doVerify(false)) ? 0 : 1,
   up, down: async () => (down(), 0), update: async () => update(), check: () => check(rest), nightly: () => nightly(rest[0]),
   guard: async () => rest[0] === 'install' ? ((await guardInstall()) ? (say('Guards installed.'), 0) : 1) : (guardState().forEach(x => say(`${x.state.padEnd(8)} ${x.f}`)), 0),
-  pr: prLinks, obs: () => obsCmd(rest[0] || 'status'), diag: diagCmd, migrate: () => migrateCmd(rest[0]), accounts: () => accountsCmd(rest[0]), tasks: () => tasksCmd(rest[0], rest.slice(1)), handoff: async () => handoffCmd(), rotate: () => rotate(rest[0]),
+  newstaging: newStaging, pr: prLinks, obs: () => obsCmd(rest[0] || 'status'), diag: diagCmd, migrate: () => migrateCmd(rest[0]), accounts: () => accountsCmd(rest[0]), tasks: () => tasksCmd(rest[0], rest.slice(1)), handoff: async () => handoffCmd(), rotate: () => rotate(rest[0]),
   protect: async () => ((await protect()) ? 0 : 1), keys: async () => ((await keysSetup()) ? 0 : 1),
   report: async () => (say((S.getState().lastReport || {}).file || 'no report yet'), 0) }[cmd || 'help']
 if (!run) { say(HELP); process.exit(1) }

@@ -263,6 +263,9 @@ else { const remotes = await import('../scripts/ll/remotes.mjs'), before = remot
   const syntax = both && spawnSync('bash', ['-n', go]).status === 0 && spawnSync('bash', ['-n', stop]).status === 0
   const src = both ? fs.readFileSync(go, 'utf8') + fs.readFileSync(stop, 'utf8') : ''
   ok(both && exec && syntax && /ll\.mjs up/.test(src) && /ll\.mjs down/.test(src) && !/\brm\s|curl |wget |\bkill\b|STAGING_KEY|SUPABASE/.test(src) && !/\$HOME\/\.livelobbi(?![-\w])/.test(src), 'the Start and Stop Staging Bridge launchers exist, are executable, parse, only call ll up and ll down, and carry no credential, kill, download or real-Bridge path') }
+// ---------- 14b. ll newstaging needs a person at the keyboard and changes nothing otherwise ----------
+{ const r = spawnSync(process.execPath, [path.join(BRIDGE, 'scripts', 'll.mjs'), 'newstaging'], { env: { ...process.env, LL_SITE_REPO: SITE }, encoding: 'utf8', input: '' })
+  ok(r.status === 1 && /at the keyboard/.test(r.stdout) && !/sbp_|sb_publishable|postgres:\/\//.test(r.stdout + r.stderr), 'll newstaging refuses without a person at the keyboard and prints no secret') }
 // ---------- 15. the staging desktop app: own settings folder, never quits the real Bridge, never trashes downloads ----------
 { const rd = f => fs.readFileSync(path.join(BRIDGE, f), 'utf8')
   const st = rd('scripts/staging.mjs'), core = rd('core.mjs'), main = rd('main.cjs'), go = rd('scripts/ll/Start Staging Bridge.command')
