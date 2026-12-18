@@ -1,4 +1,4 @@
-// Live capture (test Bridge only): keeps the last two minutes of what TikTok sends, as SHAPES only, so a real LIVE can show
+// Live capture (team only: feature 'capture'): keeps the last two minutes of what TikTok sends, as SHAPES only, so a real LIVE can show
 // why something was missed (a badge entrance, a gift combo) without recording who said what.
 //   - Every TikTok message is reduced to its structure: field names, numbers, true/false. Text is replaced by its length,
 //     links and pictures are dropped, and ids are replaced by a short scrambled code (the same viewer gets the same code for
@@ -6,7 +6,8 @@
 //     are kept (they are TikTok's catalogue, not people).
 //   - The events the Bridge sent out are kept beside them the same way, so a message can be matched to what LobbiView got.
 //   - "Save the last minute" writes one file into the logs folder at once; nothing is written otherwise.
-//   - Only on when LL_STAGING is set (ll up). The real Bridge never loads it.
+//   - Team only (founder or early:dev, never sold, never opened by an early-access grant): for any other account the Bridge records nothing and answers nothing.
+//   - The Control Center's "Save chat code" button, the page /capture and the action capture.save all save the same file.
 import fs from 'fs'; import path from 'path'; import crypto from 'crypto'
 
 const KEEP_TEXT = /^(giftName|name_gift|describe_gift|method|type|kind|displayType|scene|action)$/i
