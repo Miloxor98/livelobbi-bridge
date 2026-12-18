@@ -54,12 +54,24 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     rules.set(c.id, c); persist(); return c
   }
   function remove(id) { if (temp && temp.rule === id) cancel(); const had = rules.delete(id); lastRun.delete(id); busy.delete(id); persist(); return had }
-  const persist = () => { try { save({ v: 1, rules: [...rules.values()] }) } catch {} }
+  const persist = () => { try { save({ v: 1, rules: [...rules.values()], active: temp ? { rule: temp.rule, undo: temp.undo } : null }) } catch {} }
   function restore() {
     let d = null; try { d = load() } catch {}
     rules.clear(); let bad = 0
     for (const r of (d && Array.isArray(d.rules) ? d.rules : [])) { try { rules.set(clean(r).id, clean(r)) } catch { bad++ } }
-    return { loaded: rules.size, skipped: bad }
+    // a temporary activity that was running when the Bridge stopped: nothing ran its undo steps, so put things back now
+    // (a few seconds after start, once every action is registered), and say so in the history
+    let interrupted = 0
+    if (d && d.active && Array.isArray(d.active.undo) && d.active.rule) {
+      const steps = d.active.undo.slice(0, LIMITS.steps).map(s => ({ action: str(s && s.action, 60), args: s && typeof s.args === 'object' && s.args ? s.args : {}, delay: num(s && s.delay, 0, LIMITS.delayMs) }))
+        .filter(s => actions.has(s.action) && !(actions.list().find(a => a.id === s.action) || {}).sensitive)
+      interrupted = steps.length ? 1 : 0
+      let at = 3000
+      steps.forEach((s, i) => { at += s.delay; track(at, () => { const x = actions.run(s.action, s.args, { src: 'auto' }); log(d.active.rule, x.ok, 'undo after restart ' + (i + 1) + ' ' + s.action + (x.ok ? '' : ': ' + x.why)) }) })
+      log(d.active.rule, true, 'temporary activity was interrupted by a restart: put back')
+      persist()
+    }
+    return { loaded: rules.size, skipped: bad, interrupted }
   }
 
   // ---- matching ----
@@ -120,6 +132,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     if (r.temp) {
       const tm = track(r.temp.ms, () => { if (temp && temp.runId === runId) cancel('time up') })   // not tagged: it must outlive its own cancel
       temp = { rule: r.id, runId, timer: tm, undo: r.temp.undo }
+      persist()
     }
     log(r.id, true, 'started', { user })
     return { ok: true, runId }
@@ -136,6 +149,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   function cancel(why = 'cancelled') {
     if (!temp) return false
     const t = temp; temp = null
+    persist()
     if (t.timer) { clear(t.timer); timers.delete(t.timer) }
     busy.delete(t.rule)
     for (const h of byRun.get(t.runId) || []) { clear(h); timers.delete(h) }

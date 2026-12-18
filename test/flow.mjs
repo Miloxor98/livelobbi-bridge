@@ -130,4 +130,21 @@ on = false; a = await call('GET'); ok(a.code === 403, 'with the feature off the 
 const notMine = F.route({ pathname: '/api/act' }, {}, {}, {}); ok(notMine === false, 'other paths are left to other routes')
 const rq2 = { method: 'POST', headers: {}, on() {} }; let denied = null
 F.route({ pathname: '/api/flow' }, { method: 'POST', headers: {}, on(ev, fn) { if (ev === 'data') setTimeout(() => fn('{"op":"cancel"}'), 0); if (ev === 'end') setTimeout(fn, 1) } }, { writeHead(c) { denied = c }, end() {} }, {}, { okOrigin: () => false, token: () => 'k' }); await new Promise(r => setTimeout(r, 20)); ok(denied === 403, 'a page that is not LiveLobbi, without the key, is refused')
+// ---- a temporary activity interrupted by a Bridge restart: its undo steps still run (once) after the restart ----
+{
+  let sv = null; take()
+  const M = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, save: d => { sv = JSON.parse(JSON.stringify(d)) }, load: () => sv })
+  M.set({ id: 'wheelnight', trigger: { type: 'chat', word: 'wheelnight' }, steps: [{ action: 'x.a', args: { v: 'on' } }], temp: { ms: 600000, undo: [{ action: 'x.undo', args: { v: 'wheel' } }] } })
+  M.handle({ id: 'w1', type: 'chat', user: 'e', text: 'wheelnight' }); ok(take() === 'a:on' && sv.active && sv.active.rule === 'wheelnight', 'a running temporary activity is saved with its undo steps')
+  // the Bridge stops here (nothing runs), then starts again from the saved file
+  q.length = 0
+  const M2 = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, save: d => { sv = JSON.parse(JSON.stringify(d)) }, load: () => sv })
+  const r2 = M2.restore(); ok(r2.interrupted === 1 && r2.loaded === 1 && take() === '', 'after a restart the interrupted activity is noticed')
+  advance(2999); ok(take() === '', 'its undo waits a few seconds for everything to start'); advance(1); ok(take() === 'undo:wheel', 'then puts things back')
+  ok(sv.active === null && M2.history().some(h => /interrupted by a restart/.test(h.why)), 'it is written down, and not remembered any more')
+  const M3 = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, save: d => { sv = JSON.parse(JSON.stringify(d)) }, load: () => sv })
+  ok(M3.restore().interrupted === 0 && (advance(10000), take() === ''), 'a second restart does not undo again')
+  M2.set({ id: 'wheelnight2', trigger: { type: 'chat', word: 'wn2' }, steps: [{ action: 'x.a' }], temp: { ms: 1000, undo: [{ action: 'x.undo', args: { v: 'w2' } }] } })
+  M2.handle({ id: 'w2', type: 'chat', user: 'e', text: 'wn2' }); take(); advance(1000); ok(take() === 'undo:w2' && sv.active === null, 'an activity that ends normally leaves nothing to undo after a restart')
+}
 T.done && T.done()
