@@ -18,14 +18,17 @@ if [ -z "$NODE" ]; then
 fi
 export PATH="$(dirname "$NODE"):$PATH"
 
-# The desktop app needs Electron's program file. If it is missing (an unfinished install), fetch it once with the project's own installer.
+# The desktop app needs Electron's program file. The Bridge folder is on an external drive that cannot hold it (Mac app files need
+# features that drive lacks), so it is kept on the Mac's own disk: ~/.livelobbi-staging/engine. One time, about 100 MB, via npm.
 if [ "$LL_APP" != "0" ]; then
-  EP="node_modules/electron/dist/$(cat node_modules/electron/path.txt 2>/dev/null)"
-  if [ ! -x "$EP" ] && [ -f node_modules/electron/install.js ]; then
+  ENG="$HOME/.livelobbi-staging/engine"; EV="$("$NODE" -p "require('./package.json').devDependencies.electron.replace(/[^0-9.]/g,'')" 2>/dev/null)"
+  EDIST="$ENG/node_modules/electron/dist"
+  ep() { local t; t="$(cat "$ENG/node_modules/electron/path.txt" 2>/dev/null)"; [ -n "$t" ] && [ -f "$EDIST/$t" ] && [ -x "$EDIST/$t" ]; }
+  if ! ep; then
     echo "Setting up the desktop app engine (one time, about 100 MB)..."
-    "$NODE" node_modules/electron/install.js >/dev/null 2>&1
+    mkdir -p "$ENG" && ( cd "$ENG" && [ -f package.json ] || echo '{"name":"ll-engine","private":true}' > package.json; cd "$ENG" && npm install "electron@${EV:-36}" --no-audit --no-fund >/dev/null 2>&1 )
   fi
-  if [ ! -x "node_modules/electron/dist/$(cat node_modules/electron/path.txt 2>/dev/null)" ]; then
+  if ep; then export ELECTRON_OVERRIDE_DIST_PATH="$EDIST"; else
     echo "The desktop app engine could not be set up, so the browser page opens instead."; export LL_APP=0
   fi
 fi
