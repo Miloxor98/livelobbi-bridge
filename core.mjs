@@ -340,7 +340,8 @@ const server = http.createServer((req, res) => {
     if ((p.startsWith('/api/fx/') || p.startsWith('/ov/') || p === '/studio' || p === '/studio/') && !FEAT.can('fx')) return off()   // Overlay FX: playing, stopping and its files, not only editing
     if (p === '/api/live/census' && !FEAT.can('census')) return off()
     if (p.startsWith('/api/likes/') && !FEAT.can('diag')) return off()
-    if (p === '/api/layout' && !FEAT.can('layouts')) return off() }
+    // Layouts off: an empty answer, like sync and school above, so a page never logs a failed request (nothing is read or stored)
+    if (p === '/api/layout' && !FEAT.can('layouts')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"why":"off"}') } }
   // the like check (team only): what TikTok sent, what could be named, what the room total says, and the relay's bundles
   if (url.pathname === '/api/likes/diag' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...LIKES.report(), relayWaiting: LIKE_BUNDLE.pending(), room: likeRoom ? likeRoom.slice(-4) : '' })) }
   if (url.pathname === '/api/likes/reset' && req.method === 'POST') { LIKES.reset(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true}') }
