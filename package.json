@@ -80,6 +80,7 @@
       "track.mjs",
       "giftTarget.mjs",
       "flow.mjs",
+      "flowcat.mjs",
       "voice.mjs",
       "voice-engine.cjs",
       "voice-kws-en/**",

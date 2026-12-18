@@ -175,4 +175,75 @@ F.route({ pathname: '/api/flow' }, { method: 'POST', headers: {}, on(ev, fn) { i
   ok(sv.rules.some(x => x.id === 'needslate'), 'saving another rule does not write it out of the file')
   M2.handle({ id: 'l2', type: 'chat', user: 'z', text: 'late' }); ok(tlog.includes('late'), 'and it runs')
 }
+// ---- what a rule does when something else is going (busy: interrupt, wait, skip) ----
+{
+  take(); q.length = 0
+  const W = makeFlow({ actions: A, now: () => t, later, clear, can: () => on })
+  ok(W.set({ id: 'old', trigger: { type: 'follow' }, steps: [{ action: 'x.a' }] }).busy === 'interrupt' && W.set({ id: 'odd', trigger: { type: 'follow' }, busy: 'zzz', steps: [{ action: 'x.a' }] }).busy === 'interrupt', 'a rule without a busy choice (every older rule), or with a wrong one, interrupts as before')
+  W.remove('old'); W.remove('odd')
+  // a wheel that takes the stream for 20 s; gifts sent close together wait their turn
+  W.set({ id: 'jet', trigger: { type: 'gift', gift: 'Jet' }, busy: 'wait', steps: [{ action: 'x.a', args: { v: 'spin' } }], temp: { ms: 20000, undo: [{ action: 'x.undo', args: { v: 'back' } }] } })
+  ok(W.handle(gift('j1', { gift: 'Jet' })).ran.join() === 'jet' && take() === 'a:spin', 'wait: the first one starts at once')
+  const r2 = W.handle(gift('j2', { gift: 'Jet', user: 'bob' })); ok(r2.ran.join() === 'jet' && take() === '' && W.status().queued.join() === 'jet', 'wait: a second one while the first is on joins the wait list (nothing runs yet)')
+  W.handle(gift('j3', { gift: 'Jet', user: 'cy' })); ok(W.status().queued.length === 2 && /waiting its turn \(2 in line\)/.test(W.history()[0].why), 'a third one is second in line, and the history says so')
+  advance(19999); ok(take() === '', 'nothing jumps the line while the first is still on')
+  advance(1); ok(take() === 'undo:back,a:spin' && W.status().queued.length === 1 && W.status().temp === 'jet', 'when the first ends, its layout comes back, then the next one starts')
+  advance(20000); ok(take() === 'undo:back,a:spin' && W.status().queued.length === 0, 'then the third, in order')
+  advance(20000); ok(take() === 'undo:back' && W.status().temp === null, 'and the last one ends normally: each gift had its own turn')
+  // the next one starts after the undo steps have run, not on top of them
+  W.set({ id: 'slow', trigger: { type: 'chat', word: 'slow' }, busy: 'wait', steps: [{ action: 'x.b' }], temp: { ms: 1000, undo: [{ action: 'x.undo', args: { v: 's' }, delay: 3000 }] } })
+  W.handle({ id: 's1', type: 'chat', user: 'e', text: 'slow' }); W.handle({ id: 's2', type: 'chat', user: 'f', text: 'slow' }); take()
+  advance(1000); ok(take() === '', 'a slow undo: the next one does not start before the layout is back'); advance(3000); ok(take() === 'undo:s,b', 'it starts right after')
+  advance(4000); take()
+  // skip
+  W.set({ id: 'quietjet', trigger: { type: 'gift', gift: 'Pop' }, busy: 'skip', steps: [{ action: 'x.c' }] })
+  W.handle(gift('k1', { gift: 'Jet' })); take()
+  ok(!W.handle(gift('k2', { gift: 'Pop' })).ran.length && take() === '' && /skipped: something else/.test(W.history()[0].why), 'skip: while something is on, it does nothing and says why')
+  advance(20000); take(); ok(W.handle(gift('k3', { gift: 'Pop' })).ran.join() === 'quietjet' && take() === 'c', 'skip: with nothing going it runs')
+  // interrupt (a temporary one) ends the running one first, as before
+  W.set({ id: 'boss', trigger: { type: 'gift', gift: 'Lion' }, steps: [{ action: 'x.a', args: { v: 'boss' } }], temp: { ms: 5000, undo: [{ action: 'x.undo', args: { v: 'boss' } }] } })
+  W.handle(gift('i1', { gift: 'Jet' })); take(); W.handle(gift('i2', { gift: 'Jet', user: 'z' })); take()
+  ok(W.handle(gift('i3', { gift: 'Lion' })).ran.join() === 'boss' && take() === 'undo:back,a:boss', 'interrupt: the running activity is put back and the new one starts now')
+  ok(W.status().queued.join() === 'jet', 'the one waiting keeps its place (it starts after the interrupting one)')
+  advance(5000); ok(take() === 'undo:boss,a:spin', 'and starts when the interrupting one ends'); advance(20000); take()
+  // cooldowns still count for a gift that waited, and a cooldown refusal never joins the wait list
+  W.set({ id: 'jet', trigger: { type: 'gift', gift: 'Jet' }, busy: 'wait', cooldown: 60, steps: [{ action: 'x.a', args: { v: 'spin' } }], temp: { ms: 20000, undo: [] } })
+  W.handle(gift('c1', { gift: 'Jet' })); take(); ok(!W.handle(gift('c2', { gift: 'Jet' })).ran.length && W.history()[0].why === 'cooldown' && !W.status().queued.length, 'a gift inside the cooldown is refused, not put on the wait list')
+  advance(80000); take()
+  // the wait list has a limit, and one that waited too long is dropped
+  W.set({ id: 'jet', trigger: { type: 'gift', gift: 'Jet' }, busy: 'wait', steps: [{ action: 'x.a' }], temp: { ms: LIMITS.waitMs + 5000, undo: [] } })
+  for (let i = 0; i <= LIMITS.queue + 1; i++) W.handle(gift('f' + i, { gift: 'Jet', user: 'u' + i }))
+  ok(W.status().queued.length === LIMITS.queue && /wait list is full/.test(W.history()[0].why), 'the wait list holds ' + LIMITS.queue + ' at most; the next is skipped and the history says so')
+  take(); advance(LIMITS.waitMs + 5000); ok(take() === '' && W.history().some(h => /waited too long/.test(h.why)) && !W.status().queued.length, 'ones that waited more than ten minutes are dropped, not run late')
+  W.cancel(); take()
+  // removing or switching off a flow takes it off the wait list
+  W.set({ id: 'jet', trigger: { type: 'gift', gift: 'Jet' }, busy: 'wait', steps: [{ action: 'x.a' }], temp: { ms: 1000, undo: [] } })
+  W.set({ id: 'other', trigger: { type: 'gift', gift: 'Pop' }, busy: 'wait', steps: [{ action: 'x.b' }] })
+  W.handle(gift('g1', { gift: 'Jet' })); W.handle(gift('g2', { gift: 'Pop' })); W.handle(gift('g3', { gift: 'Jet', user: 'q' })); take()
+  W.remove('jet'); ok(take() === 'b' && !W.status().queued.length, 'removing a flow ends its activity, drops it from the wait list, and the next in line runs')
+  W.set({ id: 'jet', trigger: { type: 'gift', gift: 'Jet' }, busy: 'wait', steps: [{ action: 'x.a' }], temp: { ms: 1000, undo: [] } })
+  W.handle(gift('g4', { gift: 'Jet' })); W.handle(gift('g5', { gift: 'Pop' })); take()
+  W.set({ id: 'other', on: false, trigger: { type: 'gift', gift: 'Pop' }, busy: 'wait', steps: [{ action: 'x.b' }] }); advance(1000)
+  ok(take() === '' && W.history().some(h => /removed or switched off/.test(h.why)), 'a flow switched off while waiting does not run')
+  // a button press waits too, and stopping everything empties the wait list
+  W.set({ id: 'byhand', trigger: { type: 'manual' }, busy: 'wait', steps: [{ action: 'x.c' }] })
+  W.handle(gift('h1', { gift: 'Jet' })); take(); ok(W.fire('byhand').queued === true && take() === '', 'a test press while something is on waits its turn as well')
+  W.stopAll(); ok(!W.status().queued.length && W.status().temp === null, 'stopping everything empties the wait list')
+  // check: what the editor's preview asks; nothing is saved
+  const before = W.list().length; ok(W.check({ id: 'try', trigger: { type: 'follow' }, steps: [{ action: 'x.a' }] }).id === 'try' && W.list().length === before && !W.get('try'), 'check gives the cleaned rule and saves nothing')
+  e = ''; try { W.check({ id: 'try', trigger: { type: 'follow' }, steps: [{ action: 'x.danger' }] }) } catch (x) { e = x.message } ok(/button/.test(e), 'check gives the same plain reason a save would')
+}
+// more POST ops (the catalog) go through the same origin and key check, and their errors keep their code
+{
+  const Z = makeFlow({ actions: A, now: () => t, later, clear, can: () => on })
+  const post = (body, opts) => new Promise(res => {
+    const rq = { method: 'POST', headers: {}, on(ev, fn) { if (ev === 'data') setTimeout(() => fn(JSON.stringify(body)), 0); if (ev === 'end') setTimeout(fn, 1) } }
+    Z.route({ pathname: '/api/flow' }, rq, { writeHead(c) { this.code = c }, end(b) { res({ code: this.code, body: JSON.parse(b) }) } }, {}, opts)
+  })
+  const ops = { hello: j => ({ ok: true, said: j.x }), shut: () => { const er = new Error('off'); er.code = 403; throw er } }
+  let a = await post({ op: 'hello', x: 1 }, { okOrigin: () => true, ops }); ok(a.code === 200 && a.body.said === 1, 'an extra op answers')
+  a = await post({ op: 'hello' }, { okOrigin: () => false, token: () => 'k', ops }); ok(a.code === 403 && a.body.why === 'wrong key', 'an extra op from a page that is not LiveLobbi, without the key, is refused')
+  a = await post({ op: 'shut' }, { okOrigin: () => true, ops }); ok(a.code === 403 && a.body.why === 'off', 'an extra op error keeps its code')
+  a = await post({ op: 'toString' }, { okOrigin: () => true, ops }); ok(a.code === 400, 'only the extra op names given count (not built-in object names)')
+}
 T.done && T.done()
