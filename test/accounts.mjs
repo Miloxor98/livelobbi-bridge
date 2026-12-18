@@ -102,6 +102,8 @@ ok(await snapshot() === before, 'the real-looking account is unchanged at the en
   ok((await x.q(`select count(*)::int n from public.entitlements`))[0].n === n0 + 1 && (await x.q(`select count(*)::int n from public.entitlements where profile_id = $1 and revoked_at is not null`, [F]))[0].n === 1, 'it adds exactly one row and revoking marks it revoked (nothing deleted)')
   ok(JSON.stringify(g1).indexOf(F) < 0 && /^\.\.\.[0-9a-f]{4}$/.test(g1.account), 'the answer never shows the account id in full')
   ok((await A.founder(db, 'nobody_here')).done === false && !!(await throws(A.founder(db, 'll_test_a'))) && !!(await throws(A.founder(db, ''))), 'an unknown @ changes nothing; a test account or an empty @ is refused') }
+  // regression: `ll accounts founder miloxor` passes ["founder", "miloxor"]; the handle is the word after "founder", never the word "founder"
+  ok(A.handleArg(['founder', 'miloxor']) === 'miloxor' && A.handleArg(['founder', '--check', 'miloxor']) === 'miloxor' && A.handleArg(['founder', 'miloxor', '--revoke']) === 'miloxor' && A.handleArg(['founder']) === undefined, 'founder: the TikTok @ is the word after "founder" (not "founder" itself)')
 await x.close()
 
 const { fail } = T.done(); process.exit(fail ? 1 : 0)

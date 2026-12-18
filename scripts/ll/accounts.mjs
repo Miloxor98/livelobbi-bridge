@@ -133,6 +133,8 @@ export async function status(db) {
 
 // Staging only: let ONE real staging account (by its TikTok @, never a test account) use the team-only tools, or take it back.
 // Adds or revokes exactly one founder entitlement row. Refuses unless exactly one account has that @. Never shows an id in full.
+// the TikTok @ is the word after "founder" (rest[0] is the word "founder" itself)
+export const handleArg = rest => (rest || []).slice(1).find(x => !String(x).startsWith('--'))
 export async function founder(db, handle, { revoke = false, check = false } = {}) {
   const h = String(handle || '').trim().replace(/^@/, '').toLowerCase()
   if (!/^[a-z0-9._]{2,40}$/.test(h)) throw new Error('give the TikTok @ of the staging account, like  ll accounts founder miloxor')

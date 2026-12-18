@@ -17,7 +17,7 @@ export const fromKeychain = out => { const s = String(out).replace(/\n$/, '')
 export const SECRETS = {
   STAGING_URL: { ask: 'Staging project address (https://<id>.supabase.co)', need: true, ok: v => /^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(v) && !v.includes(PROD_REF) },
   STAGING_KEY: { ask: 'Staging publishable key (sb_publishable_...)', need: true, ok: v => /^(sb_publishable_[A-Za-z0-9_-]{20,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/.test(v) && v !== PROD_KEY },
-  STAGING_DB_URL: { ask: 'Staging database connection string (Connect > Session pooler, with the password filled in)', need: true, ok: v => /^postgres(ql)?:\/\/[^:\s]+:[^@\s]+@[^\s/]+\/\w+/.test(v) && !v.includes(PROD_REF) && !/\[YOUR-PASSWORD\]/i.test(v) },
+  STAGING_DB_URL: { ask: 'Staging database connection string (Connect > Session pooler, with the password filled in)', need: true, ok: v => /^postgres(ql)?:\/\/[^:\s]+:[^@\s]+@[^\s/]+\/\w+/.test(v) && !v.includes(PROD_REF) && !/\[YOUR[-_ A-Z]*PASSWORD\]/i.test(v) },
   SUPABASE_TOKEN: { ask: 'Supabase access token scoped to the STAGING project only (sbp_...)', need: true, ok: v => /^sbp_[A-Za-z0-9_]{20,}$/.test(v) },
   LINK_VIEW: { ask: 'Test account A: overlay link (the whole link, or the part after #k=)', need: true, link: true },
   LINK_CONTROL: { ask: 'Test account A: control link', need: true, link: true },
