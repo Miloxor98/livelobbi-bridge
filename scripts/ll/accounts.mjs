@@ -130,3 +130,21 @@ export async function status(db) {
     ? await q(db, `select profile_id::text as profile, count(*) filter (where revoked_at is null)::int as live, count(*)::int as total from public.access_keys where profile_id = any(${idList}) group by 1`) : []
   return { accounts: have, links: Object.fromEntries(Object.entries(TEST).map(([k, t]) => { const r = keys.find(x => x.profile === t.id); return [k, r ? { live: r.live, total: r.total } : { live: 0, total: 0 }] })) }
 }
+
+// Staging only: let ONE real staging account (by its TikTok @, never a test account) use the team-only tools, or take it back.
+// Adds or revokes exactly one founder entitlement row. Refuses unless exactly one account has that @. Never shows an id in full.
+export async function founder(db, handle, { revoke = false, check = false } = {}) {
+  const h = String(handle || '').trim().replace(/^@/, '').toLowerCase()
+  if (!/^[a-z0-9._]{2,40}$/.test(h)) throw new Error('give the TikTok @ of the staging account, like  ll accounts founder miloxor')
+  if (/^ll_test_/.test(h)) throw new Error('refused: that is a test account. Use a real staging account.')
+  const p = await q(db, `select id::text as id, tiktok from public.profiles where lower(trim(leading '@' from coalesce(tiktok, ''))) = ${lit(h)}`)
+  if (p.length === 0) return { done: false, why: 'No staging account has that @. Sign up on the staging site (localhost:8091) with it first, then run this again.' }
+  if (p.length > 1) return { done: false, why: 'More than one staging account has that @. Nothing was changed.' }
+  const id = p[0].id, has = (await q(db, `select count(*)::int as n from public.entitlements where profile_id = ${lit(id)}::uuid and kind = 'founder' and revoked_at is null`))[0].n > 0
+  if (check) return { done: true, account: '...' + id.slice(-4), founder: has }
+  if (revoke) { if (has) { await db.query(`update public.entitlements set revoked_at = now() where profile_id = ${lit(id)}::uuid and kind = 'founder' and revoked_at is null`); await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_revoke', ${lit(id)}::uuid, jsonb_build_object('kind', 'founder', 'by', 'll accounts founder --revoke'))`) } return { done: true, account: '...' + id.slice(-4), founder: false, changed: has } }
+  if (has) return { done: true, account: '...' + id.slice(-4), founder: true, changed: false }
+  await db.query(`insert into public.entitlements (profile_id, kind) values (${lit(id)}::uuid, 'founder')`)
+  await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_grant', ${lit(id)}::uuid, jsonb_build_object('kind', 'founder', 'by', 'll accounts founder'))`)
+  return { done: true, account: '...' + id.slice(-4), founder: true, changed: true }
+}
