@@ -18,6 +18,17 @@ if [ -z "$NODE" ]; then
 fi
 export PATH="$(dirname "$NODE"):$PATH"
 
+# The desktop app needs Electron's program file. If it is missing (an unfinished install), fetch it once with the project's own installer.
+if [ "$LL_APP" != "0" ]; then
+  EP="node_modules/electron/dist/$(cat node_modules/electron/path.txt 2>/dev/null)"
+  if [ ! -x "$EP" ] && [ -f node_modules/electron/install.js ]; then
+    echo "Setting up the desktop app engine (one time, about 100 MB)..."
+    "$NODE" node_modules/electron/install.js >/dev/null 2>&1
+  fi
+  if [ ! -x "node_modules/electron/dist/$(cat node_modules/electron/path.txt 2>/dev/null)" ]; then
+    echo "The desktop app engine could not be set up, so the browser page opens instead."; export LL_APP=0
+  fi
+fi
 # Start the staging DESKTOP APP (its own settings folder, never the real Bridge). Use  LL_APP=0  to get the browser page instead.
 [ "$LL_APP" = "0" ] || export LL_APP=1
 "$NODE" scripts/ll.mjs down >/dev/null 2>&1   # clears an older staging run, so the new start is never skipped
