@@ -966,15 +966,19 @@ const PAGE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><m
 /* the desktop window can be dragged by any empty spot; buttons and fields stay clickable */
 html{-webkit-app-region:drag}
 button,a,input,select,label,.lnk,.tg,#upd,#u,.in{-webkit-app-region:no-drag}
-html,body{margin:0;min-height:100%}
+html,body{margin:0;height:100%;overflow:hidden}
 body{font:600 15px/1.45 Inter,system-ui,sans-serif;color:#fff;background:radial-gradient(90% 60% at 20% 0%,rgba(155,123,255,.35),transparent 70%),radial-gradient(80% 60% at 100% 100%,rgba(255,122,217,.22),transparent 70%),#0d0820;display:flex;justify-content:center;padding:22px 18px 28px;-webkit-user-select:none;user-select:none}
-.app{width:100%;max-width:440px;display:flex;flex-direction:column;gap:14px}
+.app{width:100%;max-width:440px;height:100%;min-height:0;display:flex;flex-direction:column;gap:14px}
+.top,.foot{flex:none}
+/* only the middle scrolls: the logo bar and the bottom row stay put (the whole page used to scroll, and the window felt janky) */
+.mid{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;display:flex;flex-direction:column;gap:14px;padding:2px 2px 6px;margin:0 -2px;-webkit-app-region:no-drag}
+.mid>*{flex:none}
 .top{display:flex;align-items:center;justify-content:space-between}
 .top img{height:30px}
 .ver{font-size:12px;color:#cfc6f2;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.08)}
 .card{border-radius:22px;padding:20px;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03));box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 20px 50px rgba(0,0,0,.35)}
 .status{text-align:center;padding:26px 20px 22px}
-.status .ic{width:96px;height:96px;object-fit:contain;filter:drop-shadow(0 10px 24px rgba(0,0,0,.45));animation:bob 3s ease-in-out infinite}
+.status .ic{width:96px;height:96px;object-fit:contain;filter:drop-shadow(0 10px 24px rgba(0,0,0,.45));animation:bob 3s ease-in-out infinite;will-change:transform}
 @keyframes bob{50%{transform:translateY(-5px)}}
 .pill{display:inline-flex;align-items:center;gap:8px;margin-top:12px;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:800;background:rgba(255,255,255,.1)}
 .pill i{width:10px;height:10px;border-radius:50%;background:#ffd27a;box-shadow:0 0 10px #ffd27a}
@@ -1017,6 +1021,7 @@ label.f{font-size:13px;color:#ddd6f5}
 body.priv [data-priv]{filter:blur(7px);user-select:none;-webkit-user-select:none}
 </style></head><body class="priv"><div class="app">
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
+<div class="mid" id="mid">
 <div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button id="updH" title="How to update" aria-label="How to update" style="background:none;border:0;color:inherit;font:800 12px Inter;text-decoration:underline;cursor:pointer;padding:4px">How</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
   <form id="f"><h1 style="margin-top:0">Connect your LIVE</h1><p style="margin:0 0 6px;color:#ddd6f5">Type your TikTok @. Your games and LobbiView get your chat, gifts and likes from here.</p>
@@ -1038,6 +1043,7 @@ body.priv [data-priv]{filter:blur(7px);user-select:none;-webkit-user-select:none
     <div class="acc" id="lanOut" data-priv hidden></div>
     <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
+</div>
 </div>
 <div class="foot"><span id="cloud"></span><button id="quit">Turn off the Bridge</button></div>
 </div>
