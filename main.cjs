@@ -170,7 +170,7 @@ function makeTray() {
   setInterval(() => tray && tray.setContextMenu(menu()), 5000)
 }
 
-const login = () => { try { return app.getLoginItemSettings().openAtLogin } catch { return false } }
+const login = () => { if (process.env.LL_STAGING === '1') return false; try { return app.getLoginItemSettings().openAtLogin } catch { return false } }
 function setLogin(on) { if (process.env.LL_STAGING === '1') return; try { app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: ['--hidden'] }) } catch {} }
 
 // ---------- updates ----------

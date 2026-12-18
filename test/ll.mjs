@@ -269,6 +269,7 @@ else { const remotes = await import('../scripts/ll/remotes.mjs'), before = remot
   ok(/LL_APP === '1'/.test(st) && /--user-data-dir=' \+ path\.join\(data, 'app'\)/.test(st) && /LL_STAGING: '1'/.test(st), 'LL_APP=1 starts the desktop app in staging mode with its own settings folder (no shared lock or privacy file with the real Bridge)')
   ok(/mine && DESK && !STAGING/.test(core), 'a staging Bridge never quits and replaces another Bridge')
   ok(/LL_STAGING !== '1'\) tidy\(\)/.test(main) && /function setLogin\(on\) \{ if \(process\.env\.LL_STAGING === '1'\) return/.test(main), 'the staging app never trashes old downloads and never sets start at login')
+  ok(/const login = \(\) => \{ if \(process\.env\.LL_STAGING === '1'\) return false/.test(main), 'the staging app always shows start at login as off (a shared Electron id could otherwise show it on)')
   ok(/LL_VERSION = app\.getVersion\(\) \+ \(process\.env\.LL_STAGING === '1' \? '-staging'/.test(main), 'the staging app reports a -staging version, so ll still tells it apart from the real Bridge')
   ok(/export LL_APP=1/.test(go) && /LL_APP.*"0"/.test(go) && spawnSync('bash', ['-n', path.join(BRIDGE, 'scripts/ll/Start Staging Bridge.command')]).status === 0, 'the launcher starts the app by default and keeps the browser page as LL_APP=0') }
 const { fail } = T.done(); process.exit(fail ? 1 : 0)
