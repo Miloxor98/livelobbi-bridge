@@ -58,6 +58,9 @@ function openControl(tab) {
   studio.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u) } })
   // the mic (LobbiArcade noise): on a Mac, ask macOS once through the app itself so the answer sticks
   studio.webContents.session.setPermissionRequestHandler((wc, perm, cb, details) => {
+    if (perm === 'media' && process.platform === 'darwin' && details && details.mediaTypes && details.mediaTypes.includes('video')) {
+      return Promise.all([camOK(), details.mediaTypes.includes('audio') ? micOK() : true]).then(([c, m]) => cb(!!c && !!m))
+    }
     if (perm === 'media' && process.platform === 'darwin' && (!details || !details.mediaTypes || details.mediaTypes.includes('audio'))) {
       return micOK().then(ok => cb(!!ok))
     }
@@ -179,6 +182,15 @@ function setLogin(on) { if (process.env.LL_STAGING === '1') return; try { app.se
 const MAC_SIGNED = !!require('./package.json').macSigned
 // The microphone: macOS is asked at most once while the Bridge runs. Every later request (LobbiVoice reconnecting, a game
 // page asking again) gets the same answer instead of a new popup. Already allowed or refused in System Settings: no popup.
+// the camera (Immersive mode's editor): asked of macOS once, through the app itself, only when a page asks for a camera
+let camAsk = null
+function camOK() {
+  let st = ''; try { st = systemPreferences.getMediaAccessStatus('camera') } catch {}
+  if (st === 'granted') return Promise.resolve(true)
+  if (st === 'denied' || st === 'restricted') return Promise.resolve(false)
+  if (!camAsk) camAsk = systemPreferences.askForMediaAccess('camera').then(ok => !!ok).catch(() => false)
+  return camAsk
+}
 let micAsk = null
 function micOK() {
   if (process.platform !== 'darwin') return Promise.resolve(true)
