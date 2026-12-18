@@ -89,6 +89,7 @@
       "recog.mjs",
       "lvsync.mjs",
       "testmode.mjs",
+      "capture.mjs",
       "testmode.html",
       "build-info.json"
     ],
