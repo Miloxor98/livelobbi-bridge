@@ -166,7 +166,9 @@ async function proxy(url, res) {
   try {
     const r = await fetch(SITE + p)
     if (!r.ok) throw new Error(r.status)
-    const buf = Buffer.from(await r.arrayBuffer()), type = r.headers.get('content-type') || TYPES[path.extname(p)] || 'application/octet-stream'
+    let buf = Buffer.from(await r.arrayBuffer()); const type = r.headers.get('content-type') || TYPES[path.extname(p)] || 'application/octet-stream'
+    // a staging Bridge: links inside text files (the game list's tool links, for one) lead to the staging site, never to production
+    if (isPage && SITE !== 'https://livelobbi.com') buf = Buffer.from(here(buf.toString('utf8')))
     cache.set(p, { buf, type, t: Date.now() })
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(buf)
   } catch (e) {
