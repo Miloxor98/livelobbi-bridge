@@ -52,7 +52,9 @@ export function badgesOf(u) {
     const L = Array.isArray(u.badgeList) ? u.badgeList : Array.isArray(u.badges) ? u.badges : []
     const bx = []
     for (const b of L) {
-      const sc = toNum(b.sceneType ?? b.badgeSceneType), lv = parseInt(b.privilegeLogExtra?.level ?? b.level ?? 0) || 0
+      // the level: the badge's level field, or failing that its own text when that is only a number (a gifter badge shows "27")
+      const sc = toNum(b.sceneType ?? b.badgeSceneType), digits = s => /^\s*\d{1,3}\s*$/.test(String(s ?? '')) ? parseInt(s) : 0
+      const lv = parseInt(b.privilegeLogExtra?.level || b.level || 0) || (sc === 8 ? digits(b.combine?.str || b.str?.str) : 0)
       if (sc === 8 && lv) o.lvl = lv
       else if (sc === 10 && lv) o.fan = lv
       else if (sc === 1) o.mod = true

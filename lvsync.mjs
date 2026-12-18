@@ -12,7 +12,7 @@ export function makeCatchup(opts = {}) {
   const cap = opts.cap || 400, keepMs = opts.keepMs || 45 * 60000, now = opts.now || Date.now, joinGap = opts.joinGap ?? 30000
   const boot = Math.random().toString(36).slice(2, 8)
   let seq = 0, ring = [], viewers = null, top = null, conn = null
-  const joined = new Map()   // user id + kind -> when it was last let through
+  const joined = new Map()   // user id + kind -> when it was last let through, and what it said (level, fan club, badges)
   const api = {
     boot,
     get seq() { return seq },
@@ -20,9 +20,14 @@ export function makeCatchup(opts = {}) {
     fresh(ev) {
       if (ev.type !== 'join' && ev.type !== 'banner') return true
       const id = String(ev.user?.id || ev.user?.handle || ev.uid || ''); if (!id) return true
-      const k = ev.type + ':' + (ev.kind || '') + ':' + id, t = now(), last = joined.get(k)
-      if (last && t - last < joinGap) return false
-      joined.set(k, t); if (joined.size > 4000) for (const [x, at] of joined) { if (t - at > joinGap) joined.delete(x); if (joined.size < 3000) break }
+      // a join and a subscription are different news (kind for banners, act for the member message)
+      const k = ev.type + ':' + (ev.kind || ev.act || '') + ':' + id, t = now(), last = joined.get(k)
+      // what the message says about the viewer: TikTok often sends a short join first and the one with the badges a moment
+      // later. A repeat that says more (a higher level, a fan club, sub or moderator badge) still goes through.
+      const u = ev.user || {}, says = { lvl: Number(u.lvl) || 0, fan: Number(u.fan) || 0, sub: !!u.sub, mod: !!u.mod, bx: !!(u.bx && u.bx.length) }
+      const more = last && (says.lvl > last.lvl || says.fan > last.fan || (says.sub && !last.sub) || (says.mod && !last.mod) || (says.bx && !last.bx))
+      if (last && t - last.at < joinGap && !more) return false
+      joined.set(k, { at: t, ...says }); if (joined.size > 4000) for (const [x, j] of joined) { if (t - j.at > joinGap) joined.delete(x); if (joined.size < 3000) break }
       return true
     },
     // called for every event on its way out (ev.time is already set)
