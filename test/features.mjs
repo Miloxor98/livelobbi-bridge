@@ -34,12 +34,14 @@ let s = await settle()
 ok(s.username === 'miloxor' && Object.values(s.features).every(v => v === false), 'the team @ typed into the app, computer not linked: every team-only feature stays off')
 ok(s.fxDev === false && (await (await fetch(B + '/api/fx')).json()).dev === false && s.features.fx === false && s.features.arcade === false, 'typed @ only: Overlay FX and LobbiArcade stay closed (the old handle check is gone)')
 for (const u of ['/api/moments', '/api/voice', '/api/act/list', '/api/live/census']) ok(await code(u) === 404, 'typed @ only: ' + u + ' does not exist')
+ok(await code('/capture') === 404 && await code('/api/capture') === 404 && (await post('/api/capture/save', {})).status === 404, 'typed @ only: the live recorder (team only) does not exist: no page, no status, no save')
 ok((await post('/api/moments/config', { on: true, src: 'tiktok', exp: true })).status === 404 && (await post('/api/act', { id: 'es.flash', args: { text: 'x2' } })).status === 404, 'typed @ only: recording and actions are refused')
 await (await post('/api/account/link', { code: await api.code(Plain) })).json(); s = await settle()
 ok(Object.values(s.features).every(v => v === false) && await code('/api/moments') === 404, 'linked to an ordinary account (still with the team @ typed): off')
 await (await post('/api/account/link', { code: await api.code(Tester) })).json(); s = await settle()
 ok(s.features.moments === true && s.features.voice === false && s.features.capture === false && s.features.essentials === false, 'early access to Moments unlocks Moments and nothing else')
 ok(await code('/api/moments') === 200 && await code('/api/voice') === 404, 'and the routes follow')
+ok(await code('/capture') === 404 && await code('/api/capture') === 404, 'early access to Moments does not open the live recorder (team only)')
 const cf = await (await post('/api/moments/config', { src: 'tiktok', exp: true })).json()
 ok(cf.cfg.src !== 'tiktok' && cf.cfg.exp === false, 'the experimental playback recording needs its own access: a Moments tester cannot switch it on')
 await (await post('/api/account/link', { code: await api.code(FxT) })).json(); s = await settle()
@@ -83,6 +85,8 @@ ok((await (await fetch(B + '/api/access')).json()).ok === true && !api.calls.sli
   ok(!!b && b.n >= 20 && last && last.ok === false && last.error === 'slow', 'a wrong computer key is still counted as a bad attempt and turned away after twenty'); await x.q(`delete from public.ll_rate`) }
 // the playback recording: only on a fresh answer
 ok((await state()).features.capture === true, 'founder, fresh answer: the experimental playback recording is allowed')
+ok(await code('/capture') === 200 && (await (await fetch(B + '/api/capture')).json()).on !== false, 'founder: the live recorder page and status are there')
+{ const r = await fetch(B + '/api/capture'); ok(r.status === 200, 'founder: the recorder answers its status') }
 api.down = true; const tDown = Date.now()
 const capOff = await until(async () => (await state()).features.capture === false, 6000, 100); s = await state()
 ok(capOff && s.features.capture === false && s.features.moments === true && s.features.voice === true && s.active.moments === true, 'LiveLobbi cannot be asked: the playback recording is off at once (' + (Date.now() - tDown) + ' ms, no grace), while Moments and LobbiVoice keep running on the 15 minute grace')
