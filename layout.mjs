@@ -1,0 +1,97 @@
+// Layouts (dev only, feature 'layouts'): the creator's own map of their screen, marked by hand once (no face tracking).
+// Two profiles: Regular, and Battle (TikTok splits the screen in a battle, so the camera and TikTok's own parts sit
+// elsewhere). Each profile is a list of protected zones on the 1080x1920 canvas: the creator's face, TikTok's top bar,
+// the buttons on the right, the comments and gifts at the bottom, and in a battle the opponent's half.
+// Overlays read it (GET /api/layout) and place their pieces around it with site/assets/place.js.
+// Kept per creator (the @ this Bridge reads) per computer, in layout.json in the Bridge's data folder. It is not carried
+// by LobbiSync on purpose: where a face sits depends on this computer's camera and how it is set up.
+// Every change keeps the one before it, so Undo goes back step by step (up to 10), and Reset puts TikTok's defaults back.
+import fs from 'fs'
+import path from 'path'
+
+export const CW = 1080, CH = 1920
+export const MODES = ['regular', 'compact', 'automated']
+export const PROFILES = ['regular', 'battle']
+export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent' }
+// sensible starting points for a vertical TikTok LIVE; the creator drags them to match their own screen
+export const DEFAULTS = {
+  regular: [
+    { id: 'face', x: 320, y: 380, w: 440, h: 560 },
+    { id: 'top', x: 0, y: 0, w: 1080, h: 180 },
+    { id: 'right', x: 920, y: 860, w: 160, h: 800 },
+    { id: 'bottom', x: 0, y: 1320, w: 1080, h: 600 }
+  ],
+  battle: [
+    { id: 'face', x: 50, y: 380, w: 440, h: 560 },
+    { id: 'opp', x: 540, y: 260, w: 540, h: 900 },
+    { id: 'top', x: 0, y: 0, w: 1080, h: 250 },
+    { id: 'right', x: 920, y: 1180, w: 160, h: 520 },
+    { id: 'bottom', x: 0, y: 1400, w: 1080, h: 520 }
+  ]
+}
+const KEEP = 10
+const copy = x => JSON.parse(JSON.stringify(x))
+const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d }
+export const fresh = () => ({ v: 1, mode: 'automated', on: true, calibrated: false, profiles: copy(DEFAULTS), at: 0 })
+// a zone in a safe shape: inside the canvas, at least 40 px each way, a known id
+export function cleanZone(z) {
+  if (!z || typeof z !== 'object' || !Object.prototype.hasOwnProperty.call(ZONES, z.id)) return null
+  const x = num(z.x, 0, CW - 40, 0), y = num(z.y, 0, CH - 40, 0)
+  return { id: z.id, x, y, w: num(z.w, 40, CW - x, 40), h: num(z.h, 40, CH - y, 40) }
+}
+export function cleanProfile(list, def) {
+  if (!Array.isArray(list)) return copy(def)
+  const seen = new Set(), out = []
+  for (const z of list.slice(0, 8)) { const c = cleanZone(z); if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c) } }
+  return out
+}
+// only known fields, in safe shapes: this is written from a web page
+export function cleanLayout(p, old = fresh()) {
+  const o = copy(old)
+  if (!p || typeof p !== 'object') return o
+  if (MODES.includes(p.mode)) o.mode = p.mode
+  if (typeof p.on === 'boolean') o.on = p.on
+  if (p.profiles && typeof p.profiles === 'object') for (const k of PROFILES) if (k in p.profiles) o.profiles[k] = cleanProfile(p.profiles[k], DEFAULTS[k])
+  return o
+}
+const handleOf = h => String(h || '').replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 40) || '_'
+export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send = () => {} }) {
+  const F = path.join(HOME, 'layout.json')
+  let D = (() => { try { const j = JSON.parse(fs.readFileSync(F, 'utf8')); return j && typeof j === 'object' && j.creators ? j : null } catch { return null } })() || { v: 1, creators: {} }
+  let battle = false
+  const save = () => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(F + '.tmp', JSON.stringify(D)); fs.renameSync(F + '.tmp', F) } catch {} }
+  const rec = () => { const k = handleOf(who()); if (!D.creators[k]) D.creators[k] = { cur: fresh(), back: [] }; return D.creators[k] }
+  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, profile: battle ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
+  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle }) } catch {} }
+  // one change: the one before it is kept for Undo
+  function change(next) {
+    const r = rec(); r.back.push(copy(r.cur)); while (r.back.length > KEEP) r.back.shift()
+    r.cur = next; r.cur.at = now(); save(); tell(); return view()
+  }
+  const api = {
+    get: view,
+    set(p) { const next = cleanLayout(p, rec().cur); if (p && p.profiles) next.calibrated = true; return change(next) },
+    reset(which) { const next = copy(rec().cur); for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
+    undo() { const r = rec(); if (!r.back.length) return view(); r.cur = r.back.pop(); r.cur.at = now(); save(); tell(); return view() },
+    // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends
+    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle) { battle = b; tell() } },
+    battle: () => battle
+  }
+  // GET and POST /api/layout. POST { mode, on, profiles } saves; { reset: 'regular'|'battle'|'all' }; { undo: true }
+  function route(url, req, res, cors, { okOrigin = () => true } = {}) {
+    if (url.pathname !== '/api/layout') return false
+    const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    // LiveLobbi pages and this computer only: another website must not read where the creator's face is, or move it
+    if (req.headers.origin && !okOrigin(req)) return json({ error: 'not allowed' }, 403), true
+    if (req.method === 'GET') return json(view()), true
+    if (req.method !== 'POST') return json({ error: 'unknown' }, 405), true
+    let body = ''; req.on('data', d => { body += d; if (body.length > 8000) req.destroy() })
+    req.on('end', () => { let j = null; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
+      if (!j || typeof j !== 'object') return json({ error: 'bad json' }, 400)
+      if (j.undo === true) return json(api.undo())
+      if (j.reset) return json(PROFILES.includes(j.reset) || j.reset === 'all' ? api.reset(j.reset) : { error: 'unknown profile' }, PROFILES.includes(j.reset) || j.reset === 'all' ? 200 : 400)
+      json(api.set(j)) })
+    return true
+  }
+  return { route, ...api }
+}
