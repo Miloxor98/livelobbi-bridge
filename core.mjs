@@ -36,6 +36,7 @@ import { makeFlow } from './flow.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeTestMode } from './testmode.mjs'
+import { makeCapture, PAGE as CAPTURE_PAGE } from './capture.mjs'
 const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
@@ -118,6 +119,10 @@ const FLOW_FILE = path.join(HOME, 'flow.json')
 const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
   load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { fs.writeFileSync(FLOW_FILE, JSON.stringify(d)) } catch {} } })
 try { FLOW.restore() } catch {}
+// Live capture (test Bridge only, ll up): the last two minutes of TikTok messages as shapes, saved on request into the
+// dev logs folder, to see why a real LIVE missed something. Never on in the real Bridge.
+const CAP = process.env.LL_STAGING ? makeCapture({ dir: path.join(os.homedir(), '.livelobbi-dev', 'logs', 'live-capture') }) : null
+if (CAP) ACT.register('capture.save', { name: 'Save the last minute for Claude (test Bridge)', group: 'Testing', cooldown: 3000 }, () => CAP.save('pressed a key'))
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
@@ -289,6 +294,18 @@ const server = http.createServer((req, res) => {
     })
     return
   }
+  if (CAP && (url.pathname === '/capture' || url.pathname.startsWith('/api/capture'))) {
+    const local = r => !!(LIVE && LIVE.okOrigin(r)) || !r.headers.origin
+    if (url.pathname === '/capture') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(CAPTURE_PAGE) }
+    const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    if (req.method === 'GET' && url.pathname === '/api/capture') return json(CAP.status())
+    if (req.method === 'POST' && url.pathname === '/api/capture/save') {
+      if (!local(req)) return json({ ok: false, why: 'not from this computer' }, 403)
+      let b = ''; req.on('data', d => { b += d; if (b.length > 4000) req.destroy() }); req.on('end', () => { let j = {}; try { j = JSON.parse(b || '{}') } catch {} try { json(CAP.save(j.why || '')) } catch (e) { json({ ok: false, why: 'could not write the file' }, 500) } })
+      return
+    }
+    return json({ ok: false }, 404)
+  }
   if (TM.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)), page: TEST_HTML })) return   // Test mode's page and its controls (testmode.mjs)
   // the Control Center and Overlay FX screens load from livelobbi.com so they update without a new Bridge;
   // if the site can't be reached, the copy built into this Bridge opens instead
@@ -415,7 +432,7 @@ const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
 const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
-const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} try { if (CAP) CAP.out(ev) } catch {} }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
 // Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
@@ -749,7 +766,8 @@ function startLive() {
   on(WebcastEvent.CONTROL_MESSAGE, d => { const pi = d.punishInfo; if (pi && (pi.punishType || pi.punishReason) && FEAT.can('moderation')) send({ type: 'mod', kind: 'tiktok', by: null, target: null,   /* a platform notice: the payload names no one, so the actor stays Unknown */ reason: String(pi.showReason || pi.punishReason || pi.punishType || '').slice(0, 160), duration: Number(pi.duration || 0) || 0 }) })
   // Census: how many of each kind of message TikTok sent this session, with the action number and whether an operator
   // was attached. Counts only, never names or text. It is how a real LIVE shows what moderation data exists.
-  try { c.on(WebcastEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
+  if (CAP) try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { if (my === gen) CAP.tiktok(ev, data) }) } catch {}
+  try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
   let meId = ''; const giftIds = new Set()
   const mine = id => !!meId && id === meId

@@ -56,7 +56,7 @@ if (port) http.createServer((req, res) => {
       if (req.url === '/state') return out({ made: made.length, open: made.filter(x => x.open).length, listeners: made.map(counts), mode })
       if (req.url === '/mode') { mode = j.mode; return out({ ok: true }) }
       if (!c && req.url !== '/mem') return out({ ok: false, error: 'no open connection' })
-      if (req.url === '/emit') { for (const x of Array.isArray(j) ? j : [j]) c.emit(x.event, x.data); return out({ ok: true }) }   // one message, or a list in order
+      if (req.url === '/emit') { for (const x of Array.isArray(j) ? j : [j]) { c.emit(ControlEvent.DECODED_DATA, x.event, x.data); c.emit(x.event, x.data) } return out({ ok: true }) }   // like the real library: every message also comes through decodedData first   // one message, or a list in order
       if (req.url === '/drop') { c.open = false; c.emit(ControlEvent.DISCONNECTED, { code: 1006, reason: '' }); return out({ ok: true }) }
       if (req.url === '/end') { c.emit(WebcastEvent.STREAM_END, { action: 3 }); await c.disconnect(); return out({ ok: true }) }
       if (req.url === '/burst') { burst(c, j.n, j.from, j.kind ?? -1); return out({ ok: true }) }
