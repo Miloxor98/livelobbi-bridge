@@ -10,7 +10,7 @@
 export function makeActions({ send = () => {}, now = () => Date.now(), can = () => true } = {}) {
   const FEAT = { es: 'essentials', moment: 'moments', voice: 'voice' }, open = a => !a.feature || can(a.feature)
   const REG = new Map(), last = new Map(), hist = []
-  const SOURCES = ['button', 'hotkey', 'deck', 'voice', 'set', 'auto', 'test']
+  const SOURCES = ['button', 'hotkey', 'deck', 'voice', 'typed', 'set', 'auto', 'test']   // typed: a command typed in the voice page
   function register(id, meta, fn) {
     if (!/^[a-z][a-z0-9]*(\.[a-z0-9]+)*$/.test(id)) throw new Error('bad action id ' + id)
     REG.set(id, { id, name: meta.name || id, group: meta.group || 'Other', args: meta.args || {}, cooldown: meta.cooldown ?? 700, sensitive: !!meta.sensitive, visual: !!meta.visual, feature: meta.feature || FEAT[id.split('.')[0]] || '', fn })
@@ -46,8 +46,12 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
     req.on('end', () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
       // LiveLobbi pages may run actions; anything else needs the Stream Deck key from Control Center
-      if (!okOrigin(req) && String(j.k || '') !== token()) return json({ ok: false, why: 'wrong key' }, 403)
-      const src = j.src === 'test' || j.src === 'voice' || j.src === 'deck' || j.src === 'hotkey' ? j.src : 'button'
+      const page = okOrigin(req)
+      if (!page && String(j.k || '') !== token()) return json({ ok: false, why: 'wrong key' }, 403)
+      // a request that came in with the Stream Deck key (not from a LiveLobbi page) is a deck press: it can never call itself
+      // a button or the test harness, so a sensitive action can never run from a link (ACT-1)
+      const src = !page ? (j.src === 'voice' || j.src === 'hotkey' ? j.src : 'deck')
+        : j.src === 'test' || j.src === 'voice' || j.src === 'deck' || j.src === 'hotkey' ? j.src : 'button'
       json(run(String(j.id || ''), j.args && typeof j.args === 'object' ? j.args : {}, { src, key: String(j.key || '').slice(0, 80) }))
     })
     return true
@@ -71,9 +75,25 @@ export const MAIN = {
   battlegames: ['bg', 'toggle', 'Hide or show the battle rule'], overlays: ['ov', 'toggle', 'Pause or resume pop-up alerts'], texthooks: ['texthooks', 'next', 'Next hook'], tts: ['tts', 'skip', 'Skip the voice'],
   sounds: ['gs', 'mute', 'Mute or unmute gift sounds'], trivia: ['tq', 'next', 'Next question'], hangon: ['hh', 'newRound', 'New word'], scoreboard: ['sb', 'roundUp', 'Next round'], gamenight: ['gn', 'next', 'Next in Game Night']
 }
+// the games game.play may put on stream (the tools without a game of their own, like Battle Tools or Gift Sounds, are not games)
+export const GAMES = new Set(['king', 'passbomb', 'dontmove', 'minority', 'capfact', 'emoji', 'doors', 'price', 'memory', 'knowme', 'crack', 'treasure', 'vschat', 'choose', 'lyric', 'likely', 'hotseat', 'truths', 'guessme', 'dares', 'hottakes', 'higher', 'describe', 'nameit', 'puzzle', 'zoom', 'scramble', 'wordchain', 'wordrace', 'wheel', 'tug', 'feud', 'draw', 'trivia', 'hangon', 'gamenight'])
 // registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
 // keeps a double press, or a phrase heard twice, from skipping two questions.
 export function registerMain(A, emit) {
   for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => { emit({ type, cmd }) })
-  return Object.keys(MAIN).map(id => 'tool.' + id)
+  // Game Night: straight to the next game in the plan (the game on now is scored; the standings card is skipped)
+  A.register('gn.nextgame', { name: 'Next game in Game Night', group: 'Game Night', cooldown: 1500 }, () => { emit({ type: 'gn', cmd: 'nextGame' }) })
+  // a compound command (Assignment 02 task 10): put a game on stream in the one LiveLobbi source, then press its main button
+  // once it has loaded ("Lobbi play Hang On", "Lobbi spin the wheel"). Only the two steps, in order; going back to what was
+  // on before is LobbiFlow's job (Assignment 03), not this action's.
+  A.register('game.play', { name: 'Show a game on stream and start it', group: 'Games and tools', visual: true, cooldown: 3000, args: { id: 'game' } }, a => {
+    const id = String((a && a.id) || '').toLowerCase().replace(/[^a-z]/g, ''), m = MAIN[id]; if (!m || !GAMES.has(id)) return false
+    emit({ type: 'livesrc', cmd: 'game', game: id }); setTimeout(() => emit({ type: m[0], cmd: m[1] }), +(a && a.wait) > 0 ? Math.min(8000, +a.wait) : 2500); return true })
+  // LobbiArcade: start (the game picked, or the one named), pause, resume, restart, through its stream page's own messages
+  const arc = cmd => extra => emit(Object.assign({ type: 'arcade', cmd }, extra || {}))
+  A.register('arcade.start', { name: 'Start the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 1500, feature: 'arcade', args: { game: 'arcadegame' } }, a => { const g = String((a && a.game) || '').replace(/[^a-z]/g, ''); if (g) arc('game')({ game: g }); else arc('restart')(); arc('pause')({ on: false }) })
+  A.register('arcade.pause', { name: 'Pause the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 800, feature: 'arcade' }, () => arc('pause')({ on: true }))
+  A.register('arcade.resume', { name: 'Resume the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 800, feature: 'arcade' }, () => arc('pause')({ on: false }))
+  A.register('arcade.restart', { name: 'Restart the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 1500, feature: 'arcade' }, () => arc('restart')())
+  return Object.keys(MAIN).map(id => 'tool.' + id).concat('gn.nextgame', 'game.play', 'arcade.start', 'arcade.pause', 'arcade.resume', 'arcade.restart')
 }

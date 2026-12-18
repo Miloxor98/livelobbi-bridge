@@ -69,6 +69,7 @@ h4 button{padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.1);font
 .empty{padding:9px;border-radius:11px;border:1px dashed rgba(196,176,255,.3);color:#cbbff2;font:600 11px/1.35 Inter;text-align:center}
 label.pf{display:flex;align-items:center;gap:8px;padding:6px 4px;font:700 12px Inter;color:#e4dcff;cursor:pointer}label.pf input{width:16px;height:16px;accent-color:#f4d488}
 [hidden]{display:none!important}
+.tool.lng>span:not(.say){font-size:.8em;line-height:1.12;overflow-wrap:anywhere;max-width:100%}
 </style></head><body>
 <div class="fl compact" id="fl">
   <div class="grip" title="Drag to move"><img src="/ui/mark.webp" alt=""><i class="dot" id="dot"></i><div class="t"><b id="who">LiveLobbi</b><small id="sub">Starting...</small></div>
@@ -120,6 +121,15 @@ var TOOLS = [
     go: function () { return act('voice.ptt', { ms: 6000 }).then(function () { return { ok: true, say: 'Speak now' } }) } },
   { id: 'hideall', name: function () { return ES && ES.hideAll ? 'Restore all' : 'Hide all' }, can: function () { return F('essentials') }, pic: function () { return '<i class="ic hide"></i>' },
     state: function () { return ES && ES.hideAll ? 'warn' : '' }, go: function () { return act('es.hideall', ES ? { on: !ES.hideAll } : {}).then(function (r) { return r.ok ? { ok: true } : { ok: false, say: 'Open Essentials on stream first' } }) } },
+  // the show itself, from Essentials (only offered when that kind of piece exists there): a break screen, the timer, slides and
+  // announcement lines. Each is the same shared action as a hotkey, Stream Deck or LobbiVoice uses.
+  { id: 'esinter', name: function () { return esOn('inter') ? 'End the break' : 'Be right back' }, can: function () { return esHas('inter') }, pic: function () { return '<i class="ic hide"></i>' },
+    state: function () { return esOn('inter') ? 'on' : '' }, go: function () { return act('es.intermission', {}).then(esSaid) } },
+  { id: 'estimer', name: function () { return esRun() ? 'Pause timer' : 'Start timer' }, can: function () { return esHas('timer') }, pic: function () { return img('/assets/icons/es-text.webp') },
+    state: function () { return esRun() ? 'on' : '' }, go: function () { return act(esRun() ? 'es.timer.pause' : 'es.timer.start', {}).then(esSaid) } },
+  { id: 'esslide', name: 'Next slide', can: function () { return esHas('slides') }, pic: function () { return img('/assets/icons/es-picture.webp') }, go: function () { return act('es.slides.next', {}).then(esSaid) } },
+  { id: 'esann', name: 'Next announcement', can: function () { return esHas('ticker') }, pic: function () { return img('/assets/icons/es-text.webp') }, go: function () { return act('es.announce.next', {}).then(esSaid) } },
+  { id: 'vopen', name: 'LobbiVoice', can: function () { return F('voice') }, pic: function () { return img('/assets/icons/voice.webp') }, go: function () { return openIt('control#voice') } },
   { id: 'test', name: function () { return S.test ? 'Stop test' : 'Test' }, pic: function () { return img('/assets/icons/playground.webp') }, state: function () { return S.test ? 'on' : '' }, go: function () { return post('/api/test').then(poll) } },
   { id: 'lv', name: 'LobbiView', can: function () { return F('lobbiview') && !!S.username }, pic: function () { return '<i class="ic eye"></i>' }, go: function () { return openIt('lobbiview') } },
   { id: 'games', name: 'Games', pic: function () { return img('/assets/icons/home.webp') }, go: function () { return openIt('https://livelobbi.com/app/') } },
@@ -127,6 +137,11 @@ var TOOLS = [
     go: function () { return S.desk.update.state === 'manual' ? desk('/api/open', { url: 'update' }) : desk('/api/install') } }
 ]
 // Essentials elements, presets and effects become tools too (their ids start with e: p: f:), fired through shared actions
+// what Essentials has (from its live state): a kind of piece, whether one is on stream, whether a timer is running
+function esHas(kind) { return !!(F('essentials') && ES && (ES.els || []).some(function (e) { return e.kind === kind })) }
+function esOn(kind) { return !!(ES && !ES.hideAll && (ES.els || []).some(function (e) { return e.kind === kind && e.on })) }
+function esRun() { var t = (ES && ES.tm) || {}; return Object.keys(t).some(function (k) { return t[k] && t[k][1] }) }
+function esSaid(r) { return r && r.ok ? { ok: true } : { ok: false, say: r && r.why === 'cooldown' ? 'Just pressed' : 'Open Essentials on stream first' } }
 function esTool(k) {
   if (!ES || !F('essentials')) return null
   var t = k.charAt(0), id = k.slice(2), list = t === 'e' ? ES.els : t === 'p' ? ES.presets : ES.fx, o = (list || []).filter(function (x) { return x.id === id })[0]
@@ -148,7 +163,8 @@ var tool = function (id) { if (/^a:/.test(id)) return gameTool(id); if (/^[epf]:
 var val = function (v) { return typeof v === 'function' ? v() : v }
 function btn(t) {
   var st = t.state ? t.state() : '', s = says[t.id]
-  return '<button class="tool ' + (t.cls || '') + ' ' + (st === 'off' ? '' : st) + '" data-t="' + esc(t.id) + '" title="' + esc(val(t.name)) + '"' + (t.dis && t.dis() ? ' disabled' : '') + '>' + t.pic() + '<span>' + esc(val(t.name)) + '</span>' + (s ? '<span class="say ' + (s.ok ? 'ok' : 'no') + '" role="status">' + esc(s.t) + '</span>' : '') + '</button>'
+  var nm = String(val(t.name)), lng = nm.split(/\s+/).some(function (w) { return w.length > 10 }) ? ' lng' : ''   // a long word gets smaller text, so it stays inside its tile
+  return '<button class="tool' + lng + ' ' + (t.cls || '') + ' ' + (st === 'off' ? '' : st) + '" data-t="' + esc(t.id) + '" title="' + esc(val(t.name)) + '"' + (t.dis && t.dis() ? ' disabled' : '') + '>' + t.pic() + '<span>' + esc(val(t.name)) + '</span>' + (s ? '<span class="say ' + (s.ok ? 'ok' : 'no') + '" role="status">' + esc(s.t) + '</span>' : '') + '</button>'
 }
 function run(id) {
   var t = tool(id); if (!t || (t.dis && t.dis())) return
@@ -261,4 +277,4 @@ get('/api/float/prefs').then(function (p) { if (p && p.v) { for (var k in P) if 
 setInterval(poll, 2500); setInterval(pollVoice, 1500); setInterval(pollMoments, 5000); setInterval(hello, 15000)
 window.FLOAT = { prefs: function () { return P }, checks: checks }
 </script>
-<script src="/assets/school-tools.js?v=1" data-lesson="float"></script></body></html>
+<script src="/assets/school-tools.js?v=2" data-lesson="float"></script></body></html>

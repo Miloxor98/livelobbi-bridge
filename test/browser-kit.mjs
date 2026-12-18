@@ -173,11 +173,17 @@ export async function startCloud({ x, port, conns = 6 }) {
 }
 
 // ---------- the real Bridge, as its own process (callers hold the 8787 lock) ----------
-export async function startBridge({ site, cloud, username = 'miloxor', env = {} }) {
-  const HOME = tmpDir('llbr-')
+// home: start again in the same home folder (a restart of the same Bridge, keeping its link and LIVE memory)
+// fakeTikTok: a port for the stand-in TikTok connection (fake-tiktok.mjs), so TikTok-shaped messages go through the Bridge's own
+// handlers; the real connector is replaced by the stand-in, so nothing reaches TikTok
+export async function startBridge({ site, cloud, username = 'miloxor', env = {}, home = '', fakeTikTok = 0 }) {
+  const HOME = home || tmpDir('llbr-')
   fs.mkdirSync(path.join(HOME, '.livelobbi'), { recursive: true })
   if (username) fs.writeFileSync(path.join(HOME, '.livelobbi', 'bridge.json'), JSON.stringify({ username }))
-  const p = spawn(process.execPath, [fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: cloud, LL_SB_KEY: ANON_KEY, LL_SITE: site, LL_DEV_ORIGIN: site, LL_VERSION: BRIDGE_VERSION, ...env }, detached: true, stdio: 'ignore' })
+  const cenv = { ...process.env, HOME, USERPROFILE: HOME, LL_NO_OPEN: '1', LL_SB_URL: cloud, LL_SB_KEY: ANON_KEY, LL_SITE: site, LL_DEV_ORIGIN: site, LL_VERSION: BRIDGE_VERSION, ...env }
+  if (fakeTikTok) { cenv.LL_FAKE_TT_PORT = String(fakeTikTok); delete cenv.LL_TIKTOK_OFF }   // the stand-in is the only connector this Bridge can load
+  const args = fakeTikTok ? ['--import', fileURLToPath(new URL('./fake-tiktok.mjs', import.meta.url))] : []
+  const p = spawn(process.execPath, [...args, fileURLToPath(new URL('../core.mjs', import.meta.url))], { env: cenv, detached: true, stdio: 'ignore' })
   const stop = () => { try { process.kill(-p.pid, 'SIGKILL') } catch { try { p.kill('SIGKILL') } catch {} } }
   onExit(stop)
   const up = await until(async () => (await fetch(B + '/api/state')).ok, 12000, 250)

@@ -107,8 +107,8 @@ async function update() {
 }
 
 // ---------- checks ----------
-const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'bridge-reliability', 'songs-queue', 'songs-queue-p1', 'package-files', 'live-recap', 'tkmap', 'media', 'moments', 'gift-target', 'gift-target-p1', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices', 'source-late-bridge', 'sync', 'sync-files', 'cloud-sync', 'sync-protect', 'browser-sync-protect', 'browser-sync-pages', 'capabilities', 'caps-bridge', 'browser-caps', 'release-gate', 'prod-guard', 'founder-hq', 'browser-hq', 'beta-sql', 'browser-beta', 'hqplus-sql', 'feature-stages', 'browser-hqplus', 'rollback-keep', 'stripe-unit', 'stripe-deno', 'rollout-sql', 'rollback-equiv', 'layoutguide-unit', 'layout-setup', 'onboarding', 'net-isolation', 'net-guard']
-const QUICK = ['ll', 'tasks', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
+const LOCAL = ['sqltest', 'qa-phase1', 'qa-review2', 'e2e', 'compat-330', 'local-api', 'security', 'relay-client', 'bridge-relay', 'bridge-access', 'voice-function', 'compat-pages', 'staging-isolation', 'preflight', 'hosted-grants', 'hosted-realtime', 'relay-wire', 'll', 'tasks', 'migrate', 'accounts', 'keychain', 'obs', 'reconnect', 'bridge-reliability', 'songs-queue', 'songs-queue-p1', 'package-files', 'live-recap', 'tkmap', 'media', 'moments', 'gift-target', 'gift-target-p1', 'bridge-compat', 'diag', 'browser-dashboard', 'browser-mobile', 'browser-games', 'browser-linking', 'browser-voices', 'source-late-bridge', 'sync', 'sync-files', 'cloud-sync', 'sync-protect', 'browser-sync-protect', 'browser-sync-pages', 'capabilities', 'caps-bridge', 'browser-caps', 'release-gate', 'prod-guard', 'founder-hq', 'browser-hq', 'beta-sql', 'browser-beta', 'hqplus-sql', 'feature-stages', 'browser-hqplus', 'rollback-keep', 'stripe-unit', 'stripe-deno', 'rollout-sql', 'rollback-equiv', 'layoutguide-unit', 'layout-setup', 'essentials-media-unit', 'essentials-simple', 'essentials-s01', 'onboarding', 'net-isolation', 'net-guard', 'recog', 'lvsync', 'lobbiview-s02', 'testmode', 'browser-testmode', 'battlegames-a01', 'mvp-a01', 'gamenight-a01', 'themes-controls-a01', 'lessons-a01', 'actions', 'voice-typed', 'voice-a02', 'treasure-a02', 'memory-a02', 'feud-a02', 'ttt-a02', 'c4-a02', 'decide-a02', 'controls-a02', 'fairness-a02', 'moments-a02', 'moments-replay-a02', 'presentation-a02', 'immersive-a03', 'immersive-b01', 'arcade-cam-a01', 'fx-commission-sql', 'fx-commission-browser', 'thumbs-a02', 'decide-unit', 'boardrules-unit', 'privacy', 'flow', 'flowcat', 'flow-page', 'hotkeys', 'calm-a03', 'touch-targets', 'membership-overlap', 'capture', 'moments-source', 'moments-auto', 'layout-unit', 'layout-place', 'layout-browser', 'gift-combos', 'entrances', 'lobbiview-gifts-g1']
+const QUICK = ['ll', 'tasks', 'flow', 'flowcat', 'relay-wire', 'bridge-relay', 'relay-client', 'sqltest']
 const needs = n => { const src = fs.readFileSync(path.join(BRIDGE, 'test', n + '.mjs'), 'utf8'); return { db: /makeDb\(/.test(src) && n !== 'll', chrome: /chromium/.test(src), port: /8787/.test(src) || /staging\.mjs|core\.mjs/.test(src) } }
 async function runLocal(name, stamp) {
   const nd = needs(name)
@@ -378,7 +378,9 @@ async function accountsCmd(sub) {
     say(`Test accounts ready: ${(r.issued || []).length} link(s) issued, ${(r.kept || []).length} kept, ${(r.revoked || []).length} revoked; ${stored} stored in the Keychain (never shown).`); return 0 })
   if (sub === 'reset') return withStaging('accounts reset', async db => { const r = await accounts.reset(db); say('Test account data removed (test accounts only): ' + secrets.scrub(JSON.stringify(r)).slice(0, 200)); for (const n of Object.keys(secrets.SECRETS).filter(n => /^LINK_/.test(n))) secrets.remove(n); say('Run  ll accounts ensure  to make them again.'); return 0 })
   if (sub === 'status' || !sub) return withStaging('accounts status', async db => { say(secrets.scrub(JSON.stringify(await accounts.status(db))).slice(0, 400)); return 0 })
-  say('ll accounts ensure [--rotate] | reset | status'); return 1
+  if (sub === 'themes') { const h = accounts.handleArg(rest); return withStaging('accounts themes', async db => { const r = await accounts.themes(db, h, { revoke: rest.includes('--revoke'), check: rest.includes('--check') }); say(r.done ? `Staging account ${r.account}: Premium ${r.premium ? 'ON' : 'OFF'}, theme add-on ${r.addon ? 'ON' : 'OFF'}, ${r.themes} custom theme(s)${r.changed ? ' (changed now)' : ''}. Undo: ll accounts themes ${h} --revoke` : r.why); return r.done ? 0 : 1 }) }
+  if (sub === 'founder') { const h = accounts.handleArg(rest); return withStaging('accounts founder', async db => { const r = await accounts.founder(db, h, { revoke: rest.includes('--revoke'), check: rest.includes('--check') }); say(r.done ? `Staging account ${r.account}: team-only tools are ${r.founder ? 'ON' : 'OFF'}${r.changed ? ' (changed now; the Bridge picks it up within a minute)' : ' (no change)'}. Undo: ll accounts founder ${h} --revoke` : r.why); return r.done ? 0 : 1 }) }
+  say('ll accounts ensure [--rotate] | reset | status | founder <tiktok-handle> [--check|--revoke]'); return 1
 }
 // ---------- task queue and handoff (QA/tasks.json in the site repo) ----------
 const queue = () => openTasks(SITE, { scrub: t => secrets.scrub(String(t)) }), session = () => process.env.LL_SESSION || ('s-' + os.hostname().split('.')[0] + '-' + process.ppid)
@@ -465,6 +467,25 @@ async function rotate(name) {
   say(ok ? 'Done. Remember to revoke the OLD value where step 1 says, if you have not.' : 'The new value did not pass the checks above. Nothing hosted runs until it does.'); return ok ? 0 : 1
 }
 
+
+// ---------- point at a NEW staging project (founder at the keyboard; values typed hidden, never shown or logged) ----------
+async function newStaging() {
+  if (!TTY) { say('This needs you at the keyboard: run  ll newstaging  in Terminal.'); return 1 }
+  say('New staging project: type the four values for the NEW project, in this order. Enter on any line cancels with nothing changed.')
+  const names = ['STAGING_URL', 'STAGING_KEY', 'STAGING_DB_URL', 'SUPABASE_TOKEN'], vals = {}
+  for (const n of names) {
+    const v = await ask(`${n} (${secrets.SECRETS[n].ask}): `, n !== 'STAGING_URL'); if (!v) { say('Cancelled. Nothing changed.'); return 1 }
+    if (!secrets.SECRETS[n].ok(v)) { say(`That does not look like a valid ${n} (or it is production's). Nothing changed.`); return 1 }
+    vals[n] = v
+  }
+  const ref = secrets.refOf(vals.STAGING_URL)
+  if (!vals.STAGING_DB_URL.includes(ref)) { say('The database connection string does not name this project. Nothing changed.'); return 1 }
+  for (const n of names) { try { secrets.set(n, vals[n]) } catch (e) { say(e.message); return 1 } }
+  S.setState({ stagingRef: ref, verified: { ...(S.getState().verified || {}), isolation: null } })
+  say('Stored in the Keychain (never shown). Checking again...'); const ok = await doVerify(false)
+  say(ok ? 'Done. Next: ll up, then ll migrate apply, then ll check hosted.' : 'The new values did not pass the checks above. Nothing hosted runs until they do.'); return ok ? 0 : 1
+}
+
 // ---------- nightly (off unless the founder switches it on) ----------
 async function nightly(arg) {
   const label = 'com.livelobbi.dev.nightly', plist = path.join(os.homedir(), 'Library', 'LaunchAgents', label + '.plist')
@@ -485,6 +506,7 @@ const HELP = `ll <word>   LiveLobbi developer workflow. Staging only; production
   status             ten lines: where things stand (a new session reads this first)
   doctor [--fix]     what is wrong on this Mac and how to fix it; --fix repairs what it safely can (also: recover)
   verify             prove staging credentials cannot reach production; read GitHub's protection of main
+  newstaging         point at a NEW staging project: type its address, key, connection string and token (hidden), then verify
   up | down          start or stop the staging site and staging Bridge
   update             pull both review branches and install
   check quick|local|hosted|full|suite <name>   run tests and write a report (default quick)
@@ -505,7 +527,7 @@ const [cmd, ...rest] = process.argv.slice(2)
 const run = { help: async () => (say(HELP), 0), setup, status, doctor: () => doctor(rest.includes('--fix')), recover: () => doctor(true), verify: async () => (await doVerify(false)) ? 0 : 1,
   up, down: async () => (down(), 0), update: async () => update(), check: () => check(rest), nightly: () => nightly(rest[0]),
   guard: async () => rest[0] === 'install' ? ((await guardInstall()) ? (say('Guards installed.'), 0) : 1) : (guardState().forEach(x => say(`${x.state.padEnd(8)} ${x.f}`)), 0),
-  pr: prLinks, obs: () => obsCmd(rest[0] || 'status'), diag: diagCmd, migrate: () => migrateCmd(rest[0]), accounts: () => accountsCmd(rest[0]), tasks: () => tasksCmd(rest[0], rest.slice(1)), handoff: async () => handoffCmd(), rotate: () => rotate(rest[0]),
+  newstaging: newStaging, pr: prLinks, obs: () => obsCmd(rest[0] || 'status'), diag: diagCmd, migrate: () => migrateCmd(rest[0]), accounts: () => accountsCmd(rest[0]), tasks: () => tasksCmd(rest[0], rest.slice(1)), handoff: async () => handoffCmd(), rotate: () => rotate(rest[0]),
   protect: async () => ((await protect()) ? 0 : 1), keys: async () => ((await keysSetup()) ? 0 : 1),
   report: async () => (say((S.getState().lastReport || {}).file || 'no report yet'), 0) }[cmd || 'help']
 if (!run) { say(HELP); process.exit(1) }

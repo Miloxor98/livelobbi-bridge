@@ -130,3 +130,50 @@ export async function status(db) {
     ? await q(db, `select profile_id::text as profile, count(*) filter (where revoked_at is null)::int as live, count(*)::int as total from public.access_keys where profile_id = any(${idList}) group by 1`) : []
   return { accounts: have, links: Object.fromEntries(Object.entries(TEST).map(([k, t]) => { const r = keys.find(x => x.profile === t.id); return [k, r ? { live: r.live, total: r.total } : { live: 0, total: 0 }] })) }
 }
+
+// Staging only: let ONE real staging account (by its TikTok @, never a test account) use the team-only tools, or take it back.
+// Adds or revokes exactly one founder entitlement row. Refuses unless exactly one account has that @. Never shows an id in full.
+// Staging only: Premium + Signature Theme add-on + the themes that belong to one real staging account (as granted entitlements,
+// never plan changes), so the theme picker and overlays can be tested. The theme files are already in the site; this only says who owns them.
+export const MY_THEMES = ['c_halo_ks9o', 'c_xmas_in_heaven_uhtf']
+export async function themes(db, handle, { revoke = false, check = false } = {}) {
+  const h = String(handle || '').trim().replace(/^@/, '').toLowerCase()
+  if (!/^[a-z0-9._]{2,40}$/.test(h)) throw new Error('give the TikTok @ of the staging account, like  ll accounts themes miloxor')
+  if (/^ll_test_/.test(h)) throw new Error('refused: that is a test account. Use a real staging account.')
+  const p = await q(db, `select id::text as id from public.profiles where lower(trim(leading '@' from coalesce(tiktok, ''))) = ${lit(h)}`)
+  if (p.length === 0) return { done: false, why: 'No staging account has that @. Sign up on the staging site (localhost:8091) with it first, then run this again.' }
+  if (p.length > 1) return { done: false, why: 'More than one staging account has that @. Nothing was changed.' }
+  const id = p[0].id, KINDS = ['premium_gift', 'signature_theme']
+  const act = async k => (await q(db, `select count(*)::int as n from public.entitlements where profile_id = ${lit(id)}::uuid and kind = ${lit(k)} and revoked_at is null`))[0].n > 0
+  const owned = async () => (await q(db, `select theme_id from public.signature_themes where profile_id = ${lit(id)}::uuid order by theme_id`)).map(r => r.theme_id)
+  const state = async () => { const a = [await act(KINDS[0]), await act(KINDS[1])], t = await owned(); return { premium: a[0], addon: a[1], themes: t.length } }
+  if (check) return { done: true, account: '...' + id.slice(-4), ...(await state()) }
+  if (revoke) {
+    for (const k of KINDS) await db.query(`update public.entitlements set revoked_at = now() where profile_id = ${lit(id)}::uuid and kind = ${lit(k)} and revoked_at is null`)
+    await db.query(`delete from public.signature_themes where profile_id = ${lit(id)}::uuid and theme_id = any(array[${MY_THEMES.map(lit).join(', ')}])`)
+    await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_revoke', ${lit(id)}::uuid, jsonb_build_object('kind', 'staging themes', 'by', 'll accounts themes'))`)
+    return { done: true, account: '...' + id.slice(-4), ...(await state()), changed: true }
+  }
+  let changed = false
+  for (const k of KINDS) if (!(await act(k))) { await db.query(`insert into public.entitlements (profile_id, kind) values (${lit(id)}::uuid, ${lit(k)})`); changed = true }
+  for (const t of MY_THEMES) { const r = await db.query(`insert into public.signature_themes (profile_id, theme_id) values (${lit(id)}::uuid, ${lit(t)}) on conflict do nothing`); changed = changed || (r[0] && r[0].rowCount > 0) }
+  if (changed) await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_grant', ${lit(id)}::uuid, jsonb_build_object('kind', 'staging themes', 'by', 'll accounts themes'))`)
+  return { done: true, account: '...' + id.slice(-4), ...(await state()), changed }
+}
+// the TikTok @ is the word after "founder" (rest[0] is the word "founder" itself)
+export const handleArg = rest => (rest || []).slice(1).find(x => !String(x).startsWith('--'))
+export async function founder(db, handle, { revoke = false, check = false } = {}) {
+  const h = String(handle || '').trim().replace(/^@/, '').toLowerCase()
+  if (!/^[a-z0-9._]{2,40}$/.test(h)) throw new Error('give the TikTok @ of the staging account, like  ll accounts founder miloxor')
+  if (/^ll_test_/.test(h)) throw new Error('refused: that is a test account. Use a real staging account.')
+  const p = await q(db, `select id::text as id, tiktok from public.profiles where lower(trim(leading '@' from coalesce(tiktok, ''))) = ${lit(h)}`)
+  if (p.length === 0) return { done: false, why: 'No staging account has that @. Sign up on the staging site (localhost:8091) with it first, then run this again.' }
+  if (p.length > 1) return { done: false, why: 'More than one staging account has that @. Nothing was changed.' }
+  const id = p[0].id, has = (await q(db, `select count(*)::int as n from public.entitlements where profile_id = ${lit(id)}::uuid and kind = 'founder' and revoked_at is null`))[0].n > 0
+  if (check) return { done: true, account: '...' + id.slice(-4), founder: has }
+  if (revoke) { if (has) { await db.query(`update public.entitlements set revoked_at = now() where profile_id = ${lit(id)}::uuid and kind = 'founder' and revoked_at is null`); await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_revoke', ${lit(id)}::uuid, jsonb_build_object('kind', 'founder', 'by', 'll accounts founder --revoke'))`) } return { done: true, account: '...' + id.slice(-4), founder: false, changed: has } }
+  if (has) return { done: true, account: '...' + id.slice(-4), founder: true, changed: false }
+  await db.query(`insert into public.entitlements (profile_id, kind) values (${lit(id)}::uuid, 'founder')`)
+  await db.query(`insert into public.admin_audit (admin_id, action, target, details) values (null, 'entitlement_grant', ${lit(id)}::uuid, jsonb_build_object('kind', 'founder', 'by', 'll accounts founder'))`)
+  return { done: true, account: '...' + id.slice(-4), founder: true, changed: true }
+}

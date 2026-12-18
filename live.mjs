@@ -121,6 +121,9 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   const HK2ACT = { clear: 'screen.clear', skip: 'song.skip', hook: 'hook.next', setnext: 'set.next' }
   if (act) {
     act.register('screen.clear', { name: 'Clear screen (again brings it back)', group: 'Stream', visual: true }, () => send({ type: 'livesrc', cmd: 'clear' }))
+    // the same, as two separate commands, so "clear the screen" can never bring it back by accident (and the other way)
+    act.register('screen.hide', { name: 'Clear screen', group: 'Stream', visual: true }, () => send({ type: 'livesrc', cmd: 'clear', on: true }))
+    act.register('screen.show', { name: 'Bring screen back', group: 'Stream', visual: true }, () => send({ type: 'livesrc', cmd: 'clear', on: false }))
     act.register('song.skip', { name: 'Skip song', group: 'Song Requests' }, (args, { src } = {}) => {
       const s = songs(); if (!s) return false
       // the action stays for every source; the music provider decides whether a voice may use it (Spotify: no, policy III.3)

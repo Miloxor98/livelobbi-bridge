@@ -2,6 +2,7 @@
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
 import { viewersOf } from './tkmap.mjs'
 import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
+import { makeGiftCombos } from './gifts.mjs'
 import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -27,11 +28,19 @@ import { makeFeatures } from './features.mjs'
 import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
+import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, fixResults } from './recog.mjs'
+import { makeCatchup } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
+import { makeFlow } from './flow.mjs'
+import { makeCatalog } from './flowcat.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
+import { makeLayout } from './layout.mjs'
+import { makeTestMode } from './testmode.mjs'
+import { makeCapture, PAGE as CAPTURE_PAGE } from './capture.mjs'
+const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
 
 // the app sets LL_VERSION; run on its own (tests, previews) it reads package.json, never a made-up number
 const VERSION = process.env.LL_VERSION || (() => { try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version } catch { return '0' } })()
@@ -58,6 +67,7 @@ if (STAGING) {
 // LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
+const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
@@ -108,6 +118,17 @@ const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES
   isFounder: f => teamFor(f, v => v.founder === true), isBeta: f => teamFor(f, v => v.beta === true) })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
+// LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
+const FLOW_FILE = path.join(HOME, 'flow.json')
+const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
+  load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { fs.writeFileSync(FLOW_FILE, JSON.stringify(d)) } catch {} } })
+try { FLOW.restore() } catch {}
+// the LobbiFlow catalog (dev only, its own feature 'flow'): ready-made flows set up by answering a few questions
+const FLOWCAT = makeCatalog({ actions: ACT, flow: FLOW, can: () => FEAT.can('flow') })
+// Live capture (test Bridge only, ll up): the last two minutes of TikTok messages as shapes, saved on request into the
+// dev logs folder, to see why a real LIVE missed something. Never on in the real Bridge.
+const CAP = process.env.LL_STAGING ? makeCapture({ dir: path.join(os.homedir(), '.livelobbi-dev', 'logs', 'live-capture') }) : null
+if (CAP) ACT.register('capture.save', { name: 'Save the last minute for Claude (test Bridge)', group: 'Testing', cooldown: 3000 }, () => CAP.save('pressed a key'))
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
@@ -119,7 +140,6 @@ let username = clean(cfg.username)
 let hostPic = cfg.avatar && cfg.avatarFor === username ? cfg.avatar : ''
 let state = username ? 'connecting' : 'setup'   // setup | connecting | live | offline
 let lastError = ''
-let testT = null
 
 // ---------- friendly console ----------
 const LOG = []
@@ -163,7 +183,9 @@ async function proxy(url, res) {
   try {
     const r = await fetch(SITE + p)
     if (!r.ok) throw new Error(r.status)
-    const buf = Buffer.from(await r.arrayBuffer()), type = r.headers.get('content-type') || TYPES[path.extname(p)] || 'application/octet-stream'
+    let buf = Buffer.from(await r.arrayBuffer()); const type = r.headers.get('content-type') || TYPES[path.extname(p)] || 'application/octet-stream'
+    // a staging Bridge: links inside text files (the game list's tool links, for one) lead to the staging site, never to production
+    if (isPage && SITE !== 'https://livelobbi.com') buf = Buffer.from(here(buf.toString('utf8')))
     cache.set(p, { buf, type, t: Date.now() })
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(buf)
   } catch (e) {
@@ -256,7 +278,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
     say('   Bridge turned off. Bye!'); setTimeout(() => DESK ? DESK.quit() : process.exit(0), 300); return
   }
-  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check', '/api/float'].includes(url.pathname)) {
+  if (DESK && req.method === 'POST' && ['/api/install', '/api/login', '/api/open', '/api/check', '/api/float', '/api/privacy'].includes(url.pathname)) {
     let body = ''
     req.on('data', d => { body += d; if (body.length > 2000) req.destroy() })
     req.on('end', () => {
@@ -266,6 +288,8 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/api/install') DESK.install()
       if (url.pathname === '/api/login') DESK.setLogin(!!j.on)
       if (url.pathname === '/api/check') DESK.check()
+      // privacy for streaming: two yes/no settings, from the Bridge's own window only
+      if (url.pathname === '/api/privacy' && DESK.privacy) DESK.privacy({ hide: j.hide, protect: j.protect })
       // Float: on or off, which size, and whether it stays above other windows
       if (url.pathname === '/api/float' && DESK.float) { if (typeof j.on === 'boolean') DESK.float(j.on); if (typeof j.mode === 'string' && DESK.floatMode) DESK.floatMode(j.mode); if (typeof j.top === 'boolean' && DESK.floatTop) DESK.floatTop(j.top) }
       if (url.pathname === '/api/open' && j.url === 'studio') DESK.openControl('fx')
@@ -276,16 +300,19 @@ const server = http.createServer((req, res) => {
     })
     return
   }
-  if (url.pathname === '/api/test' && req.method === 'POST') {
-    // { level: 'quiet' | 'normal' | 'busy' | 'viral' | 'stress' } starts (or changes) the test; { on: false } stops it; nothing toggles
-    let b = ''; req.on('data', d => { b += d; if (b.length > 500) req.destroy() })
-    req.on('end', () => {
-      let j = {}; try { j = JSON.parse(b || '{}') } catch {}
-      if (j.on === false) setTest(false); else if (j.level && LEVELS[j.level]) setTest(true, j.level); else setTest(!testOn)
-      res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, test: testOn, level: testLevel }))
-    })
-    return
+  if (CAP && (url.pathname === '/capture' || url.pathname.startsWith('/api/capture'))) {
+    const local = r => !!(LIVE && LIVE.okOrigin(r)) || !r.headers.origin
+    if (url.pathname === '/capture') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(CAPTURE_PAGE) }
+    const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    if (req.method === 'GET' && url.pathname === '/api/capture') return json(CAP.status())
+    if (req.method === 'POST' && url.pathname === '/api/capture/save') {
+      if (!local(req)) return json({ ok: false, why: 'not from this computer' }, 403)
+      let b = ''; req.on('data', d => { b += d; if (b.length > 4000) req.destroy() }); req.on('end', () => { let j = {}; try { j = JSON.parse(b || '{}') } catch {} try { json(CAP.save(j.why || '')) } catch (e) { json({ ok: false, why: 'could not write the file' }, 500) } })
+      return
+    }
+    return json({ ok: false }, 404)
   }
+  if (TM.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)), page: TEST_HTML })) return   // Test mode's page and its controls (testmode.mjs)
   // the Control Center and Overlay FX screens load from livelobbi.com so they update without a new Bridge;
   // if the site can't be reached, the copy built into this Bridge opens instead
   if (url.pathname === '/control' || url.pathname === '/control/') return sitePage('/bridge-ui/control.html', CONTROL_HTML, res)
@@ -304,6 +331,7 @@ const server = http.createServer((req, res) => {
   { const p = url.pathname
     if ((p.startsWith('/api/moments') || p.startsWith('/mo/')) && !FEAT.can('moments')) return off()
     if ((p.startsWith('/api/voice') || p === '/voice-ear') && !FEAT.can('voice')) return off()
+    if (p === '/api/flow/catalog' && !FEAT.can('flow')) return off()
     // settings sync and lesson progress are asked for by every page: while locked they answer "nothing here" quietly
     // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
     if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
@@ -311,12 +339,15 @@ const server = http.createServer((req, res) => {
     if ((p.startsWith('/api/media') || p.startsWith('/m/')) && !FEAT.can('essentials')) return off()   // the media library belongs to Essentials
     if ((p.startsWith('/api/fx/') || p.startsWith('/ov/') || p === '/studio' || p === '/studio/') && !FEAT.can('fx')) return off()   // Overlay FX: playing, stopping and its files, not only editing
     if (p === '/api/live/census' && !FEAT.can('census')) return off()
-    if (p.startsWith('/api/likes/') && !FEAT.can('diag')) return off() }
+    if (p.startsWith('/api/likes/') && !FEAT.can('diag')) return off()
+    // Layouts off: an empty answer, like sync and school above, so a page never logs a failed request (nothing is read or stored)
+    if (p === '/api/layout' && !FEAT.can('layouts')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"why":"off"}') } }
   // the like check (team only): what TikTok sent, what could be named, what the room total says, and the relay's bundles
   if (url.pathname === '/api/likes/diag' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ...LIKES.report(), relayWaiting: LIKE_BUNDLE.pending(), room: likeRoom ? likeRoom.slice(-4) : '' })) }
   if (url.pathname === '/api/likes/reset' && req.method === 'POST') { LIKES.reset(); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end('{"ok":true}') }
   if (url.pathname === '/api/live/census' && req.method === 'GET') { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ since: STARTED, counts: CENSUS })) }
   if (LIVE && LIVE.route(url, req, res, cors)) return
+  if (LAYOUT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) })) return   // Layouts (dev only, gated just above)
   // what pages on this computer may show: answered for the account this computer is linked to (never for a typed @)
   if (url.pathname === '/api/access' && req.method === 'GET') {
     access().then(a => { res.writeHead(200, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(a.ok ? { ok: true, handle: a.handle, premium: !!a.premium, theme: !!a.theme, themes: a.themes || [], voices: !!a.voices, early: a.early || [], verified: !!a.verified, capabilities: capsOf(a), plan: typeof a.plan === 'string' ? a.plan : (a.premium ? 'premium' : 'free'), cached: !!a.cached } : { ok: false, offline: !!a.offline })) })
@@ -330,6 +361,8 @@ const server = http.createServer((req, res) => {
   if (MOMENTS.route(url, req, res, cors)) return
   if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
+  if (FLOWCAT.route(url, req, res, cors)) return
+  if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '', ops: FLOWCAT.ops })) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
   if (VOICE && VOICE.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')) })) return
@@ -404,12 +437,15 @@ function account(url, req, res, cors) {
 const wss = new WebSocketServer({ server })
 let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
+// gift combos, kept across reconnections so a replayed message is not counted twice (gifts.mjs)
+const COMBOS = makeGiftCombos({ send: ev => send(ev) })
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
-let testOn = false, testMid = 0
+let testOn = false, ONAIR = null   // ONAIR: the game and layers on stream in the one source, as it last reported
 const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
-const fan = ev => { ev.time = Date.now(); const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
-const send = ev => { fan(ev); cloudSend(ev) }
+const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
+const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} try { if (CAP) CAP.out(ev) } catch {} try { LAYOUT.seen(ev) } catch {} }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
 // Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
@@ -456,7 +492,7 @@ LIVE = makeLive({ HOME, send: ev => send(ev), isTest: () => testOn, songs: () =>
   ACT.register('moment.play', { name: 'Play a moment on stream', group: 'Moments', visual: true, cooldown: 1500, args: { id: 'clip' } }, a => { const it = FEAT.can('essentials') && MOMENTS.list().find(i => i.id === String(a.id || '')); if (!it) return false; es('replay', { src: it.url, name: String(it.label || 'Moment').slice(0, 60), dur: it.dur || it.sec || 0 }) })
   ACT.register('moment.stop', { name: 'Stop the moment playing on stream', group: 'Moments', visual: true, cooldown: 300 }, () => es('replayStop'))
 }
-try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
+try { VOICE = makeVoice({ allowed: () => FEAT.can('voice'), onAir: () => ONAIR, HOME, act: ACT, send: ev => send(ev), sync: SYNC, desk: DESK, modelsDir: process.env.LL_VOICE_MODELS || '' }) } catch (e) { VOICE = null }
 try { TRACK = makeTrack({ HOME, VERSION, isTest: () => testOn, desk: DESK }) } catch (e) { TRACK = null }
 STAGES.start()
 // Account-wide settings travel between the computers linked to this account, through that same link. Only while the
@@ -476,6 +512,7 @@ const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken(
     // What each channel may do here is fixed: a question can only be answered, a command needs the control channel, and
     // winners and tool state for the recap and the stats are taken only from pages allowed to report (never from a view link).
     if (m.type === 'bridgeHello?') return cloudHello()
+    if (m.type === 'lvsync?') return cloudReplay()
     if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
     if (ch === 'ask' && m.type !== 'liveTop?' && !/hello$/.test(m.type)) return
     fan(m)
@@ -534,15 +571,17 @@ function joinRoom() {
   ch.on('broadcast', { event: 'm' }, ({ payload: m }) => {
     if (!m) return
     if (m.type === 'bridgeHello?') cloudHello()
+    if (m.type === 'lvsync?') cloudReplay()
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
+    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
     if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
   room = ch
 }
-function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }) }
+function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }) }
 const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
 const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => !!((room && roomOk) || RELAY.ready()) })
 function cloudSend(ev) {
@@ -554,6 +593,20 @@ function cloudSend(ev) {
   emit(JSON.parse(JSON.stringify(ev, safe)))
 }
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
+// Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
+// already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
+let lastReplay = 0
+function cloudReplay() {
+  const t = Date.now(); if (t - lastReplay < 8000 || (!(room && roomOk) && !RELAY.ready())) return; lastReplay = t
+  CATCH.replay(state === 'live' ? 'live' : 'connecting').forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
+}
+// A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
+// the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
+setInterval(() => {
+  const b = CATCH.beat(state === 'live' ? 'live' : 'connecting', { mode: testOn ? 'test' : 'live', username }), msg = JSON.stringify(b)
+  for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) try { c.send(msg) } catch {}
+  if ((room && roomOk) || RELAY.ready()) try { emit(b) } catch {}
+}, Number(process.env.LL_BEAT_MS) || 15000).unref?.()
 const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
 wss.on('connection', (ws, req) => {
   // the LobbiVoice microphone page: audio in, nothing else. Only the Bridge's own page on this computer may connect.
@@ -567,19 +620,23 @@ wss.on('connection', (ws, req) => {
   if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
-  ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, time: Date.now() }))
+  ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
+      // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting')) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
+      if (m.type === 'sim' && testOn) TM.heard(m.event)   // a game saying what it is doing: Test mode's contestants answer it
       // LiveLobbi is speaking (Chat Voices reads a message out): LobbiVoice ignores commands for as long as that takes, so
       // the computer's own voice coming back through the microphone can never press anything
       if (m.type === 'sim' && m.event?.type === 'ttsstate' && m.event.state?.now && VOICE) { const k = m.event.state.now.key; if (k !== lastSpoken) { lastSpoken = k; VOICE.hold(Math.min(15000, 1500 + 75 * String(m.event.state.now.text || '').length)) } }
       if (m.type === 'reconnect') startLive()
       // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
       if (m.type === 'oppWant') OPP.want(!!m.on)
+      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
@@ -668,27 +725,7 @@ function pic(u) {
   for (const L of lists) { const ok = L.find(x => x && !/\.heic(\?|$)/i.test(x)); if (ok) return ok }
   return u.profilePictureUrl || (typeof u.avatar === 'string' ? u.avatar : '') || ''
 }
-// gifter level (0 to 50), fan club level, moderator, subscriber, follows you
-function badgesOf(u) {
-  const o = {}
-  try {
-    const L = Array.isArray(u.badgeList) ? u.badgeList : Array.isArray(u.badges) ? u.badges : []
-    for (const b of L) {
-      const sc = Number(b.badgeSceneType ?? b.sceneType ?? 0), lv = parseInt(b.privilegeLogExtra?.level ?? b.level ?? 0) || 0
-      if (sc === 8 && lv) o.lvl = lv
-      else if (sc === 10 && lv) o.fan = lv
-      else if (sc === 1) o.mod = true
-      else if (sc === 4 || sc === 7) o.sub = true
-    }
-    if (u.gifterLevel) o.lvl = Number(u.gifterLevel)
-    if (u.teamMemberLevel) o.fan = Number(u.teamMemberLevel)
-    if (u.isModerator) o.mod = true
-    if (u.isSubscriber) o.sub = true
-    const fs = Number(u.followInfo?.followStatus ?? u.followRole ?? 0)
-    if (fs) o.fol = fs
-  } catch {}
-  return o
-}
+// gifter level, fan club level, moderator, subscriber, follows you, TikTok's other labelled badges: read in recog.mjs
 let conn = null, gen = 0, retryT = null, last = Date.now(), retry = 0
 function setState(st, err = '') {
   state = st; lastError = err
@@ -730,6 +767,7 @@ function startLive() {
   // Only the new level is in the notice; nothing is guessed here.
   on(WebcastEvent.BARRAGE, d => {
     const t = Number(d.msgType ?? -1), g = t === 8 ? d.userGradeParam : t === 10 ? d.fansLevelParam : null
+    if (t !== 8 && t !== 10) return recogSend(barrageBannerOf(d, who))
     if (!g || !(Number(g.currentGrade) > 0) || !g.user) return
     if (FEAT.can('lobbiview')) send({ type: 'levelup', kind: t === 8 ? 'gifter' : 'fan', user: who(g.user), level: Number(g.currentGrade), badge: d.badge?.combine?.icon?.url?.[0] || d.icon?.url?.[0] || '' })
   })
@@ -741,13 +779,14 @@ function startLive() {
   on(WebcastEvent.CONTROL_MESSAGE, d => { const pi = d.punishInfo; if (pi && (pi.punishType || pi.punishReason) && FEAT.can('moderation')) send({ type: 'mod', kind: 'tiktok', by: null, target: null,   /* a platform notice: the payload names no one, so the actor stays Unknown */ reason: String(pi.showReason || pi.punishReason || pi.punishType || '').slice(0, 160), duration: Number(pi.duration || 0) || 0 }) })
   // Census: how many of each kind of message TikTok sent this session, with the action number and whether an operator
   // was attached. Counts only, never names or text. It is how a real LIVE shows what moderation data exists.
-  try { c.on(WebcastEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
+  if (CAP) try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { if (my === gen) CAP.tiktok(ev, data) }) } catch {}
+  try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
   let meId = ''; const giftIds = new Set()
   const mine = id => !!meId && id === meId
   const tagMe = (id, a) => mine(id) ? { name: a.name || username, handle: username, me: true } : a
   on(WebcastEvent.GIFT, d => {
-    const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
+    const g = d.giftDetails ?? d.gift ?? {}, each = Number(g.diamondCount ?? d.diamondCount ?? 0)
     const opp = isOpponentGift(d, meId, anchorsSeen)
     if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
     // the gift's picture: TikTok puts it in different places on different gifts and versions; the room's gift list is the backup
@@ -755,9 +794,9 @@ function startLive() {
     const image = pic(g.giftImage) || pic(g.icon) || pic(g.image) || pic(g.previewImage) || (GIFTS.find(x => x.name.toLowerCase() === String(gname).toLowerCase()) || {}).img || ''
     const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: gname, coinsEach: each, image }
     // a gift given to the opponent in a battle is not ours: no animation, no coins, no goal progress
-    if (opp) { if (streaking && !d.repeatEnd) return; return send({ type: 'oppGift', ...base, count, coins: each * count }) }
-    if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
-    send({ type: 'gift', ...base, count, coins: each * count })
+    // a combo (30 Corn) is one 'gift' of 30 at its end, with live 'giftTap' steps before it (gifts.mjs)
+    if (opp) return COMBOS.take(d, base, { type: 'oppGift', taps: false })
+    COMBOS.take(d, base)
   })
   // likes go through the ledger (likes.mjs): repeats dropped, the room total never steps back, every message counted
   on(WebcastEvent.LIKE, d => { const ev = LIKES.take(d, who); if (!ev) return; likeTotal = ev.total; send(ev) })
@@ -809,7 +848,12 @@ function startLive() {
   }
   on(WebcastEvent.FOLLOW, d => send({ type: 'follow', user: who(d.user ?? d) }))
   on(WebcastEvent.SHARE, d => send({ type: 'share', user: who(d.user ?? d) }))
-  on(WebcastEvent.MEMBER, d => send({ type: 'join', user: who(d.user ?? d) }))
+  on(WebcastEvent.MEMBER, d => { const ev = memberOf(d, who); if (CATCH.fresh(ev)) send(ev) })
+  // Entrance and subscriber banners TikTok shows on the LIVE, new subscribers, and TikTok's own rank notices. Only what the
+  // message carries is passed on (recog.mjs); a repeat within 30 seconds is dropped.
+  const recogSend = ev => { if (ev && FEAT.can('lobbiview') && CATCH.fresh(ev)) send(ev) }
+  on(WebcastEvent.SUB_NOTIFY, d => recogSend(subNotifyOf(d, who)))
+  on(WebcastEvent.RANK_TEXT, d => recogSend(rankTextOf(d)))
   on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
   const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
@@ -818,7 +862,7 @@ function startLive() {
     Object.assign(anchorsSeen, anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results }); OPP.ended() }
+    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results: fixResults(results) }); OPP.ended() }
     else if (!results.length && Object.keys(anchors).length) {
       const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
       // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out
@@ -868,79 +912,16 @@ function whyNot(err) {
 // TikTok can go quiet without saying so: reconnect if nothing arrives for a while
 setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive() }, 5000)
 
-// ---------- test mode: pretend viewers are chatting ----------
-const FAKE = ['skypops', 'halo_queen', 'zay', 'cloudrider', 'milofan99', 'nova', 'kai', 'ava']
-const WORDS = ['A', 'E', 'I', 'O', 'U', 'R', 'S', 'T', 'N', 'L', 'lets gooo', 'W stream', 'cat', 'pizza', 'guitar', 'angel', 'rocket', 'is it a dog', 'hello!']
-let testLikes = 0
-// how busy the pretend LIVE is: events per tick and ticks per second. Everything is marked test: no real like total, win
-// record, session, recap, gift credit or paid voice ever counts it (Chat Voices reads pretend lines with the free voice).
-const LEVELS = {
-  quiet:  { ms: 2600, n: 1, gift: .03, big: .002, join: .05, like: .2, battle: false, burst: 0 },
-  normal: { ms: 1300, n: 1, gift: .06, big: .02, join: .08, like: .3, battle: false, burst: 0 },
-  busy:   { ms: 450, n: 1, gift: .1, big: .03, join: .12, like: .5, battle: true, burst: 0 },
-  viral:  { ms: 180, n: 2, gift: .14, big: .04, join: .2, like: .7, battle: true, burst: .01 },
-  stress: { ms: 60, n: 3, gift: .2, big: .05, join: .3, like: .9, battle: true, burst: .02 }
-}
-let testLevel = 'normal', testBattleT = null
-const LONG = ['ThisIsAVeryLongTikTokUsername_2026', '✨Princess Nessa 💖✨', 'official.dan.the.creator.real', '中文名字的观众', 'Big Yella 😩❤️']
-function fakeUser(i) {
-  const pool = testLevel === 'quiet' || testLevel === 'normal' ? FAKE : FAKE.concat(LONG), n = pool[(i ?? Math.random() * pool.length) | 0]
-  const k = Math.abs([...n].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7)), lvl = testLevel === 'quiet' || testLevel === 'normal' ? FAKE.indexOf(n) * 6 + 1 : 1 + k % 50
-  return { id: 'test_' + n, handle: n, name: n, avatar: '', lvl, fan: k % 3 ? 0 : 12, mod: n === 'zay', fol: 1 }
-}
-function testTick() {
-  const L = LEVELS[testLevel] || LEVELS.normal
-  for (let i = 0; i < L.n; i++) {
-    const u = fakeUser(), t = WORDS[Math.random() * WORDS.length | 0], r = Math.random()
-    send({ type: 'chat', user: u, text: t, mid: 'test' + (++testMid), test: true })
-    if (Math.random() < L.join) send({ type: 'join', user: u, test: true })
-    if (r < L.gift) {
-      // a streak: taps as it builds, then one final gift with the total (the way TikTok sends real streaks)
-      const n = 1 + (Math.random() * (testLevel === 'quiet' ? 3 : 15) | 0)
-      if (n > 3 && testLevel !== 'quiet') for (let k = 1; k < n; k += 3) setTimeout(() => { if (testOn) send({ type: 'giftTap', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: k, image: '', test: true }) }, k * 120)
-      setTimeout(() => { if (testOn) send({ type: 'gift', user: u, gift: 'Rose', giftId: 5655, coinsEach: 1, count: n, coins: n, image: '', test: true }) }, n * 120)
-    } else if (r < L.gift + L.big) { const g = Math.random() < .5 ? ['Galaxy', 1000] : Math.random() < .7 ? ['Lion', 29999] : ['TikTok Universe', 44999]; send({ type: 'gift', user: u, gift: g[0], giftId: 0, coinsEach: g[1], count: 1, coins: g[1], image: '', test: true }) }
-    else if (r < L.gift + L.big + .04) send({ type: 'follow', user: u, test: true })
-    else if (r < L.gift + L.big + .06) send({ type: 'share', user: u, test: true })
-    if (Math.random() < .03) send({ type: 'viewers', count: { quiet: 20, normal: 120, busy: 900, viral: 12000, stress: 40000 }[testLevel] + (Math.random() * 60 | 0), test: true })
-    if (Math.random() < L.like) { const c = { quiet: 3, normal: 7, busy: 15, viral: 40, stress: 90 }[testLevel] || 7; testLikes += c; send({ type: 'like', user: u, count: c, total: likeTotal + testLikes, test: true }) }   // the real like total is never touched
-  }
-  // a sudden rush: a wave of chat and gifts at once
-  if (L.burst && Math.random() < L.burst) for (let k = 0; k < 30; k++) setTimeout(() => { if (!testOn) return; const u = fakeUser(); send({ type: 'chat', user: u, text: 'W', mid: 'test' + (++testMid), test: true }); if (k % 5 === 0) send({ type: 'gift', user: u, gift: 'Finger Heart', giftId: 5487, coinsEach: 5, count: 1, coins: 5, image: '', test: true }) }, k * 40)
-}
-// a pretend battle with an opponent, a 2x window and a result, on the busier levels (battle ids start with "test", so
-// Battle Tools never counts it in the win record)
-function testBattle() {
-  clearTimeout(testBattleT); if (!testOn || !(LEVELS[testLevel] || {}).battle) return
-  const id = 'test' + Date.now(), start = Date.now(), end = start + 90000; let us = 0, them = 0
-  const hosts = () => [{ userId: 'test_me', handle: username || 'you', name: username || 'You', score: us, me: true, top: [] }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', score: them, top: [] }]
-  send({ type: 'battleStart', battleId: id, anchors: [{ userId: 'test_me', nickname: username || 'You' }, { userId: 'test_opp', nickname: 'opponent.test' }], test: true })
-  const tick = () => {
-    if (!testOn) return
-    us += Math.random() * 400 | 0; them += Math.random() * 420 | 0
-    send({ type: 'battleScore', battleId: id, hosts: hosts(), start, end, now: Date.now(), test: true })
-    const o = fakeUser(); if (Math.random() < .5) send({ type: 'oppChat', room: 'opponent.test', user: o, text: 'push!', test: true })
-    if (Math.random() < .2) send({ type: 'oppEv', kind: 'gift', room: 'opponent.test', at: Date.now(), user: o, gift: 'Rose', coins: 5, test: true })
-    if (Date.now() - start > 30000 && Date.now() - start < 33000) send({ type: 'battleTask', kind: 'buff', multi: 2, shown: 2, result: 0, battleId: id, test: true })
-    if (Date.now() < end) testBattleT = setTimeout(tick, 2000)
-    else { send({ type: 'battleEnd', battleId: id, test: true, results: [{ userId: 'test_me', handle: username || 'you', name: username || 'You', result: us >= them ? 'win' : 'lose', score: us }, { userId: 'test_opp', handle: 'opponent.test', name: 'opponent.test', result: us >= them ? 'lose' : 'win', score: them }] }); testBattleT = setTimeout(testBattle, 20000) }
-  }
-  tick()
-}
-function setTest(on, level) {
-  if (level && LEVELS[level]) testLevel = level
-  testOn = on; clearInterval(testT); clearTimeout(testBattleT); testLikes = 0
-  if (!on) { say('   Test mode off.'); return }
-  say('   Test mode on (' + testLevel + '): pretend viewers are chatting.')
-  testT = setInterval(testTick, (LEVELS[testLevel] || LEVELS.normal).ms)
-  if ((LEVELS[testLevel] || {}).battle) testBattleT = setTimeout(testBattle, 3000)
-}
+// ---------- test mode: pretend viewers, contestants, recognition and battles (testmode.mjs) ----------
+const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
+let testLevel = TM.level()
+const setTest = (on, level) => TM.set(on, level)
 
 let tries = 0
 async function busy() {
   let mine = null
   try { const r = await fetch(`http://127.0.0.1:${PORT}/api/state`); const j = await r.json(); if (j.app === 'livelobbi-bridge') mine = j } catch {}
-  if (mine && DESK && tries++ < 6) {
+  if (mine && DESK && !STAGING && tries++ < 6) {   // a staging Bridge never quits another Bridge
     // an older Bridge is still running: turn it off and take its place, so only one is ever running
     say(`   Replacing the older Bridge (${mine.version || 'old version'}) that was still running...`)
     try { await fetch(`http://127.0.0.1:${PORT}/api/quit`, { method: 'POST' }) } catch {}
@@ -1033,7 +1014,8 @@ label.f{font-size:13px;color:#ddd6f5}
 .foot button{border:0;background:none;cursor:pointer;color:#ffb3c2;font:800 13px Inter;padding:6px}
 .foot span{font-size:12px;color:#cfc6f2}
 .note{font-size:12px;color:#cfc6f2;text-align:center}
-</style></head><body><div class="app">
+body.priv [data-priv]{filter:blur(7px);user-select:none;-webkit-user-select:none}
+</style></head><body class="priv"><div class="app">
 <div class="top"><img src="/ui/logo.webp" alt="LiveLobbi"><span class="ver" id="ver"></span></div>
 <div id="upd" hidden><img src="/ui/e_download.webp" alt=""><div><b id="updT">New Bridge is out</b><span id="updS">Download it, then open the new one.</span></div><button id="updB">Update now</button><button id="updH" title="How to update" aria-label="How to update" style="background:none;border:0;color:inherit;font:800 12px Inter;text-decoration:underline;cursor:pointer;padding:4px">How</button><button class="col" id="updC" title="Make smaller" aria-label="Make smaller">&#8722;</button></div>
 <div class="card" id="s1" hidden>
@@ -1043,15 +1025,17 @@ label.f{font-size:13px;color:#ddd6f5}
 </div>
 <div id="s2" hidden>
   <div class="card status"><img class="ic" id="sIc" src="/ui/e_laptop.webp" alt=""><div><span class="pill yellow" id="pill"><i></i><span id="stxt">Starting</span></span></div><h1 id="title">Almost there</h1><p id="desc">Go LIVE on TikTok. This turns green by itself when your chat connects.</p></div>
-  <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who"></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
+  <div class="card who" style="margin-top:14px"><div class="av" id="avl">@</div><div><b id="who" data-priv></b><span>Connected TikTok account</span></div><button class="lnk" id="change">Change</button></div>
   <button class="btn gold" id="ccb" style="margin-top:14px" hidden><img src="/ui/i_pad.webp" alt=""><span>Control Center</span></button><button class="btn" id="lvb" style="margin-top:10px" hidden><img src="/ui/eye.webp" alt=""><span>LobbiView</span></button><button class="btn" id="fltb" style="margin-top:10px" hidden><img src="/ui/logo.webp" alt=""><span>Float mode</span></button>
-  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
+  <div class="row" style="margin-top:14px"><button class="btn" id="test"><img src="/ui/e_sparkle.webp" alt=""><span>Try a test</span></button><select id="tlv" aria-label="How busy the test is" title="How busy the pretend LIVE is" style="border-radius:12px;padding:0 8px;font:700 14px inherit;min-height:44px"><option value="quiet">Quiet</option><option value="normal" selected>Normal</option><option value="busy">Busy</option><option value="viral">Viral</option><option value="stress">Stress test</option></select><a class="btn" href="/test" target="_blank" rel="noopener" style="min-height:44px;display:inline-flex;align-items:center;text-decoration:none"><span>Test settings</span></a><button class="btn" id="games"><img src="/ui/i_pad.webp" alt=""><span>Your games</span></button></div>
   <div class="card" id="sets" style="margin-top:14px;padding:8px 18px" hidden>
     <div class="set"><div><b>Open when my computer starts</b><span>Always ready before you go LIVE</span></div><button class="tg" id="login" aria-label="Open at login"></button></div>
+    <div class="set"><div><b>Hide private details</b><span>Blurs your account name, links and keys in this window, so a screen capture does not show them</span></div><button class="lnk" id="privPeek" hidden>Show for 10 s</button><button class="tg on" id="privH" aria-label="Hide private details"></button></div>
+    <div class="set"><div><b>Hide this window from screen capture</b><span id="privCI">Asks your computer to keep the Bridge out of screenshots and screen sharing. Some capture programs may ignore this.</span></div><button class="tg" id="privC" aria-label="Hide this window from screen capture"></button></div>
     <div class="set"><div><b>Updates</b><span id="updInfo">Checks by itself</span></div><button class="lnk" id="check">Check now</button></div>
-    <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo">Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
-    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo">Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
-    <div class="acc" id="lanOut" hidden></div>
+    <div class="set" id="accRow"><div style="min-width:0"><b>LiveLobbi account</b><span id="accInfo" data-priv>Not linked yet</span></div><button class="lnk" id="accB">Link</button></div>
+    <div class="set" id="lanRow"><div style="min-width:0"><b>Other computers on my network</b><span id="lanInfo" data-priv>Off. Only this computer can use the Bridge.</span></div><button class="lnk" id="lanB">Turn on</button></div>
+    <div class="acc" id="lanOut" data-priv hidden></div>
     <form class="acc" id="accF" hidden><span>Get a code from your dashboard on livelobbi.com, then type it here.</span><div class="in"><input id="accC" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ABCD-2345"></div><button class="btn gold" type="submit" id="accGo">Link this computer</button><span id="accErr" class="err"></span></form>
   </div>
 </div>
@@ -1073,6 +1057,7 @@ async function poll(){
     $('#sets').hidden=!d
     if(d){
       $('#login').classList.toggle('on',!!d.login)
+      const pv=d.privacy||{hide:true,protect:false};PRIV=pv;$('#privH').classList.toggle('on',!!pv.hide);$('#privC').classList.toggle('on',!!pv.protect);$('#privPeek').hidden=!pv.hide;paintPriv()
       const u=d.update||{}
       $('#upd').hidden=!(u.state==='ready'||u.state==='downloading'||u.state==='manual')
       if(u.state==='manual'){$('#updT').textContent='Bridge '+u.version+' is out';$('#updS').textContent='Tap Download, open the file and drag it into Applications. Choose Replace.';$('#updB').hidden=false;$('#updB').textContent='Download'}
@@ -1102,6 +1087,10 @@ $('#f').onsubmit=async e=>{e.preventDefault();editing=false;await post('/api/use
 $('#test').onclick=async()=>{await post('/api/test',S0.test?{on:false}:{level:$('#tlv').value});poll()}
 $('#tlv').onchange=async()=>{if(S0.test){await post('/api/test',{level:$('#tlv').value});poll()}}
 $('#games').onclick=()=>S.desk?post('/api/open',{url:'https://livelobbi.com/app/'}):window.open('https://livelobbi.com/app/','_blank')
+var PRIV=PRIV||{hide:true,protect:false},peekT=peekT||0;function paintPriv(){document.body.classList.toggle('priv',!!PRIV.hide&&!peekT)}
+$('#privH').onclick=async()=>{await post('/api/privacy',{hide:!$('#privH').classList.contains('on')});poll()}
+$('#privC').onclick=async()=>{await post('/api/privacy',{protect:!$('#privC').classList.contains('on')});poll()}
+$('#privPeek').onclick=()=>{clearTimeout(peekT);peekT=setTimeout(()=>{peekT=0;paintPriv()},10000);paintPriv()}
 $('#login').onclick=async()=>{await post('/api/login',{on:!$('#login').classList.contains('on')});poll()}
 $('#updC').onclick=e=>{e.stopPropagation();$('#upd').classList.add('min')}
 $('#upd').onclick=()=>{if($('#upd').classList.contains('min'))$('#upd').classList.remove('min')}

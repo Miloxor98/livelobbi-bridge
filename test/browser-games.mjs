@@ -29,7 +29,10 @@ const kitId = f => { const m = /LLGame\(\{\s*id:\s*'([a-z]+)'/.exec(fs.readFileS
 const dirs = fs.readdirSync(SITE + 'play').filter(d => fs.existsSync(SITE + 'play/' + d + '/index.html'))
 // team-only pages (features.mjs) are closed for the unlinked account this run uses: they are checked as closed further down
 const TEAM = ['essentials', 'moments', 'voice', 'gamenight']
-const KIT = dirs.filter(d => !TEAM.includes(d)).map(d => [d, kitId('play/' + d + '/index.html')]).filter(([, id]) => id)
+// a page that asks for a team-stage feature (LLFeature.require) is closed for this account too: it is checked as closed, not as an overlay
+const gate = d => (/LLFeature\.require\('(\w+)'/.exec(fs.readFileSync(SITE + 'play/' + d + '/index.html', 'utf8')) || [])[1]
+const GATED = dirs.filter(d => !TEAM.includes(d) && TEAM.includes(gate(d)) && kitId('play/' + d + '/index.html'))
+const KIT = dirs.filter(d => !TEAM.includes(d) && !GATED.includes(d)).map(d => [d, kitId('play/' + d + '/index.html')]).filter(([, id]) => id)
 const rnd = () => 'qa' + Math.random().toString(36).slice(2, 8)
 // what "drawn" means here: visible boxes of real size inside the screen, a canvas with a size, and a screenshot that is not empty
 const drawn = page => page.evaluate(() => {
@@ -74,6 +77,7 @@ try {
     }, { kitId: id })
     open.push([dir, id, res])
   }
+  for (const d of GATED) { const pg = await ctx.newPage(); await pg.goto(`${B}/play/${d}/?u=miloxor&theme=onyx`, { waitUntil: 'load' }).catch(() => {}); await sleep(800); ok(/dev-only\.html\?f=/.test(pg.url()), `local: ${d} (team-stage ${gate(d)}) is closed for this account, like the other team pages`); await pg.close() }
   ok(KIT.length >= 18, `local: all kit game overlays were checked (${KIT.length}: ${KIT.map(k => k[0]).join(', ')})`)
   // Test mode switched on at the Bridge: its pretend chat reaches every open overlay (as compat-pages checks for its pages).
   // (Observed, not changed here: the Bridge's hello to pages on this computer always says mode "live", so a kit overlay's own

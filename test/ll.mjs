@@ -5,6 +5,7 @@ import fs from 'fs'; import os from 'os'; import path from 'path'; import http f
 import { tally, SITE } from './pg.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url)), BRIDGE = path.join(here, '..'), LLD = path.join(BRIDGE, 'scripts', 'll')
 const T = tally('ll'), ok = T.ok, sleep = ms => new Promise(r => setTimeout(r, ms))
+const HAS_KEYGEN = !spawnSync('ssh-keygen', ['-?'], { stdio: 'ignore' }).error
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lltest-')); process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {} })
 process.env.LL_HOME = path.join(tmp, 'home'); process.env.LL_SECRETS_FILE = path.join(tmp, 'secrets.json'); process.env.LL_TEST = '1'; process.env.LL_NO_PARENT = '1'
 const { checkCommand, checkWrite, checkRead, PROD_REF, PROD_KEY } = await import('../scripts/ll/guard.mjs')
@@ -70,7 +71,7 @@ ok(bad.every(t => scanText(t).length) && fine.every(t => !scanText(t).length), '
 // ---------- 3. credentials and the filter ----------
 { let inRepo = false; try { process.env.LL_SECRETS_FILE = path.join(BRIDGE, 'x-secrets.json'); secrets.get('STAGING_URL') } catch { inRepo = true } process.env.LL_SECRETS_FILE = path.join(tmp, 'secrets.json')
   const no = (n, v) => { try { secrets.set(n, v); return false } catch { return true } }
-  ok(inRepo && no('STAGING_URL', `https://${PROD_REF}.supabase.co`) && no('STAGING_KEY', PROD_KEY) && no('STAGING_DB_URL', `postgresql://postgres.${PROD_REF}:pw@h/postgres`) && no('STAGING_DB_URL', 'postgresql://postgres:[YOUR-PASSWORD]@h/postgres') && no('LINK_VIEW', 'https://x/#k=short') && no('SUPABASE_TOKEN', 'hello'), 'credentials: a store inside a repository is refused; production\'s address, key and database, an unfilled password and malformed values are refused')
+  ok(inRepo && no('STAGING_URL', `https://${PROD_REF}.supabase.co`) && no('STAGING_KEY', PROD_KEY) && no('STAGING_DB_URL', `postgresql://postgres.${PROD_REF}:pw@h/postgres`) && no('STAGING_DB_URL', 'postgresql://postgres:[YOUR-PASSWORD]@h/postgres') && no('STAGING_DB_URL', 'postgresql://postgres.abc:[YOUR-DATABASE-PASSWORD]@h/postgres') && no('LINK_VIEW', 'https://x/#k=short') && no('SUPABASE_TOKEN', 'hello'), 'credentials: a store inside a repository is refused; production\'s address, key and database, an unfilled password and malformed values are refused')
   secrets.set('STAGING_URL', `https://${STG}.supabase.co`); secrets.set('STAGING_KEY', 'sb_publishable_STAGING_' + 'k'.repeat(20)); secrets.set('STAGING_DB_URL', DBURL); secrets.set('SUPABASE_TOKEN', 'sbp_' + 'f0'.repeat(20))
   for (const [n, c] of [['LINK_VIEW', 'V'], ['LINK_CONTROL', 'C'], ['LINK_HOST', 'H'], ['LINK_OTHER', 'O']]) secrets.set(n, `http://localhost:8091/play/hangon/?u=a#k=llk_${c.repeat(43)}`)
   const text = secrets.scrub(`token ${J} key ${secrets.get('SUPABASE_TOKEN')} db ${secrets.get('STAGING_DB_URL')} link ${secrets.get('LINK_VIEW')} at https://${STG}.supabase.co pw ${PW}`)
@@ -155,7 +156,8 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   ok(f.fail === 0 && f.pass === 5 && p.fail === 0 && p.pass >= 20, `the hosted database checks run through the same code: security facts ${f.pass}/5, Phase 1 self-check ${p.pass} pass` + (f.fails.concat(p.fails).length ? ' ' + f.fails.concat(p.fails).join('; ') : ''))
   await x.close() }
 // ---------- 10. free of GitHub's reach: deploy keys, protection reading, the database certificate ----------
-{ const remotes = await import('../scripts/ll/remotes.mjs'), { interpret } = verify
+if (!HAS_KEYGEN) T.skip('section 10 (deploy keys, protection reading, certificate) needs ssh-keygen, which this machine lacks: run it on the Mac')
+else { const remotes = await import('../scripts/ll/remotes.mjs'), { interpret } = verify
   // 10a. new guard rules: remotes, keys and signing cannot be changed by an AI session
   const gRef = ['git remote add x git@github.com:a/b.git', 'git remote set-url origin https://github.com/a/b.git', 'git remote remove origin', 'git clone git@github.com:a/b.git', 'git config remote.origin.url x', 'git config core.sshCommand ssh', 'git config ll.allowedRemote x', 'git config credential.helper osxkeychain',
     'git -c core.sshCommand=ssh push origin qa/x', 'GIT_SSH_COMMAND=ssh git push origin qa/x', 'git push git@github.com:a/b.git qa/x', 'git push https://github.com/a/b.git qa/x', 'ssh git@github.com', 'scp a b:c', 'cat ~/.livelobbi-dev/keys/site', 'cp x ~/.livelobbi-dev/supabase-ca.crt', 'sed -i "" s/a/b/ .git/config', 'git --git-dir=/x push origin qa/x']
@@ -242,7 +244,8 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   const st = JSON.parse(fs.readFileSync(path.join(LLD, 'claude-settings.json'), 'utf8'))
   ok(/Read/.test(st.hooks.PreToolUse[0].matcher) && /Grep/.test(st.hooks.PreToolUse[0].matcher) && st.permissions.deny.includes('Bash(gh:*)') && st.permissions.deny.includes('Read(~/.ssh/**)') && !st.permissions.allow.some(a => /^Bash\(gh /.test(a)), 'Claude Code settings: the guard also runs before reads and searches; gh and personal key folders are on the deny list; nothing allows gh') }
 // ---------- 12. rotation and pull request links ----------
-{ const remotes = await import('../scripts/ll/remotes.mjs'), before = remotes.ensureKey('bridge'); remotes.retireKey('bridge'); const after = remotes.ensureKey('bridge')
+if (!HAS_KEYGEN) T.skip('section 12 (deploy key rotation) needs ssh-keygen, which this machine lacks: run it on the Mac')
+else { const remotes = await import('../scripts/ll/remotes.mjs'), before = remotes.ensureKey('bridge'); remotes.retireKey('bridge'); const after = remotes.ensureKey('bridge')
   const kept = fs.readdirSync(remotes.keyDir()).filter(f => /^bridge\.retired-.*\.pub$/.test(f))
   ok(before !== after && kept.length === 1 && fs.readFileSync(path.join(remotes.keyDir(), kept[0]), 'utf8').trim() === before, 'rotating a deploy key makes a new one and keeps the old one aside (nothing lost if rotation stops half way)')
   const env = { ...process.env, LL_SITE_REPO: SITE, LL_FAKE_GITHUB: '{}' }, ll = (...a) => { const r = spawnSync(process.execPath, [path.join(BRIDGE, 'scripts', 'll.mjs'), ...a], { env, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr } }
@@ -254,4 +257,22 @@ else { const { makeDb } = await import('./pg.mjs'), x = await makeDb({ security:
   const run = o => spawnSync(process.execPath, [path.join(BRIDGE, 'scripts', 'll.mjs'), 'check', 'suite', 'nonexistent'], { env: env(o), encoding: 'utf8' })
   const live = run({ streaming: true }), rec = run({ recording: true }), idle = run({})
   ok(live.status === 1 && /OBS is streaming/.test(live.stdout) && rec.status === 1 && /OBS is recording/.test(rec.stdout) && /Unknown suite/.test(idle.stdout), 'while OBS is streaming or recording, local tests refuse to start even when started by hand; with OBS idle they run') }
+// ---------- 14. the Mac launcher files (double-click starts and stops staging in Terminal) ----------
+{ const dir = path.join(LLD), go = path.join(dir, 'Start Staging Bridge.command'), stop = path.join(dir, 'Stop Staging Bridge.command')
+  const both = fs.existsSync(go) && fs.existsSync(stop), exec = both && (fs.statSync(go).mode & 0o111) !== 0 && (fs.statSync(stop).mode & 0o111) !== 0
+  const syntax = both && spawnSync('bash', ['-n', go]).status === 0 && spawnSync('bash', ['-n', stop]).status === 0
+  const src = both ? fs.readFileSync(go, 'utf8') + fs.readFileSync(stop, 'utf8') : ''
+  ok(both && exec && syntax && /ll\.mjs up/.test(src) && /ll\.mjs down/.test(src) && !/\brm\s|curl |wget |\bkill\b|STAGING_KEY|SUPABASE/.test(src) && !/\$HOME\/\.livelobbi(?![-\w])/.test(src), 'the Start and Stop Staging Bridge launchers exist, are executable, parse, only call ll up and ll down, and carry no credential, kill, download or real-Bridge path') }
+// ---------- 14b. ll newstaging needs a person at the keyboard and changes nothing otherwise ----------
+{ const r = spawnSync(process.execPath, [path.join(BRIDGE, 'scripts', 'll.mjs'), 'newstaging'], { env: { ...process.env, LL_SITE_REPO: SITE }, encoding: 'utf8', input: '' })
+  ok(r.status === 1 && /at the keyboard/.test(r.stdout) && !/sbp_|sb_publishable|postgres:\/\//.test(r.stdout + r.stderr), 'll newstaging refuses without a person at the keyboard and prints no secret') }
+// ---------- 15. the staging desktop app: own settings folder, never quits the real Bridge, never trashes downloads ----------
+{ const rd = f => fs.readFileSync(path.join(BRIDGE, f), 'utf8')
+  const st = rd('scripts/staging.mjs'), core = rd('core.mjs'), main = rd('main.cjs'), go = rd('scripts/ll/Start Staging Bridge.command')
+  ok(/LL_APP === '1'/.test(st) && /--user-data-dir=' \+ path\.join\(data, 'app'\)/.test(st) && /LL_STAGING: '1'/.test(st), 'LL_APP=1 starts the desktop app in staging mode with its own settings folder (no shared lock or privacy file with the real Bridge)')
+  ok(/mine && DESK && !STAGING/.test(core), 'a staging Bridge never quits and replaces another Bridge')
+  ok(/LL_STAGING !== '1'\) tidy\(\)/.test(main) && /function setLogin\(on\) \{ if \(process\.env\.LL_STAGING === '1'\) return/.test(main), 'the staging app never trashes old downloads and never sets start at login')
+  ok(/const login = \(\) => \{ if \(process\.env\.LL_STAGING === '1'\) return false/.test(main), 'the staging app always shows start at login as off (a shared Electron id could otherwise show it on)')
+  ok(/LL_VERSION = app\.getVersion\(\) \+ \(process\.env\.LL_STAGING === '1' \? '-staging'/.test(main), 'the staging app reports a -staging version, so ll still tells it apart from the real Bridge')
+  ok(/export LL_APP=1/.test(go) && /LL_APP.*"0"/.test(go) && spawnSync('bash', ['-n', path.join(BRIDGE, 'scripts/ll/Start Staging Bridge.command')]).status === 0, 'the launcher starts the app by default and keeps the browser page as LL_APP=0') }
 const { fail } = T.done(); process.exit(fail ? 1 : 0)

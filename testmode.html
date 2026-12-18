@@ -1,0 +1,139 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LiveLobbi Test mode</title>
+<style>
+/* Test mode: a pretend LIVE for practice. Everything here is marked as pretend: it never counts toward real numbers, recaps,
+   win records, rewards or paid voices. Colours follow the Bridge's own pages (Float). */
+*{box-sizing:border-box}
+html,body{margin:0;background:#120b2e;color:#f6f2ff;font:600 15px/1.4 Inter,system-ui,sans-serif}
+body{background:radial-gradient(120% 40% at 50% 0%,rgba(166,140,255,.22),transparent 60%),linear-gradient(180deg,#24185a,#120b2e 40%)}
+main{max-width:980px;margin:0 auto;padding:18px 16px 40px}
+h1{font:800 24px Inter,system-ui,sans-serif;margin:0 0 4px}
+.lead{margin:0 0 14px;color:#d9d0ff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+section{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.04));border-radius:18px;padding:14px;box-shadow:inset 0 0 0 1px rgba(196,180,255,.22)}
+section h2{font:800 15px Inter,system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;margin:0 0 10px;color:#f4d488}
+section p.h{margin:-4px 0 10px;color:#cbbff2;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#e6ddff;flex:1;min-width:120px}
+input,select,textarea{font:inherit;color:#fff;background:#1d1447;border:1px solid rgba(196,180,255,.4);border-radius:12px;padding:8px 10px;min-height:44px}
+textarea{min-height:88px;resize:vertical}
+input[type=range]{padding:0;min-height:44px;accent-color:#f4d488;background:transparent;border:0}
+button{font:800 14px Inter,system-ui,sans-serif;color:#fff;border:0;border-radius:12px;min-height:44px;min-width:44px;padding:0 14px;cursor:pointer;background:linear-gradient(180deg,#5b46c9,#3b2a8f);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+button:hover{filter:brightness(1.12)}button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #f4d488;outline-offset:2px}
+button.gold{background:linear-gradient(180deg,#fff0c4,#f4d488 45%,#dca94a);color:#2a1700}
+button.red{background:linear-gradient(180deg,#ff8ea3,#c92a4b)}
+button.green{background:linear-gradient(180deg,#57f09a,#1f9a5a);color:#06210f}
+button.ghost{background:rgba(255,255,255,.1)}
+.state{display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:10px}
+.dot{width:12px;height:12px;border-radius:50%;background:#ff7a93;box-shadow:0 0 8px #ff7a93}.dot.on{background:#57f09a;box-shadow:0 0 10px #57f09a}
+.rate{display:grid;grid-template-columns:92px 1fr 46px;align-items:center;gap:8px;font-size:14px;margin-bottom:2px}
+.rate b{text-align:right;color:#f4d488}
+.score{display:flex;gap:10px;align-items:center;justify-content:center;font:800 28px Inter,system-ui,sans-serif;margin:6px 0 10px}
+.score small{font:700 12px Inter;color:#cbbff2;display:block;text-align:center}
+.note{font-size:13px;color:#cbbff2;margin:8px 0 0}
+#toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#1d1447;color:#fff;border-radius:12px;padding:10px 16px;box-shadow:0 0 0 1px #f4d488;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media (max-width:420px){main{padding:12px 10px}.rate{grid-template-columns:80px 1fr 40px}}
+</style></head><body><main>
+<h1>Test mode</h1>
+<p class="lead">A pretend LIVE for practice. Pretend chat, gifts and battles go to LobbiView, games, battle tools and overlays the same way real ones do, and are never counted in your real numbers, recaps, win record, rewards or paid voices.</p>
+<div class="grid">
+  <section aria-labelledby="h-run"><h2 id="h-run">Pretend LIVE</h2>
+    <div class="state"><span class="dot" id="dot"></span><span id="st">Off</span></div>
+    <div class="row"><button id="go" class="green">Start</button>
+      <label style="flex:1">How busy<select id="level"><option value="quiet">Quiet</option><option value="normal">Normal</option><option value="busy">Busy (with battles)</option><option value="viral">Viral</option><option value="stress">Stress test</option></select></label></div>
+    <label>Speed <span id="spV"></span><input type="range" id="speed" min="0.25" max="4" step="0.25"></label>
+  </section>
+
+  <section aria-labelledby="h-say"><h2 id="h-say">Type as a viewer</h2>
+    <p class="h">Sends one chat line, exactly like a real viewer. Leave the name empty for a random viewer.</p>
+    <div class="row"><label>Viewer name<input id="who" list="names" autocomplete="off" placeholder="any name"></label></div>
+    <div class="row"><label style="flex:3">Message<input id="text" maxlength="300" placeholder="A, 1, a guess, !command..."></label><button id="send" class="gold" style="align-self:flex-end">Send</button></div>
+    <datalist id="names"></datalist>
+  </section>
+
+  <section aria-labelledby="h-one"><h2 id="h-one">Send one now</h2>
+    <p class="h">From the viewer named above (or a random one).</p>
+    <div class="row"><label>Gift<select id="gift"></select></label><label style="max-width:90px">Count<input id="gn" type="number" min="1" max="99" value="1"></label><button data-k="gift" class="gold" style="align-self:flex-end">Gift</button></div>
+    <div class="row"><button data-k="tap">Taps</button><button data-k="follow">Follow</button><button data-k="share">Share</button><button data-k="join">Join</button></div>
+    <div class="row"><button data-k="gradeEnter">Gifter walk-in</button><button data-k="fanEnter">Fan club walk-in</button><button data-k="sub">New subscriber</button></div>
+    <div class="row"><button data-k="subGift">Gifted subs</button><button data-k="levelup">Level-up</button><button data-k="rank">Rank notice</button></div>
+  </section>
+
+  <section aria-labelledby="h-rate"><h2 id="h-rate">How often</h2>
+    <p class="h">0 is off, 1 is the level's normal amount, 3 is three times as much.</p>
+    <div id="rates"></div>
+  </section>
+
+  <section aria-labelledby="h-names"><h2 id="h-names">Viewer names</h2>
+    <p class="h">One per line or separated by commas. Empty uses the built-in names.</p>
+    <textarea id="namesT" aria-label="Viewer names"></textarea>
+    <div class="row" style="margin-top:6px"><button id="saveNames" class="gold">Use these names</button><button id="clearNames" class="ghost">Back to built-in names</button></div>
+  </section>
+
+  <section aria-labelledby="h-play"><h2 id="h-play">Pretend contestants</h2>
+    <p class="h">While Test mode runs, they answer the game on screen: Trivia letters, Hang On letters and party game choices, numbers, codes and words.</p>
+    <div class="row"><label style="flex-direction:row;align-items:center;gap:8px;min-width:0"><input type="checkbox" id="pOn" style="min-height:24px;width:24px"> Contestants play</label></div>
+    <label>How many <span id="pnV"></span><input type="range" id="pn" min="1" max="12" step="1"></label>
+    <label>How often they are right <span id="psV"></span><input type="range" id="ps" min="0" max="1" step="0.05"></label>
+    <p class="note" id="games">No game is asking right now.</p>
+  </section>
+
+  <section aria-labelledby="h-bt"><h2 id="h-bt">Pretend battle</h2>
+    <div class="score"><div><small>You</small><span id="us">-</span></div><span>:</span><div><small id="oppN">Opponent</small><span id="them">-</span></div></div>
+    <div class="row"><label>Opponent<input id="opp" value="opponent.test" maxlength="32"></label><label style="max-width:110px">Seconds<input id="secs" type="number" min="20" max="600" value="90"></label><button id="bStart" class="gold" style="align-self:flex-end">Start battle</button></div>
+    <div class="row"><button data-s="us:10">You +10</button><button data-s="us:100">You +100</button><button data-s="us:1000">You +1,000</button></div>
+    <div class="row"><button data-s="them:10">Them +10</button><button data-s="them:100">Them +100</button><button data-s="them:1000">Them +1,000</button></div>
+    <div class="row"><button data-e="win" class="green">End: you win</button><button data-e="lose" class="red">End: you lose</button><button data-e="draw" class="ghost">End: draw</button><button data-e="" class="ghost">End by score</button></div>
+    <div class="row"><label style="flex-direction:row;align-items:center;gap:8px;min-width:0"><input type="checkbox" id="auto" style="min-height:24px;width:24px"> Automatic battles on Busy and above</label></div>
+  </section>
+</div>
+<p class="note">Pretend contestants need the game open on this computer (an overlay or a browser source pointing at this Bridge).</p>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)]
+const post = (p, b) => fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) }).then(r => r.json()).catch(() => null)
+const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 1600) }
+const NAMES = { chat: 'Chat', gift: 'Gifts', tap: 'Taps', like: 'Like bursts', follow: 'Follows', share: 'Shares', join: 'Joins', recog: 'Recognition' }
+let S = null, busy = false
+function paint(s) {
+  S = s; const c = s.config
+  $('#dot').classList.toggle('on', !!s.test); $('#st').textContent = s.test ? 'Running: ' + $('#level option[value="' + s.level + '"]').textContent : 'Off'
+  $('#go').textContent = s.test ? 'Stop' : 'Start'; $('#go').className = s.test ? 'red' : 'green'
+  if (document.activeElement !== $('#level')) $('#level').value = s.level
+  if (document.activeElement !== $('#speed')) $('#speed').value = c.speed; $('#spV').textContent = c.speed + 'x'
+  if (!$('#rates').children.length) $('#rates').innerHTML = s.kinds.map(k => `<div class="rate"><span>${NAMES[k] || k}</span><input type="range" min="0" max="3" step="0.25" data-r="${k}" aria-label="${NAMES[k] || k}"><b id="rv-${k}"></b></div>`).join('')
+  for (const k of s.kinds) { const el = $(`[data-r="${k}"]`); if (document.activeElement !== el) el.value = c.rates[k]; $('#rv-' + k).textContent = c.rates[k] === 0 ? 'off' : c.rates[k] + 'x' }
+  if (!$('#gift').children.length) $('#gift').innerHTML = s.gifts.map(g => `<option>${g}</option>`).join('')
+  if (document.activeElement !== $('#namesT') && !$('#namesT').dataset.dirty) $('#namesT').value = c.names.join('\n')
+  $('#names').innerHTML = c.names.map(n => `<option value="${n.replace(/"/g, '')}"></option>`).join('')
+  $('#pOn').checked = c.players.on; if (document.activeElement !== $('#pn')) $('#pn').value = c.players.n; $('#pnV').textContent = c.players.n
+  if (document.activeElement !== $('#ps')) $('#ps').value = c.players.smart; $('#psV').textContent = Math.round(c.players.smart * 100) + '%'
+  $('#auto').checked = c.autoBattle
+  $('#games').textContent = s.games.length ? 'Answering now: ' + s.games.map(g => ({ tqstate: 'Trivia', hhstate: 'Hang On' }[g] || g.replace(/state$/, ''))).join(', ') : (s.test ? 'No game is asking right now.' : 'Start Test mode for contestants to play.')
+  $('#us').textContent = s.battle ? s.battle.us.toLocaleString() : '-'; $('#them').textContent = s.battle ? s.battle.them.toLocaleString() : '-'; $('#oppN').textContent = s.battle ? s.battle.opp : 'Opponent'
+}
+const poll = async () => { const s = await fetch('/api/test', { cache: 'no-store' }).then(r => r.json()).catch(() => null); if (s && s.config) paint(s) }
+const cfg = async patch => { const s = await post('/api/test/config', Object.assign({}, S.config, patch)); if (s && s.config) paint(s) }
+$('#go').onclick = async () => { await post('/api/test', S && S.test ? { on: false } : { level: $('#level').value }); poll() }
+$('#level').onchange = () => cfg({ level: $('#level').value })
+$('#speed').oninput = () => { $('#spV').textContent = $('#speed').value + 'x' }; $('#speed').onchange = () => cfg({ speed: +$('#speed').value })
+$('#rates').addEventListener('change', e => { const k = e.target.dataset.r; if (k) cfg({ rates: Object.assign({}, S.config.rates, { [k]: +e.target.value }) }) })
+$('#rates').addEventListener('input', e => { const k = e.target.dataset.r; if (k) $('#rv-' + k).textContent = +e.target.value === 0 ? 'off' : e.target.value + 'x' })
+$('#namesT').oninput = () => { $('#namesT').dataset.dirty = 1 }
+$('#saveNames').onclick = async () => { delete $('#namesT').dataset.dirty; await cfg({ names: $('#namesT').value }); toast('Names saved') }
+$('#clearNames').onclick = async () => { delete $('#namesT').dataset.dirty; $('#namesT').value = ''; await cfg({ names: [] }); toast('Built-in names') }
+$('#pOn').onchange = () => cfg({ players: Object.assign({}, S.config.players, { on: $('#pOn').checked }) })
+$('#pn').oninput = () => { $('#pnV').textContent = $('#pn').value }; $('#pn').onchange = () => cfg({ players: Object.assign({}, S.config.players, { n: +$('#pn').value }) })
+$('#ps').oninput = () => { $('#psV').textContent = Math.round($('#ps').value * 100) + '%' }; $('#ps').onchange = () => cfg({ players: Object.assign({}, S.config.players, { smart: +$('#ps').value }) })
+$('#auto').onchange = () => cfg({ autoBattle: $('#auto').checked })
+const say = async () => { const text = $('#text').value.trim(); if (!text) return $('#text').focus(); const r = await post('/api/test/fire', { kind: 'chat', name: $('#who').value, text }); if (r && r.ok) { $('#text').value = ''; toast('Sent') } $('#text').focus() }
+$('#send').onclick = say; $('#text').onkeydown = e => { if (e.key === 'Enter') say() }
+$$('[data-k]').forEach(b => b.onclick = async () => { const k = b.dataset.k, r = await post('/api/test/fire', { kind: k, name: $('#who').value, gift: $('#gift').value, count: k === 'gift' ? +$('#gn').value : 15 }); toast(r && r.ok ? b.textContent + ' sent' : 'Could not send') })
+$('#bStart').onclick = async () => { await post('/api/test/battle', { action: 'start', opponent: $('#opp').value, secs: +$('#secs').value }); poll() }
+$$('[data-s]').forEach(b => b.onclick = async () => { const [w, n] = b.dataset.s.split(':'); const r = await post('/api/test/battle', { action: 'score', us: w === 'us' ? +n : 0, them: w === 'them' ? +n : 0 }); if (!r || !r.ok) toast('Start a battle first'); poll() })
+$$('[data-e]').forEach(b => b.onclick = async () => { const r = await post('/api/test/battle', { action: 'end', result: b.dataset.e }); toast(r && r.ok ? 'Battle ended: ' + r.result : 'No battle is running'); poll() })
+poll(); setInterval(poll, 1500)
+</script>
+<script src="/assets/school-tools.js?v=2" data-lesson="testmode"></script></body></html>

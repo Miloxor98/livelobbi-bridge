@@ -93,5 +93,20 @@ ok(!!e3 && /test @/.test(e3.message) && (await x.q(`select count(*)::int n from 
 await x.q(`update public.profiles set tiktok = 'realstreamer' where id = $1`, [REAL])
 ok(await snapshot() === before, 'the real-looking account is unchanged at the end')
 
+// ---- founder: one real staging account gets (or loses) the team-only tools; nothing else changes ----
+{ const F = '3a9f6e10-2b7c-4d55-8e01-9c4b7a6d2f11'
+  await x.q(`insert into auth.users (id, email) values ($1, 'milo-staging@example.com')`, [F]); await x.q(`insert into public.profiles (id, tiktok, plan) values ($1, 'milostage', 'free')`, [F])
+  const n0 = (await x.q(`select count(*)::int n from public.entitlements`))[0].n
+  const c0 = await A.founder(db, '@MiloStage', { check: true }), g1 = await A.founder(db, 'milostage'), g2 = await A.founder(db, 'milostage'), r1 = await A.founder(db, 'milostage', { revoke: true }), r2 = await A.founder(db, 'milostage', { revoke: true })
+  ok(c0.done && c0.founder === false && g1.founder === true && g1.changed === true && g2.changed === false && r1.founder === false && r1.changed === true && r2.changed === false, 'founder: check, grant, grant again (no change), revoke, revoke again (no change)')
+  ok((await x.q(`select count(*)::int n from public.entitlements`))[0].n === n0 + 1 && (await x.q(`select count(*)::int n from public.entitlements where profile_id = $1 and revoked_at is not null`, [F]))[0].n === 1, 'it adds exactly one row and revoking marks it revoked (nothing deleted)')
+  ok(JSON.stringify(g1).indexOf(F) < 0 && /^\.\.\.[0-9a-f]{4}$/.test(g1.account), 'the answer never shows the account id in full')
+  ok((await A.founder(db, 'nobody_here')).done === false && !!(await throws(A.founder(db, 'll_test_a'))) && !!(await throws(A.founder(db, ''))), 'an unknown @ changes nothing; a test account or an empty @ is refused') }
+  { const t0 = await A.themes(db, 'milostage', { check: true }), t1 = await A.themes(db, '@MiloStage'), t2 = await A.themes(db, 'milostage'), tc = await A.themes(db, 'milostage', { check: true }), t3 = await A.themes(db, 'milostage', { revoke: true })
+    ok(t0.premium === false && t0.themes === 0 && t1.changed === true && t1.premium && t1.addon && t1.themes === 2 && t2.changed === false && tc.themes === 2 && t3.premium === false && t3.addon === false && t3.themes === 0, 'themes: check, grant Premium + add-on + two themes, grant again (no change), revoke puts everything back')
+    ok(((await x.q(`select plan from public.profiles where lower(tiktok) = 'milostage'`))[0].plan === 'free') && (await A.themes(db, 'nobody_here')).done === false && !!(await throws(A.themes(db, 'll_test_a'))), 'themes: the plan column is never changed; an unknown @ changes nothing; a test account is refused') }
+  // regression: `ll accounts founder miloxor` passes ["founder", "miloxor"]; the handle is the word after "founder", never the word "founder"
+  ok(A.handleArg(['founder', 'miloxor']) === 'miloxor' && A.handleArg(['founder', '--check', 'miloxor']) === 'miloxor' && A.handleArg(['founder', 'miloxor', '--revoke']) === 'miloxor' && A.handleArg(['founder']) === undefined, 'founder: the TikTok @ is the word after "founder" (not "founder" itself)')
 await x.close()
+
 const { fail } = T.done(); process.exit(fail ? 1 : 0)

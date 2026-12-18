@@ -39,6 +39,30 @@ export function variants(phrase, flexible) {
   }
   return [...out].slice(0, 6)
 }
+// Built-in phrases, for a command typed in the voice page (and ready for LobbiVoice and LobbiFlow): the shared actions they
+// run. Games are found by their name ("play hang on", "play trivia"); the action decides whether that game may run.
+const GAME_NAMES = { hangon: 'HANG ON', trivia: 'TRIVIA RUSH|TRIVIA', wordrace: 'WORD RACE', scramble: 'WORD SCRAMBLE|SCRAMBLE', higher: 'HIGHER OR LOWER', tug: 'TUG OF WAR', wheel: 'SPIN THE WHEEL|THE WHEEL|WHEEL',
+  draw: 'DRAW IT', feud: 'CHAT FEUD|FEUD', nameit: 'NAME IT', puzzle: 'PICTURE PUZZLE', zoom: 'ZOOMED IN', wordchain: 'WORD CHAIN', hottakes: 'HOT TAKES', describe: 'DESCRIBE IT', gamenight: 'GAME NIGHT',
+  minority: 'MINORITY RULES', capfact: 'CAP OR FACT', emoji: 'EMOJI DECODER', doors: 'PICK A DOOR', price: 'NAME THAT PRICE', memory: 'MEMORY RUSH', knowme: 'KNOW YOUR STREAMER', crack: 'CRACK THE CODE', treasure: 'TREASURE HUNT',
+  vschat: 'STREAMER VERSUS CHAT|STREAMER VS CHAT', choose: 'CHAT CHOOSES', lyric: 'FINISH THE LYRIC', likely: 'MOST LIKELY TO', hotseat: 'HOT SEAT', truths: 'TWO TRUTHS AND A LIE', guessme: 'GUESS MY ANSWER', dontmove: "DON'T MOVE|DONT MOVE", passbomb: 'PASS THE BOMB', king: 'KING OF THE LOBBI|KING OF THE LOBBY', dares: 'DARE ROULETTE' }
+export function builtIn(text) {
+  const t = say(text).replace(/\b(PLEASE|NOW|OKAY|OK)\b/g, ' ').replace(/\s+/g, ' ').trim()
+  const R = [
+    [/^(SPIN (THE )?PUNISHMENT WHEEL|PUNISHMENT WHEEL)$/, () => ({ id: 'tool.battle', name: 'Spin the punishment wheel' })],
+    [/^SPIN THE WHEEL$/, () => ({ id: 'game.play', args: { id: 'wheel' }, name: 'Show Spin the Wheel and spin it' })],
+    [/^NEXT GAME$/, () => ({ id: 'gn.nextgame', name: 'Next game in Game Night' })],
+    [/^CLEAR (THE )?SCREEN$/, () => ({ id: 'screen.hide', name: 'Clear screen' })],
+    [/^BRING (THE )?SCREEN BACK$|^BRING BACK (THE )?SCREEN$/, () => ({ id: 'screen.show', name: 'Bring screen back' })],
+    [/^(START|PLAY) (THE )?ARCADE$/, () => ({ id: 'arcade.start', name: 'Start the Arcade game' })],
+    [/^PAUSE (THE )?ARCADE$/, () => ({ id: 'arcade.pause', name: 'Pause the Arcade game' })],
+    [/^(RESUME|UNPAUSE) (THE )?ARCADE$/, () => ({ id: 'arcade.resume', name: 'Resume the Arcade game' })],
+    [/^RESTART (THE )?ARCADE$/, () => ({ id: 'arcade.restart', name: 'Restart the Arcade game' })],
+    [/^(PLAY|START|SHOW) (.+)$/, m => { const g = Object.keys(GAME_NAMES).find(k => new RegExp('^(' + GAME_NAMES[k] + ')$').test(m[2].replace(/^THE /, ''))); return g ? { id: 'game.play', args: { id: g }, name: 'Show ' + GAME_NAMES[g].split('|')[0].toLowerCase() + ' and start it' } : null }],
+    [/^(PLAY )?(.+?) (SET|OVERLAYS|MVP)$/, m => ({ id: 'fx.mvpset', args: { who: m[2].toLowerCase().replace(/[^a-z0-9._ ]/g, '').replace(/ /g, '_') }, name: 'Play ' + m[2].toLowerCase() + "'s MVP set" })]
+  ]
+  for (const [re, f] of R) { const m = t.match(re); if (m) { const r = f(m); if (r) return r } }
+  return null
+}
 // microphones that are not a microphone: they carry the computer's own sound (the stream, an opponent, music), so they
 // are never used unless the creator confirms it on purpose
 const SYSDEV = /stereo mix|what u hear|wave out mix|loopback|blackhole|soundflower|vb-audio|vb-cable|cable output|voicemeeter|monitor of|multi-output|aggregate device|system audio|desktop audio|obs[- ]|ndi audio|screen ?capture/i
@@ -72,7 +96,7 @@ const STARTER = [
   { name: 'Bring it back', phrases: ['bring it back'], action: { id: 'es.hideall', args: { on: false } } }
 ]
 
-export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch, pickMs = 250 }) {
+export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sync = null, kwsDir = path.join(REAL, 'voice-kws-en'), modelsDir = '', engine = path.join(REAL, 'voice-engine.cjs'), onAir = () => null, now = () => Date.now(), desk = null, fetchImpl = globalThis.fetch, pickMs = 250 }) {
   const DIR = path.join(HOME, 'voice'), F = path.join(DIR, 'config.json'), SF = path.join(DIR, 'speakers.json'), MD = modelsDir || path.join(DIR, 'models')
   try { fs.mkdirSync(DIR, { recursive: true }); fs.mkdirSync(MD, { recursive: true }) } catch {}
   const KEY = 'llvoice_local:data'
@@ -128,7 +152,7 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
   const pub = () => ({ status: status(), config: { on: C.on, mic: D.mic, micName: D.micName, mode: C.mode, wake: C.wake, verify: C.verify, strict: C.strict, level: C.level, sens: C.sens }, commands: C.commands, speakers: SP.speakers.map(s => ({ id: s.id, name: s.name, at: s.at, me: s.me !== false, samples: (s.samples || []).length || s.n || 1 })), devices, download: dl, unusable: bad, diag: diag.slice(0, DIAG), diagKeeps: DIAG,
     threshold: { now: r2(thr()), level: C.level, levels: Object.fromEntries(Object.keys(LEVELS).map(k => [k, (D.calib && D.calib.thr && D.calib.thr[k]) || LEVELS[k]])), custom: C.strict, band: BAND, calib: D.calib },
     enrolling: ES ? { id: ES.id, name: ES.name, need: ES.need, rec: ES.rec, samples: pubSamples() } : null, engine: { rss, recycled },
-    actions: act ? act.list().filter(a => !a.sensitive) : [] })
+    actions: act ? act.list().filter(a => !a.sensitive) : [], onAir: onAir() })
 
   // ---- the engine process ----
   const labelOf = new Map()
@@ -437,6 +461,21 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
   // LiveLobbi's own voices and sounds: commands are ignored while they play, on top of the voice check
   const hold = ms => { holdUntil = Math.max(holdUntil, now() + clamp(ms, 0, 15000, 1500)) }
 
+  // A command typed instead of spoken (the voice page's command field): the creator's own commands first (with or without
+  // the wake word), then the built-in phrases. It runs through the shared actions like a button: no voice check, since it was
+  // typed on this computer; muted or not, a typed command still runs (muting is about the microphone).
+  function typed(j) {
+    if (!allowed()) return { ok: false, why: 'LobbiVoice is not open for this account' }
+    let t = say(txt(j.text, 120)).trim(); if (!t) return { ok: false, why: 'Type a command first' }
+    for (const w of [say(C.wake || ''), 'HEY LOBBY', 'HEY LOBBI', 'LOBBY', 'LOBBI'].filter(Boolean)) if (t.startsWith(w + ' ')) { t = t.slice(w.length + 1).trim(); break }
+    const run = (id, args, name) => { if (!act || !act.has(id)) return { ok: false, why: name + ' is not available on this computer right now', name }; const r = act.run(id, args || {}, { src: 'typed' }); note({ kind: 'command', name, phrase: t.toLowerCase(), typed: true, ok: !!r.ok, why: r.ok ? 'done (typed)' : r.why }); return Object.assign({ name, id }, r) }
+    for (const c of [...C.commands].sort((a, b) => (b.priority || 5) - (a.priority || 5))) {
+      if (!c.on || !c.action || !c.action.id) continue
+      if (c.phrases.some(p => variants(p, true).concat(variants(p, false)).includes(t))) return run(c.action.id, c.action.args, c.name)
+    }
+    const b = builtIn(t); if (b) return run(b.id, b.args, b.name)
+    return { ok: false, why: 'No command matches "' + t.toLowerCase() + '". Try one of your command phrases, or: play hang on, spin the wheel, next game, clear the screen.' }
+  }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     const p = url.pathname; if (!p.startsWith('/api/voice')) return false
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
@@ -452,6 +491,7 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
         if (p === '/api/voice/command') { const r = command(j); return json(Object.assign({}, r, pub()), r.error ? 400 : 200) }
         if (p === '/api/voice/enroll') { const r = await enroll(j); return json(Object.assign({}, r, { speakers: pub().speakers, enrolling: pub().enrolling, threshold: pub().threshold }), r.error ? 400 : 200) }
         if (p === '/api/voice/quick') return json(quick(j))
+        if (p === '/api/voice/typed') { const r = typed(j); return json(r, r.ok ? 200 : 200) }
         if (p === '/api/voice/download') { download(); return json({ ok: true, download: dl }) }
         if (p === '/api/voice/clear') { diag.length = 0; return json({ ok: true }) }
       } catch (e) { return json({ error: 'That did not work.' }, 500) }

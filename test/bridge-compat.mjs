@@ -76,8 +76,9 @@ ok(b.got.filter(m => m.type === 'chat' && m.text === 'forged').every(m => m.sim 
 a.send(JSON.stringify({ type: 'reconnect' })); await sleep(300)
 ok((await fetch(B + '/api/state')).ok && a.readyState === 1, "{type:'reconnect'} is accepted (no TikTok account set: nothing to do) and the Bridge keeps answering")
 // page-to-page messages some pages send at the top level (not wrapped in sim)
-// oppWant is a request to the Bridge itself (open the opponent's room for LobbiView), handled by the Bridge, not a page-to-page message
-const TOP = [...sentTypes].filter(t => !['sim', 'reconnect', 'oppWant'].includes(t)).sort()
+// oppWant is a request to the Bridge itself (open the opponent's room for LobbiView), handled by the Bridge, not a page-to-page message;
+// so is lvsync? (LobbiView asking for what it missed: the Bridge answers that page alone, S02)
+const TOP = [...sentTypes].filter(t => !['sim', 'reconnect', 'oppWant', 'lvsync?'].includes(t)).sort()
 const relayed = [], dropped = []
 for (const t of TOP) { const tag = 'compat-' + t; a.send(JSON.stringify({ type: t, cmd: 'hello', tag })); await sleep(250); (b.got.some(m => m.type === t && m.tag === tag) ? relayed : dropped).push(t) }
 console.log(`  top-level page-to-page types the site sends: ${TOP.join(', ') || 'none'}; passed on by the Bridge to other pages: ${relayed.join(', ') || 'none'}`)
@@ -105,8 +106,12 @@ const liveKeys = t => { const m = core.match(new RegExp("on\\(WebcastEvent\\.[A-
 const giftBase = (core.match(/const base = \{([^\n]*)\}/) || [])[1] || ''
 // TikTok likes go through likes.mjs (the like ledger) since 3.4.0: their fields are the ones its take() returns
 const likesSrc = fs.readFileSync(path.join(ROOT, 'likes.mjs'), 'utf8'), likeLive = (likesSrc.match(/return \{ type: 'like', ([^\n]*?) \}/) || [])[1]
-const live = { chat: liveKeys('chat'), like: core.includes('LIKES.take(d, who)') && likeLive ? keysOf(likeLive) : liveKeys('like'), follow: liveKeys('follow'), share: liveKeys('share'), join: liveKeys('join'), gift: [...keysOf(giftBase.replace(/\([^)]*\)/g, '')), 'count', 'coins'] }
-const testKeys = [...core.matchAll(/send\(\{ type: '([a-z]+)', ([^\n]*?), test: true \}\)/g)].reduce((o, m) => { (o[m[1]] ||= new Set()); for (const k of keysOf(m[2])) o[m[1]].add(k); return o }, {})
+// joins go through recog.mjs since S02: the fields every join has are the ones memberOf starts with (act, rankNo and note only when TikTok sends them)
+const recogSrc = fs.readFileSync(path.join(ROOT, 'recog.mjs'), 'utf8'), joinLive = (recogSrc.match(/const o = \{ type: 'join', ([^\n]*?) \}/) || [])[1]
+const live = { chat: liveKeys('chat'), like: core.includes('LIKES.take(d, who)') && likeLive ? keysOf(likeLive) : liveKeys('like'), follow: liveKeys('follow'), share: liveKeys('share'), join: joinLive ? keysOf(joinLive) : liveKeys('join'), gift: [...keysOf(giftBase.replace(/\([^)]*\)/g, '')), 'count', 'coins'] }
+// Test mode lives in testmode.mjs since Assignment 01 task 3: its events go out through out({...}) (marked test there) or send({..., test: true })
+const tmSrc = fs.readFileSync(path.join(ROOT, 'testmode.mjs'), 'utf8')
+const testKeys = [...tmSrc.matchAll(/(?:out\(\{ type: '([a-z]+)', ([^\n]*?) \}\))|(?:send\(\{ type: '([a-z]+)', ([^\n]*?), test: true \}\))/g)].map(m => [m[0], m[1] || m[3], m[2] || m[4]]).reduce((o, m) => { (o[m[1]] ||= new Set()); for (const k of keysOf(m[2])) o[m[1]].add(k); return o }, {})
 const gaps = Object.entries(live).filter(([t, ks]) => ks && testKeys[t]).map(([t, ks]) => [t, ks.filter(k => !testKeys[t].has(k))]).filter(([, g]) => g.length)
 ok(Object.values(live).every(Boolean) && Object.keys(testKeys).length >= 6 && gaps.length === 0, 'every field of a live TikTok event is also in its Test mode version (chat, like, gift, join, follow, share)' + (gaps.length ? ': missing ' + gaps.map(([t, g]) => t + '.' + g.join('/')).join(', ') : ''))
 

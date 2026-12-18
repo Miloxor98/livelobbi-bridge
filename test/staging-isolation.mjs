@@ -71,6 +71,8 @@ const conns = fs.existsSync(netlog) ? [...new Set(fs.readFileSync(netlog, 'utf8'
 ok(conns.length > 0 && !conns.some(c => PRODNET.test(c)) && conns.some(c => /:8092$/.test(c)) && conns.every(c => /^(localhost|127\.0\.0\.1|::1|[a-z0-9.-]*tiktok[a-z0-9.-]*\.com|api\.eulerstream\.com):/.test(c)), `the staging Bridge opened connections only to: ${conns.map(c => c.replace(/:\d+$/, '')).filter((v, i, a) => a.indexOf(v) === i).slice(0, 8).join(', ')} (its staging server, this computer, TikTok and the TikTok connector's signing service; never production)`)
 ok(!fs.existsSync(path.join(fakeHome, '.livelobbi')) && fs.existsSync(path.join(data, 'install.json')), 'it keeps everything in its own data folder and never creates or touches the real Bridge\'s folder')
 const st = await (await fetch(B + '/api/state')).json(); ok(/staging/.test(st.version), 'and reports itself as a staging build')
+const gl = await (await fetch(B + '/assets/games.json')).text()
+ok(!gl.includes('https://livelobbi.com') && gl.includes('http://localhost:8091/immersive/'), 'the game list the staging Bridge serves links every tool (Arcade, Immersive mode, the Learning Center) to the staging site, not to livelobbi.com')
 const { fail } = T.done(); await browser.close(); bridge.kill('SIGTERM'); site.kill('SIGKILL'); csrv.close()
 let gone = false; for (let i = 0; i < 20 && !gone; i++) { await sleep(200); try { await fetch(B + '/api/state') } catch { gone = true } }
 if (!gone) { console.log('  FAIL the staging Bridge was still running after the test'); process.exit(1) }
