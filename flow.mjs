@@ -1,0 +1,179 @@
+// LobbiFlow: "when this happens on LIVE, do these things". A rule has a trigger (a gift, a chat word, a follow, a share, a
+// join, likes, a subscription, or a name you fire yourself), conditions (which gift, how many coins, how many in one go, who),
+// cooldowns (for the rule and per viewer), and steps: shared actions (actions.mjs) with a delay before each one. A rule may be
+// a temporary activity: when its time is up, or you cancel it, its undo steps run, and a new temporary activity first puts
+// back what the old one changed. Every step runs through the one action system with source 'auto', so sensitive actions are
+// refused there, cooldowns and the feature check hold, and each step is in the action history.
+//   const F = makeFlow({ actions: A, now, later: setTimeout, clear: clearTimeout, can: () => feature on, load, save })
+//   F.set({ id: 'bigrose', on: true, trigger: { type: 'gift', gift: 'Rose' }, when: { minCoins: 1 }, cooldown: 30,
+//           steps: [{ action: 'game.play', args: { id: 'wheel' } }, { action: 'tool.wheel', delay: 3000 }],
+//           temp: { ms: 60000, undo: [{ action: 'es.flash', args: { text: 'back' } }] } })
+//   F.handle({ id: 'evt-1', type: 'gift', user: 'ann', gift: 'Rose', coins: 1, count: 3, role: 'viewer' })
+//   F.fire('bigrose')            // by hand, a voice command or a hotkey, the same rule
+export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000 }
+const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'manual']
+const ROLES = ['any', 'follower', 'sub', 'mod']
+const num = (v, lo, hi, d = 0) => { v = +v; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d }
+const str = (v, n = 80) => String(v == null ? '' : v).slice(0, n)
+
+export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, clear = clearTimeout, can = () => true, load = () => null, save = () => {} } = {}) {
+  if (!actions) throw new Error('LobbiFlow needs the action system')
+  const rules = new Map(), lastRun = new Map(), userRun = new Map(), seen = new Set(), seenOrder = [], hist = []
+  const timers = new Set(), busy = new Map()          // busy: rule id -> run id while its steps are still going
+  let temp = null                                      // { rule, runId, timer, undo }
+  let seq = 0
+  const log = (rule, ok, why, extra) => { hist.unshift(Object.assign({ at: now(), rule, ok, why: why || '' }, extra || {})); hist.length = Math.min(hist.length, 80) }
+
+  // ---- rules: checked and cleaned when saved, so a bad rule never reaches the runner ----
+  function clean(r) {
+    if (!r || typeof r !== 'object') throw new Error('a rule is an object')
+    const id = str(r.id).toLowerCase(); if (!/^[a-z][a-z0-9-]{0,39}$/.test(id)) throw new Error('bad rule id')
+    const t = r.trigger || {}; if (!TRIGGERS.includes(t.type)) throw new Error('unknown trigger')
+    const w = r.when || {}
+    const steps = (Array.isArray(r.steps) ? r.steps : []).map(s => ({ action: str(s && s.action, 60), args: s && typeof s.args === 'object' && s.args ? s.args : {}, delay: num(s && s.delay, 0, LIMITS.delayMs) }))
+    if (!steps.length) throw new Error('a rule needs at least one step')
+    if (steps.length > LIMITS.steps) throw new Error('too many steps')
+    const undoOf = list => (Array.isArray(list) ? list : []).slice(0, LIMITS.steps).map(s => ({ action: str(s && s.action, 60), args: s && typeof s.args === 'object' && s.args ? s.args : {}, delay: num(s && s.delay, 0, LIMITS.delayMs) }))
+    for (const s of steps.concat(r.temp ? undoOf(r.temp.undo) : [])) {
+      if (!actions.has(s.action)) throw new Error('unknown action ' + s.action)
+      const meta = actions.list().find(a => a.id === s.action); if (meta && meta.sensitive) throw new Error(s.action + ' can only be run from a button')
+    }
+    const out = {
+      id, name: str(r.name || id, 60), on: r.on !== false,
+      trigger: { type: t.type, gift: str(t.gift, 60), word: str(t.word, 60).toLowerCase(), likes: num(t.likes, 0, 100000) },
+      when: { minCoins: num(w.minCoins, 0, 10000000), minCount: num(w.minCount, 0, 100000), role: ROLES.includes(w.role) ? w.role : 'any', users: (Array.isArray(w.users) ? w.users : []).slice(0, 50).map(u => str(u, 40).toLowerCase().replace(/^@/, '')) },
+      cooldown: num(r.cooldown, 0, LIMITS.cooldownSec), userCooldown: num(r.userCooldown, 0, LIMITS.cooldownSec),
+      overlap: r.overlap === true, steps
+    }
+    if (t.type === 'gift' && !out.trigger.gift && !out.when.minCoins) out.when.minCoins = 1
+    if (r.temp) out.temp = { ms: num(r.temp.ms, 1000, LIMITS.tempMs, 60000), undo: undoOf(r.temp.undo) }
+    return out
+  }
+  function set(r) {
+    const c = clean(r); if (!rules.has(c.id) && rules.size >= LIMITS.rules) throw new Error('too many rules')
+    rules.set(c.id, c); persist(); return c
+  }
+  function remove(id) { if (temp && temp.rule === id) cancel(); const had = rules.delete(id); lastRun.delete(id); busy.delete(id); persist(); return had }
+  const persist = () => { try { save({ v: 1, rules: [...rules.values()] }) } catch {} }
+  function restore() {
+    let d = null; try { d = load() } catch {}
+    rules.clear(); let bad = 0
+    for (const r of (d && Array.isArray(d.rules) ? d.rules : [])) { try { rules.set(clean(r).id, clean(r)) } catch { bad++ } }
+    return { loaded: rules.size, skipped: bad }
+  }
+
+  // ---- matching ----
+  function matches(r, ev) {
+    const t = r.trigger, w = r.when
+    if (r.trigger.type === 'manual') return false
+    if (t.type !== ev.type) return false
+    if (t.type === 'gift') {
+      if (t.gift && str(ev.gift).toLowerCase() !== t.gift.toLowerCase()) return false
+      if (w.minCoins && num(ev.coins, 0, 1e9) * Math.max(1, num(ev.count, 1, 1e6, 1)) < w.minCoins) return false
+      if (w.minCount && num(ev.count, 1, 1e6, 1) < w.minCount) return false
+    }
+    if (t.type === 'chat') { const x = str(ev.text, 300).toLowerCase(); if (!t.word || !x.split(/[^a-z0-9!@#?']+/i).includes(t.word) && !x.includes(t.word)) return false }
+    if (t.type === 'like' && t.likes && num(ev.count, 0, 1e9) < t.likes) return false
+    const who = str(ev.user, 40).toLowerCase().replace(/^@/, '')
+    if (w.users.length && !w.users.includes(who)) return false
+    if (w.role !== 'any' && !roleOk(ev.role, w.role)) return false
+    return true
+  }
+  // a mod counts as a sub and a follower, a sub as a follower: asking for "follower" lets all three through
+  const roleOk = (have, want) => ({ follower: ['follower', 'sub', 'mod'], sub: ['sub', 'mod'], mod: ['mod'] }[want] || []).includes(String(have || '').toLowerCase())
+
+  // ---- running ----
+  function handle(ev) {
+    if (!ev || typeof ev !== 'object') return { ran: [] }
+    if (!can()) return { ran: [], off: true }
+    // no duplicates: the same TikTok event (a relay replay, a reconnect, two inputs) is looked at once
+    const key = ev.id ? String(ev.id) : ''
+    if (key) { if (seen.has(key)) return { ran: [], duplicate: true }; seen.add(key); seenOrder.push(key); while (seenOrder.length > LIMITS.seen) seen.delete(seenOrder.shift()) }
+    const ran = []
+    for (const r of rules.values()) { if (r.on && matches(r, ev)) { const x = start(r, ev, key); if (x.ok) ran.push(r.id) } }
+    return { ran }
+  }
+  function fire(id, opts = {}) {
+    const r = rules.get(id); if (!r) return { ok: false, why: 'unknown rule' }
+    if (!can()) return { ok: false, why: 'off' }
+    return start(r, { type: 'manual', user: opts.user || '' }, opts.key || '', true)
+  }
+  function start(r, ev, key, manual) {
+    const t = now(), user = str(ev.user, 40).toLowerCase().replace(/^@/, '')
+    if (!r.on) { log(r.id, false, 'off'); return { ok: false, why: 'off' } }
+    if (r.cooldown && lastRun.has(r.id) && t - lastRun.get(r.id) < r.cooldown * 1000) { log(r.id, false, 'cooldown'); return { ok: false, why: 'cooldown' } }
+    if (r.userCooldown && user) { const k = r.id + '|' + user; if (userRun.has(k) && t - userRun.get(k) < r.userCooldown * 1000) { log(r.id, false, 'viewer cooldown', { user }); return { ok: false, why: 'viewer cooldown' } } }
+    if (busy.has(r.id) && !r.overlap) { log(r.id, false, 'still running'); return { ok: false, why: 'still running' } }
+    if (temp && r.temp) cancel('replaced')   // put back what the old one changed first
+    lastRun.set(r.id, t); if (user) userRun.set(r.id + '|' + user, t)
+    const runId = ++seq; busy.set(r.id, runId)
+    let at = 0, left = r.steps.length
+    r.steps.forEach((s, i) => {
+      at += s.delay
+      const go = () => {
+        const x = actions.run(s.action, s.args, { src: 'auto', key: key ? r.id + ':' + key + ':' + i : '' })
+        log(r.id, x.ok, x.ok ? 'step ' + (i + 1) + ' ' + s.action : 'step ' + (i + 1) + ' ' + s.action + ': ' + x.why)
+        if (--left === 0 && busy.get(r.id) === runId) busy.delete(r.id)
+      }
+      if (at <= 0) go(); else track(at, go, runId)
+    })
+    if (r.temp) {
+      const tm = track(r.temp.ms, () => { if (temp && temp.runId === runId) cancel('time up') })   // not tagged: it must outlive its own cancel
+      temp = { rule: r.id, runId, timer: tm, undo: r.temp.undo }
+    }
+    log(r.id, true, 'started', { user })
+    return { ok: true, runId }
+  }
+  // runId tags a run's waiting steps so ending its activity drops the ones that have not run yet
+  const byRun = new Map()
+  function track(ms, fn, runId) {
+    const h = later(() => { timers.delete(h); if (runId) { const g = byRun.get(runId); if (g) g.delete(h) } fn() }, ms); timers.add(h)
+    if (runId) { if (!byRun.has(runId)) byRun.set(runId, new Set()); byRun.get(runId).add(h) }
+    return h
+  }
+
+  // end the temporary activity now (or when its time is up): stop its waiting steps, then run its undo steps once
+  function cancel(why = 'cancelled') {
+    if (!temp) return false
+    const t = temp; temp = null
+    if (t.timer) { clear(t.timer); timers.delete(t.timer) }
+    busy.delete(t.rule)
+    for (const h of byRun.get(t.runId) || []) { clear(h); timers.delete(h) }
+    byRun.delete(t.runId)
+    let at = 0
+    t.undo.forEach((s, i) => { at += s.delay; const go = () => { const x = actions.run(s.action, s.args, { src: 'auto' }); log(t.rule, x.ok, 'undo ' + (i + 1) + ' ' + s.action + (x.ok ? '' : ': ' + x.why)) }; if (at <= 0) go(); else track(at, go) })
+    log(t.rule, true, 'temporary activity ended: ' + why)
+    return true
+  }
+  function stopAll() { for (const h of timers) clear(h); timers.clear(); byRun.clear(); busy.clear(); temp = null }
+  // the Bridge's own events -> a flow event. user is the who() object: handle, name, mod, sub, fol (follow status, 1 or more)
+  function tap(ev) {
+    if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual') return null
+    const u = ev.user && typeof ev.user === 'object' ? ev.user : { handle: ev.user }
+    const role = u.mod ? 'mod' : u.sub ? 'sub' : u.fol ? 'follower' : 'viewer'
+    return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, text: ev.text, role })
+  }
+  // GET /api/flow (rules, status, history), POST /api/flow {op: set|remove|fire|cancel, rule|id}
+  function route(url, req, res, cors, { okOrigin = () => true, token = () => '' } = {}) {
+    const p = url.pathname; if (p !== '/api/flow') return false
+    const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
+    if (!can()) { json({ ok: false, why: 'off' }, 403); return true }
+    if (req.method === 'GET') { json({ rules: [...rules.values()], status: status(), history: hist.slice(0, 40), actions: actions.list().filter(a => !a.sensitive).map(a => ({ id: a.id, name: a.name, args: a.args })) }); return true }
+    if (req.method !== 'POST') return false
+    let body = ''; req.on('data', d => { body += d; if (body.length > 60000) req.destroy() })
+    req.on('end', () => {
+      let j = {}; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
+      if (!okOrigin(req) && String(j.k || '') !== token()) return json({ ok: false, why: 'wrong key' }, 403)
+      try {
+        if (j.op === 'set') return json({ ok: true, rule: set(j.rule) })
+        if (j.op === 'remove') return json({ ok: remove(String(j.id || '')) })
+        if (j.op === 'fire') return json(fire(String(j.id || ''), { key: String(j.key || '').slice(0, 80) }))
+        if (j.op === 'cancel') return json({ ok: cancel('cancelled') })
+        json({ ok: false, why: 'unknown op' }, 400)
+      } catch (e) { json({ ok: false, why: String(e && e.message || e).slice(0, 120) }, 400) }
+    })
+    return true
+  }
+  const status = () => ({ rules: rules.size, running: [...busy.keys()], temp: temp ? temp.rule : null, waiting: timers.size })
+  return { set, remove, restore, handle, tap, route, fire, cancel, stopAll, status, list: () => [...rules.values()], history: () => hist.slice(), get: id => rules.get(id) }
+}

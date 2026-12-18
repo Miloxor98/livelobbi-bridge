@@ -1,0 +1,133 @@
+// LobbiFlow: triggers, gift conditions, cooldowns, delays, action sequences, temporary activities, no duplicates, saving.
+import { makeActions } from '../actions.mjs'
+import { makeFlow, LIMITS } from '../flow.mjs'
+import { tally } from './tally.mjs'
+const T = tally('flow'), ok = T.ok
+
+// a clock and timers the test moves by hand
+let t = 1000; const q = []; let tid = 0
+const later = (fn, ms) => { const h = ++tid; q.push({ h, at: t + ms, fn }); return h }
+const clear = h => { const i = q.findIndex(x => x.h === h); if (i >= 0) q.splice(i, 1) }
+const advance = ms => { const end = t + ms; for (;;) { q.sort((a, b) => a.at - b.at); const n = q[0]; if (!n || n.at > end) break; q.shift(); t = Math.max(t, n.at); n.fn() } t = end }
+const out = []; const A = makeActions({ send: () => {}, now: () => t })
+for (const n of ['a', 'b', 'c', 'undo']) A.register('x.' + n, { name: n, cooldown: 0 }, args => { out.push(n + (args && args.v ? ':' + args.v : '')) })
+A.register('x.nothing', { name: 'nothing', cooldown: 0 }, () => false)
+A.register('x.danger', { name: 'danger', sensitive: true }, () => { out.push('danger') })
+let on = true, saved = null
+const F = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, save: d => { saved = JSON.parse(JSON.stringify(d)) }, load: () => saved })
+const take = () => out.splice(0).join(',')
+const gift = (id, o = {}) => Object.assign({ id, type: 'gift', user: 'ann', gift: 'Rose', coins: 1, count: 1, role: 'viewer' }, o)
+
+// ---- saving a rule: checked when saved ----
+ok(F.set({ id: 'rose', trigger: { type: 'gift', gift: 'Rose' }, steps: [{ action: 'x.a' }] }).id === 'rose', 'a rule is saved')
+let e = ''; try { F.set({ id: 'bad', trigger: { type: 'gift' }, steps: [{ action: 'x.nope' }] }) } catch (x) { e = x.message }; ok(/unknown action/.test(e), 'a step naming an action that does not exist is refused')
+e = ''; try { F.set({ id: 'bad2', trigger: { type: 'chat', word: 'hi' }, steps: [{ action: 'x.danger' }] }) } catch (x) { e = x.message }; ok(/button/.test(e), 'a sensitive action can never be a step')
+e = ''; try { F.set({ id: 'Bad Id', trigger: { type: 'gift' }, steps: [{ action: 'x.a' }] }) } catch (x) { e = x.message }; ok(/rule id/.test(e), 'a bad id is refused')
+e = ''; try { F.set({ id: 'bad3', trigger: { type: 'wat' }, steps: [{ action: 'x.a' }] }) } catch (x) { e = x.message }; ok(/trigger/.test(e), 'an unknown trigger is refused')
+e = ''; try { F.set({ id: 'bad4', trigger: { type: 'gift' }, steps: [] }) } catch (x) { e = x.message }; ok(/step/.test(e), 'a rule with no steps is refused')
+e = ''; try { F.set({ id: 'bad5', trigger: { type: 'gift' }, steps: Array(LIMITS.steps + 1).fill({ action: 'x.a' }) }) } catch (x) { e = x.message }; ok(/too many steps/.test(e), 'more than ten steps is refused')
+const big = F.set({ id: 'big', trigger: { type: 'gift', gift: 'rose' }, steps: [{ action: 'x.a', delay: 9e9 }] }); ok(big.steps[0].delay === LIMITS.delayMs, 'a huge delay is held to the limit')
+F.remove('big')
+
+// ---- gift triggers and conditions ----
+let r = F.handle(gift('e1')); ok(r.ran.join() === 'rose' && take() === 'a', 'the named gift runs the rule (not case sensitive about the rule\'s gift)')
+r = F.handle(gift('e2', { gift: 'Heart' })); ok(!r.ran.length && take() === '', 'a different gift does not')
+F.set({ id: 'coins', trigger: { type: 'gift' }, when: { minCoins: 100 }, steps: [{ action: 'x.b' }] })
+r = F.handle(gift('e3', { gift: 'Galaxy', coins: 100 })); ok(r.ran.includes('coins'), 'minimum coins: 100 coins is enough')
+take(); r = F.handle(gift('e4', { gift: 'Galaxy', coins: 30, count: 3 })); ok(!r.ran.includes('coins'), 'minimum coins: 3 gifts of 30 is 90, not enough'); take()
+r = F.handle(gift('e5', { gift: 'Galaxy', coins: 30, count: 4 })); ok(r.ran.includes('coins'), 'minimum coins counts the whole combo (4 of 30 is 120)'); take()
+F.set({ id: 'combo', trigger: { type: 'gift', gift: 'Rose' }, when: { minCount: 5 }, steps: [{ action: 'x.c' }] })
+r = F.handle(gift('e6', { count: 4 })); ok(!r.ran.includes('combo'), 'minimum count: 4 roses is not 5'); take()
+r = F.handle(gift('e7', { count: 5 })); ok(r.ran.includes('combo'), 'minimum count: 5 roses runs it'); take()
+F.set({ id: 'subonly', trigger: { type: 'gift', gift: 'Heart' }, when: { role: 'sub' }, steps: [{ action: 'x.a', args: { v: 'sub' } }] })
+ok(!F.handle(gift('e8', { gift: 'Heart', role: 'viewer' })).ran.includes('subonly') && !F.handle(gift('e9', { gift: 'Heart', role: 'follower' })).ran.includes('subonly'), 'subscribers only: a viewer and a follower do not run it')
+ok(F.handle(gift('e10', { gift: 'Heart', role: 'sub' })).ran.includes('subonly') && F.handle(gift('e11', { gift: 'Heart', role: 'mod' })).ran.includes('subonly'), 'a subscriber and a moderator do'); take()
+F.set({ id: 'vip', trigger: { type: 'gift', gift: 'Lion' }, when: { users: ['@Zed'] }, steps: [{ action: 'x.a' }] })
+ok(!F.handle(gift('e12', { gift: 'Lion', user: 'ann' })).ran.length && F.handle(gift('e13', { gift: 'Lion', user: 'ZED' })).ran.join() === 'vip', 'named viewers only (@ and capitals ignored)'); take()
+
+// ---- other triggers ----
+F.set({ id: 'hello', trigger: { type: 'chat', word: '!wheel' }, steps: [{ action: 'x.a', args: { v: 'w' } }] })
+ok(F.handle({ id: 'c1', type: 'chat', user: 'bo', text: 'please !wheel now' }).ran.join() === 'hello' && !F.handle({ id: 'c2', type: 'chat', user: 'bo', text: 'wheel' }).ran.length, 'a chat word triggers it, only when said')
+F.set({ id: 'fol', trigger: { type: 'follow' }, steps: [{ action: 'x.b' }] }); F.set({ id: 'shr', trigger: { type: 'share' }, steps: [{ action: 'x.c' }] })
+ok(F.handle({ id: 'f1', type: 'follow', user: 'cy' }).ran.join() === 'fol' && F.handle({ id: 's1', type: 'share', user: 'cy' }).ran.join() === 'shr', 'follow and share triggers')
+F.set({ id: 'lk', trigger: { type: 'like', likes: 50 }, steps: [{ action: 'x.a' }] })
+ok(!F.handle({ id: 'l1', type: 'like', user: 'di', count: 49 }).ran.length && F.handle({ id: 'l2', type: 'like', user: 'di', count: 50 }).ran.join() === 'lk', 'likes: only from the set number')
+take()
+
+// ---- cooldowns ----
+F.set({ id: 'cd', trigger: { type: 'follow' }, cooldown: 30, userCooldown: 0, steps: [{ action: 'x.a', args: { v: 'cd' } }] }); F.remove('fol')
+ok(F.handle({ id: 'cf1', type: 'follow', user: 'a1' }).ran.join() === 'cd', 'first follow runs'); advance(10000)
+ok(!F.handle({ id: 'cf2', type: 'follow', user: 'a2' }).ran.length && F.history()[0].why === 'cooldown', 'a second one inside the cooldown does not (and the history says why)'); advance(21000)
+ok(F.handle({ id: 'cf3', type: 'follow', user: 'a3' }).ran.join() === 'cd', 'after the cooldown it runs again'); take()
+F.remove('cd'); F.set({ id: 'ucd', trigger: { type: 'gift', gift: 'Pop' }, userCooldown: 60, steps: [{ action: 'x.a', args: { v: 'u' } }] })
+ok(F.handle(gift('u1', { gift: 'Pop', user: 'ann' })).ran.length === 1 && !F.handle(gift('u2', { gift: 'Pop', user: 'ann' })).ran.length && F.handle(gift('u3', { gift: 'Pop', user: 'bob' })).ran.length === 1, 'per-viewer cooldown: Ann waits, Bob does not'); take()
+advance(61000); ok(F.handle(gift('u4', { gift: 'Pop', user: 'ann' })).ran.length === 1, 'and Ann can again after it'); take()
+
+// ---- no duplicates ----
+F.remove('ucd'); F.set({ id: 'dup', trigger: { type: 'gift', gift: 'Dup' }, steps: [{ action: 'x.a', args: { v: 'd' } }] })
+ok(F.handle(gift('d1', { gift: 'Dup' })).ran.length === 1 && F.handle(gift('d1', { gift: 'Dup' })).duplicate === true && take() === 'a:d', 'the same event id twice (a replay or reconnect) runs once')
+advance(1)
+ok(F.handle(gift('d2', { gift: 'Dup' })).ran.length === 1, 'a new event id runs'); take()
+
+// ---- sequences and delays ----
+F.remove('dup'); F.set({ id: 'seq', trigger: { type: 'chat', word: 'go' }, steps: [{ action: 'x.a' }, { action: 'x.b', delay: 2000 }, { action: 'x.c', delay: 3000 }] })
+F.handle({ id: 'q1', type: 'chat', user: 'e', text: 'go' }); ok(take() === 'a', 'the first step runs at once')
+advance(1999); ok(take() === '', 'the second waits its delay'); advance(1); ok(take() === 'b', 'then runs'); advance(2999); ok(take() === '', 'the third waits 3 s after the second'); advance(1); ok(take() === 'c', 'steps run in order, delays add up')
+ok(!F.status().running.length, 'a finished rule is no longer running')
+F.handle({ id: 'q2', type: 'chat', user: 'e', text: 'go' }); take(); advance(500)
+ok(!F.handle({ id: 'q3', type: 'chat', user: 'e', text: 'go' }).ran.length && F.history()[0].why === 'still running', 'a rule that is still running does not start again on top of itself'); advance(6000); take()
+F.set({ id: 'seq', trigger: { type: 'chat', word: 'go' }, overlap: true, steps: [{ action: 'x.a', args: { v: '1' } }, { action: 'x.b', delay: 1000 }] })
+F.handle({ id: 'q4', type: 'chat', user: 'e', text: 'go' }); F.handle({ id: 'q5', type: 'chat', user: 'e', text: 'go' }); ok(take() === 'a:1,a:1', 'overlap on: two runs may go at once'); advance(1000); take()
+
+// ---- a refused or failing step is logged and the rest still run ----
+F.set({ id: 'mixed', trigger: { type: 'chat', word: 'mix' }, steps: [{ action: 'x.nothing' }, { action: 'x.a', args: { v: 'm' }, delay: 10 }] })
+F.handle({ id: 'm1', type: 'chat', user: 'e', text: 'mix' }); advance(20); ok(take() === 'a:m' && F.history().some(h => /nothing to do/.test(h.why)), 'a step that does nothing is logged and the next one still runs')
+
+// ---- temporary activities ----
+F.remove('mixed'); F.set({ id: 'party', trigger: { type: 'chat', word: 'party' }, steps: [{ action: 'x.a', args: { v: 'on' } }, { action: 'x.b', args: { v: 'later' }, delay: 90000 }], temp: { ms: 30000, undo: [{ action: 'x.undo', args: { v: 'party' } }] } })
+F.handle({ id: 'p1', type: 'chat', user: 'e', text: 'party' }); ok(take() === 'a:on' && F.status().temp === 'party', 'a temporary activity starts and is the one running')
+advance(29999); ok(take() === '', 'it keeps going until its time'); advance(1); ok(take() === 'undo:party' && F.status().temp === null, 'when its time is up its undo step puts things back')
+advance(120000); ok(take() === '', 'the step that was still waiting was dropped with it (nothing runs after the end)')
+F.handle({ id: 'p2', type: 'chat', user: 'e', text: 'party' }); take(); advance(5000); ok(F.cancel() === true && take() === 'undo:party', 'cancel ends it now and puts things back'); ok(F.cancel() === false, 'cancelling again does nothing (undo runs once)')
+F.set({ id: 'quiet', trigger: { type: 'chat', word: 'quiet' }, steps: [{ action: 'x.c' }], temp: { ms: 10000, undo: [{ action: 'x.undo', args: { v: 'quiet' } }] } })
+advance(100000); F.handle({ id: 'p3', type: 'chat', user: 'e', text: 'party' }); take(); advance(1000); F.handle({ id: 'p4', type: 'chat', user: 'e', text: 'quiet' })
+ok(take() === 'undo:party,c', 'a new temporary activity first puts back what the old one changed, then starts')
+advance(10000); ok(take() === 'undo:quiet', 'and the new one ends on its own time');
+F.set({ id: 'perm', trigger: { type: 'chat', word: 'perm' }, steps: [{ action: 'x.a', args: { v: 'perm' } }] }); F.handle({ id: 'p5', type: 'chat', user: 'e', text: 'party' }); take(); advance(1000); F.handle({ id: 'p6', type: 'chat', user: 'e', text: 'perm' })
+ok(take() === 'a:perm' && F.status().temp === 'party', 'a rule that is not temporary does not end the running activity'); F.cancel(); take()
+
+// ---- by hand, off, features ----
+F.set({ id: 'hand', trigger: { type: 'manual' }, steps: [{ action: 'x.a', args: { v: 'hand' } }] })
+ok(F.fire('hand').ok && take() === 'a:hand' && F.fire('nope').why === 'unknown rule', 'a rule can be fired by name (a voice command, a hotkey, a button)')
+ok(!F.handle({ id: 'z1', type: 'manual' }).ran.length, 'but a manual rule is never started by an event')
+F.set({ id: 'hand', trigger: { type: 'manual' }, on: false, steps: [{ action: 'x.a' }] }); ok(F.fire('hand').why === 'off' && take() === '', 'a rule that is switched off does not run')
+on = false; ok(F.handle(gift('o1')).off === true && F.fire('rose').why === 'off' && take() === '', 'with the feature off nothing runs, by event or by hand'); on = true
+
+// ---- saving and loading ----
+const n = F.list().length; ok(saved && saved.rules.length === n, 'every change is saved')
+const G = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, load: () => saved }); const lr = G.restore(); ok(lr.loaded === n && lr.skipped === 0 && G.get('rose').trigger.gift === 'Rose', 'rules come back after a restart')
+saved.rules.push({ id: 'broken', trigger: { type: 'gift' }, steps: [{ action: 'gone.action' }] }); saved.rules.push(null)
+const H = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, load: () => saved }); const lr2 = H.restore(); ok(lr2.loaded === n && lr2.skipped === 2, 'a damaged or outdated rule is skipped, the others load')
+ok(makeFlow({ actions: A, load: () => { throw new Error('disk') } }).restore().loaded === 0, 'an unreadable file starts empty, no crash')
+F.stopAll(); ok(F.status().waiting === 0 && q.length === 0, 'stopping everything clears every waiting step')
+// ---- the Bridge's events and the API ----
+F.set({ id: 'tapg', trigger: { type: 'gift', gift: 'Tap' }, when: { minCoins: 50, role: 'mod' }, steps: [{ action: 'x.a', args: { v: 'tap' } }] })
+const ur = { handle: 'mia', name: 'Mia', mod: true }
+ok(F.tap({ type: 'gift', user: ur, gift: 'Tap', coinsEach: 10, count: 5, coins: 50 }).ran.includes('tapg') && take() === 'a:tap', 'a Bridge gift event (who object, coins each, count) runs the rule')
+ok(!F.tap({ type: 'gift', user: { handle: 'mia', mod: false }, gift: 'Tap', coinsEach: 10, count: 5, coins: 50 }).ran.includes('tapg'), 'the viewer\'s moderator badge decides the role')
+ok(F.tap({ type: 'tq', cmd: 'next' }) === null && F.tap({ type: 'llaction' }) === null && F.tap(null) === null, 'overlay messages and actions are not events (no loops)')
+ok(F.tap({ type: 'chat', user: { handle: 'mia' }, text: 'party', mid: 'm-1' }).ran.includes('party') && F.tap({ type: 'chat', user: { handle: 'mia' }, text: 'party', mid: 'm-1' }).duplicate === true, 'a chat message id seen twice runs once'); take(); F.cancel(); take()
+const call = (method, body, path = '/api/flow') => new Promise(res => {
+  const rq = { method, headers: {}, on(ev, fn) { if (ev === 'data') setTimeout(() => body && fn(JSON.stringify(body)), 0); if (ev === 'end') setTimeout(fn, 1) } }
+  F.route({ pathname: path }, rq, { writeHead(c) { this.code = c }, end(b) { res({ code: this.code, body: JSON.parse(b) }) } }, {}, { okOrigin: () => true })
+})
+let a = await call('GET'); ok(a.code === 200 && a.body.rules.length > 5 && a.body.actions.some(x => x.id === 'x.a') && !a.body.actions.some(x => x.id === 'x.danger'), 'GET lists rules, status, history and the actions a rule may use (never a sensitive one)')
+a = await call('POST', { op: 'set', rule: { id: 'viaapi', trigger: { type: 'follow' }, steps: [{ action: 'x.a' }] } }); ok(a.body.ok && F.get('viaapi'), 'POST set saves a rule')
+a = await call('POST', { op: 'set', rule: { id: 'viaapi2', trigger: { type: 'follow' }, steps: [{ action: 'x.danger' }] } }); ok(a.code === 400 && a.body.ok === false, 'POST set refuses a bad rule with a plain reason')
+a = await call('POST', { op: 'remove', id: 'viaapi' }); ok(a.body.ok === true && !F.get('viaapi'), 'POST remove')
+a = await call('POST', { op: 'zzz' }); ok(a.code === 400, 'an unknown op is refused')
+on = false; a = await call('GET'); ok(a.code === 403, 'with the feature off the API says so'); on = true
+const notMine = F.route({ pathname: '/api/act' }, {}, {}, {}); ok(notMine === false, 'other paths are left to other routes')
+const rq2 = { method: 'POST', headers: {}, on() {} }; let denied = null
+F.route({ pathname: '/api/flow' }, { method: 'POST', headers: {}, on(ev, fn) { if (ev === 'data') setTimeout(() => fn('{"op":"cancel"}'), 0); if (ev === 'end') setTimeout(fn, 1) } }, { writeHead(c) { denied = c }, end() {} }, {}, { okOrigin: () => false, token: () => 'k' }); await new Promise(r => setTimeout(r, 20)); ok(denied === 403, 'a page that is not LiveLobbi, without the key, is refused')
+T.done && T.done()

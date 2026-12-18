@@ -32,6 +32,7 @@ import { makeCatchup } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
+import { makeFlow } from './flow.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeTestMode } from './testmode.mjs'
@@ -112,6 +113,11 @@ const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES
   isFounder: f => teamFor(f, v => v.founder === true), isBeta: f => teamFor(f, v => v.beta === true) })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
+// LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
+const FLOW_FILE = path.join(HOME, 'flow.json')
+const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
+  load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { fs.writeFileSync(FLOW_FILE, JSON.stringify(d)) } catch {} } })
+try { FLOW.restore() } catch {}
 let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are known
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
@@ -328,6 +334,7 @@ const server = http.createServer((req, res) => {
   if (MOMENTS.route(url, req, res, cors)) return
   if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
+  if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
   if (VOICE && VOICE.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')) })) return
@@ -408,7 +415,7 @@ const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
 const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
-const send = ev => { fan(ev); cloudSend(ev) }
+const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
 // Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
