@@ -92,6 +92,7 @@
       "lvsync.mjs",
       "testmode.mjs",
       "capture.mjs",
+      "layout.mjs",
       "testmode.html",
       "build-info.json"
     ],
