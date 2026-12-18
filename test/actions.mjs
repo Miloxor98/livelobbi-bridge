@@ -34,4 +34,23 @@ ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says whic
   if (!m) console.log('  skipped: comparing with the site\'s LLV2.MAIN (this site folder does not have it yet; it is on the control pages branch)')
   else { const theirs = {}; for (const x of m[1].matchAll(/(\w+): \['([^']+)', '([^']+)', '([^']+)'\]/g)) theirs[x[1]] = [x[2], x[3], x[4]]; ok(JSON.stringify(theirs) === JSON.stringify(MAIN), 'the Bridge\'s list and the site\'s LLV2.MAIN are the same') }
 }
+// O03: every way in reaches the same action with the same result, and a feature that is off is refused from every way in
+{
+  let c = 0, on = true; const tt = 50000
+  const B = makeActions({ send: () => {}, now: () => tt, can: f => f !== 'essentials' || on })
+  B.register('es.show', { name: 'Show', group: 'Essentials', cooldown: 0 }, () => { c++ })
+  B.register('arcade.start', { name: 'Start', group: 'Arcade', cooldown: 0 }, () => { c++ })
+  B.register('acct.delete', { name: 'Delete', sensitive: true, cooldown: 0 }, () => { c += 1000 })
+  const SRC = ['button', 'hotkey', 'deck', 'voice', 'typed', 'set', 'auto', 'test']
+  c = 0; const res = SRC.map(src => B.run('arcade.start', {}, { src }).ok)
+  ok(res.every(Boolean) && c === SRC.length, 'one action runs from all eight ways in (button, hotkey, deck, voice, typed, set, auto, test)')
+  ok(B.run('arcade.start', {}, { src: 'telepathy' }).why === 'unknown source' && c === SRC.length, 'an unknown way in is refused')
+  c = 0; const sens = SRC.map(src => B.run('acct.delete', {}, { src }).ok)
+  ok(JSON.stringify(sens) === JSON.stringify([true, false, false, false, false, false, false, true]) && c === 2000, 'a sensitive action runs only from a button and from the test harness')
+  on = false; c = 0
+  ok(SRC.every(src => B.run('es.show', {}, { src }).ok === false) && c === 0, 'a feature that is off refuses its actions from every way in')
+  ok(!B.list().some(a => a.id === 'es.show') && B.list().some(a => a.id === 'arcade.start'), 'and leaves them out of the list')
+  on = true; ok(B.run('es.show', {}, { src: 'deck' }).ok, 'the same action runs again when the feature comes back')
+  ok(B.history().filter(h => h.id === 'es.show' && !h.ok).length === 8, 'every refusal is in the history for troubleshooting')
+}
 T.done(); process.exit(T.fail ? 1 : 0)
