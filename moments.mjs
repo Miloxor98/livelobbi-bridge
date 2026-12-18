@@ -442,6 +442,8 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const why = w.mvp ? 'mvp' : 'big gift', m = mark(w.from, w.to, why, label, who)
     if (active()) Promise.resolve(clip(label, 0, why, { from: w.from, to: w.to }, who, w.parts)).then(it => marked(m, it)).catch(() => {})
   }
+  // a battle that ends makes one moment, even if the same end is delivered again (a reconnect or a LobbiView replay)
+  const seenB = new Set(), seenBattle = ev => { const id = String(ev.battleId || ''); if (!id) return false; if (seenB.has(id)) return true; seenB.add(id); if (seenB.size > 200) seenB.delete(seenB.values().next().value); return false }
   function onEvent(ev) {
     if (ev.type === 'liveReset') { if (W) { clearTimeout(W.t); closeWindow() } saveSes(); mvp = { id: '', c: 0 }; coins = {}; people = {}; sid = String(Date.now()); rsNow = String(ev.sid || ''); return }
     if (ev.test || ev.sim) return   // practice and simulated events never make moments
@@ -459,7 +461,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
       // keep it open until `post` seconds after this gift (never longer than `max` in all)
       W.to = Math.min(now + (C.post || 15) * 1000, W.from + (C.max || 300) * 1000)
       clearTimeout(W.t); W.t = setTimeout(closeWindow, Math.max(0, W.to - now) + segSec * 1000 + 500)
-    } else if (ev.type === 'battleEnd' && C.win && (ev.results || []).some(r => r.me && r.result === 'win')) setTimeout(() => { const now = Date.now(), m = mark(now - C.sec * 1000, now, 'battle win', 'Battle win', []); if (active()) Promise.resolve(clip('Battle win', C.sec, 'battle win')).then(it => marked(m, it)).catch(() => {}) }, 4000)
+    } else if (ev.type === 'battleEnd' && C.win && (ev.results || []).some(r => r.me && r.result === 'win') && !seenBattle(ev)) setTimeout(() => { const now = Date.now(), m = mark(now - C.sec * 1000, now, 'battle win', 'Battle win', []); if (active()) Promise.resolve(clip('Battle win', C.sec, 'battle win')).then(it => marked(m, it)).catch(() => {}) }, 4000)
   }
   // MVP highlights: the top supporters of a LIVE and every moment they are in; one supporter's moments as one video
   function mvps(live) {
