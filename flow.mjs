@@ -10,7 +10,12 @@
 //           temp: { ms: 60000, undo: [{ action: 'es.flash', args: { text: 'back' } }] } })
 //   F.handle({ id: 'evt-1', type: 'gift', user: 'ann', gift: 'Rose', coins: 1, count: 3, role: 'viewer' })
 //   F.fire('bigrose')            // by hand, a voice command or a hotkey, the same rule
-export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000 }
+// busy: what a rule does when something else is still going (a temporary activity, or a rule whose steps are still waiting):
+//   'interrupt' (the default, and what every older rule does): go ahead; a temporary one first ends the running one
+//   'wait'      join the wait list and start when everything before it has finished (gifts sent together take turns)
+//   'skip'      do nothing this time (written in the history)
+export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000, queue: 20, waitMs: 600000 }
+const BUSY = ['interrupt', 'wait', 'skip']
 const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'manual']
 const ROLES = ['any', 'follower', 'sub', 'mod']
 const num = (v, lo, hi, d = 0) => { v = +v; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d }
@@ -21,6 +26,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   const rules = new Map(), lastRun = new Map(), userRun = new Map(), seen = new Set(), seenOrder = [], hist = []
   const timers = new Set(), busy = new Map()          // busy: rule id -> run id while its steps are still going
   let temp = null                                      // { rule, runId, timer, undo }
+  const queue = []                                     // the wait list: { id, ev, key, manual, at }, oldest first
   let seq = 0
   const log = (rule, ok, why, extra) => { hist.unshift(Object.assign({ at: now(), rule, ok, why: why || '' }, extra || {})); hist.length = Math.min(hist.length, 80) }
 
@@ -46,7 +52,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
       trigger: { type: t.type, gift: str(t.gift, 60), word: str(t.word, 60).toLowerCase(), likes: num(t.likes, 0, 100000) },
       when: { minCoins: num(w.minCoins, 0, 10000000), minCount: num(w.minCount, 0, 100000), role: ROLES.includes(w.role) ? w.role : 'any', users: (Array.isArray(w.users) ? w.users : []).slice(0, 50).map(u => str(u, 40).toLowerCase().replace(/^@/, '')) },
       cooldown: num(r.cooldown, 0, LIMITS.cooldownSec), userCooldown: num(r.userCooldown, 0, LIMITS.cooldownSec),
-      overlap: r.overlap === true, steps
+      overlap: r.overlap === true, busy: BUSY.includes(r.busy) ? r.busy : 'interrupt', steps
     }
     if (t.type === 'gift' && !out.trigger.gift && !out.when.minCoins) out.when.minCoins = 1
     if (r.temp) out.temp = { ms: num(r.temp.ms, 1000, LIMITS.tempMs, 60000), undo: undoOf(r.temp.undo) }
@@ -56,7 +62,13 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     const c = clean(r); if (!rules.has(c.id) && rules.size >= LIMITS.rules) throw new Error('too many rules')
     rules.set(c.id, c); persist(); return c
   }
-  function remove(id) { if (temp && temp.rule === id) cancel(); const had = rules.delete(id); lastRun.delete(id); busy.delete(id); persist(); return had }
+  function remove(id) {
+    // off the wait list first, so ending its activity cannot start it again from there
+    for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === id) queue.splice(i, 1)
+    const had = rules.delete(id); lastRun.delete(id)
+    if (temp && temp.rule === id) cancel(); busy.delete(id)
+    persist(); drain(); return had
+  }
   const persist = () => { try { save({ v: 1, rules: [...rules.values()], active: temp ? { rule: temp.rule, undo: temp.undo } : null }) } catch {} }
   function restore() {
     let d = null; try { d = load() } catch {}
@@ -112,30 +124,43 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     if (!can()) return { ok: false, why: 'off' }
     return start(r, { type: 'manual', user: opts.user || '' }, opts.key || '', true)
   }
-  function start(r, ev, key, manual) {
+  // something is going: a temporary activity, or a rule with steps still waiting
+  const occupied = () => !!temp || busy.size > 0
+  // queued: this start comes off the wait list. Its cooldowns were checked (and counted) when it joined the list.
+  function start(r, ev, key, manual, queued) {
     const t = now(), user = str(ev.user, 40).toLowerCase().replace(/^@/, '')
     if (!r.on) { log(r.id, false, 'off'); return { ok: false, why: 'off' } }
-    if (r.cooldown && lastRun.has(r.id) && t - lastRun.get(r.id) < r.cooldown * 1000) { log(r.id, false, 'cooldown'); return { ok: false, why: 'cooldown' } }
-    if (r.userCooldown && user) { const k = r.id + '|' + user; if (userRun.has(k) && t - userRun.get(k) < r.userCooldown * 1000) { log(r.id, false, 'viewer cooldown', { user }); return { ok: false, why: 'viewer cooldown' } } }
+    if (!queued) {
+      if (r.cooldown && lastRun.has(r.id) && t - lastRun.get(r.id) < r.cooldown * 1000) { log(r.id, false, 'cooldown'); return { ok: false, why: 'cooldown' } }
+      if (r.userCooldown && user) { const k = r.id + '|' + user; if (userRun.has(k) && t - userRun.get(k) < r.userCooldown * 1000) { log(r.id, false, 'viewer cooldown', { user }); return { ok: false, why: 'viewer cooldown' } } }
+      if (r.busy === 'skip' && occupied()) { log(r.id, false, 'skipped: something else was running', { user }); return { ok: false, why: 'busy' } }
+      if (r.busy === 'wait' && (occupied() || queue.length)) {
+        if (queue.length >= LIMITS.queue) { log(r.id, false, 'skipped: the wait list is full', { user }); return { ok: false, why: 'wait list full' } }
+        queue.push({ id: r.id, ev, key, manual: !!manual, at: t }); lastRun.set(r.id, t); if (user) userRun.set(r.id + '|' + user, t)
+        log(r.id, true, 'waiting its turn (' + queue.length + ' in line)', { user }); return { ok: true, queued: true }
+      }
+    }
     if (busy.has(r.id) && !r.overlap) { log(r.id, false, 'still running'); return { ok: false, why: 'still running' } }
-    if (temp && r.temp) cancel('replaced')   // put back what the old one changed first
+    if (temp && r.temp) cancel('replaced', true)   // put back what the old one changed first
     lastRun.set(r.id, t); if (user) userRun.set(r.id + '|' + user, t)
     const runId = ++seq; busy.set(r.id, runId)
+    // the activity is written down before its first step runs, so a step that finishes at once never lets the wait list
+    // start the next one on top of it
+    if (r.temp) {
+      const tm = track(r.temp.ms, () => { if (temp && temp.runId === runId) cancel('time up') })   // not tagged: it must outlive its own cancel
+      temp = { rule: r.id, runId, timer: tm, undo: r.temp.undo }
+      persist()
+    }
     let at = 0, left = r.steps.length
     r.steps.forEach((s, i) => {
       at += s.delay
       const go = () => {
         const x = actions.run(s.action, s.args, { src: 'auto', key: key ? r.id + ':' + key + ':' + i : '' })
         log(r.id, x.ok, x.ok ? 'step ' + (i + 1) + ' ' + s.action : 'step ' + (i + 1) + ' ' + s.action + ': ' + x.why)
-        if (--left === 0 && busy.get(r.id) === runId) busy.delete(r.id)
+        if (--left === 0 && busy.get(r.id) === runId) { busy.delete(r.id); drain() }
       }
       if (at <= 0) go(); else track(at, go, runId)
     })
-    if (r.temp) {
-      const tm = track(r.temp.ms, () => { if (temp && temp.runId === runId) cancel('time up') })   // not tagged: it must outlive its own cancel
-      temp = { rule: r.id, runId, timer: tm, undo: r.temp.undo }
-      persist()
-    }
     log(r.id, true, 'started', { user })
     return { ok: true, runId }
   }
@@ -147,8 +172,18 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     return h
   }
 
-  // end the temporary activity now (or when its time is up): stop its waiting steps, then run its undo steps once
-  function cancel(why = 'cancelled') {
+  // the wait list: once nothing is going, start the oldest one (one that waited too long, or whose rule is gone, is dropped)
+  function drain() {
+    while (queue.length && !occupied()) {
+      const w = queue.shift(), r = rules.get(w.id)
+      if (!r || !r.on) { log(w.id, false, 'left the wait list: the flow was removed or switched off'); continue }
+      if (now() - w.at > LIMITS.waitMs) { log(w.id, false, 'left the wait list: waited too long'); continue }
+      start(r, w.ev, w.key, w.manual, true)
+    }
+  }
+  // end the temporary activity now (or when its time is up): stop its waiting steps, then run its undo steps once, and then
+  // let the wait list go on. replacing: a new activity is taking over, so the wait list waits behind that one.
+  function cancel(why = 'cancelled', replacing = false) {
     if (!temp) return false
     const t = temp; temp = null
     persist()
@@ -159,9 +194,10 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     let at = 0
     t.undo.forEach((s, i) => { at += s.delay; const go = () => { const x = actions.run(s.action, s.args, { src: 'auto' }); log(t.rule, x.ok, 'undo ' + (i + 1) + ' ' + s.action + (x.ok ? '' : ': ' + x.why)) }; if (at <= 0) go(); else track(at, go) })
     log(t.rule, true, 'temporary activity ended: ' + why)
+    if (!replacing) { if (at <= 0) drain(); else track(at, drain) }   // the next one starts once the layout is back
     return true
   }
-  function stopAll() { for (const h of timers) clear(h); timers.clear(); byRun.clear(); busy.clear(); temp = null }
+  function stopAll() { for (const h of timers) clear(h); timers.clear(); byRun.clear(); busy.clear(); temp = null; queue.length = 0 }
   // the Bridge's own events -> a flow event. user is the who() object: handle, name, mod, sub, fol (follow status, 1 or more)
   function tap(ev) {
     if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual') return null
@@ -170,7 +206,9 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, text: ev.text, role })
   }
   // GET /api/flow (rules, status, history), POST /api/flow {op: set|remove|fire|cancel, rule|id}
-  function route(url, req, res, cors, { okOrigin = () => true, token = () => '' } = {}) {
+  // ops: more POST ops from elsewhere (the catalog, flowcat.mjs), behind the same origin and key check. A handler gets the
+  // request body and returns the answer; an error it throws is answered with its code (400 when it has none).
+  function route(url, req, res, cors, { okOrigin = () => true, token = () => '', ops = {} } = {}) {
     const p = url.pathname; if (p !== '/api/flow') return false
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
     if (!can()) { json({ ok: false, why: 'off' }, 403); return true }
@@ -185,11 +223,13 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
         if (j.op === 'remove') return json({ ok: remove(String(j.id || '')) })
         if (j.op === 'fire') return json(fire(String(j.id || ''), { key: String(j.key || '').slice(0, 80) }))
         if (j.op === 'cancel') return json({ ok: cancel('cancelled') })
+        if (typeof j.op === 'string' && Object.prototype.hasOwnProperty.call(ops, j.op)) return json(ops[j.op](j))
         json({ ok: false, why: 'unknown op' }, 400)
-      } catch (e) { json({ ok: false, why: String(e && e.message || e).slice(0, 120) }, 400) }
+      } catch (e) { json({ ok: false, why: String(e && e.message || e).slice(0, 120) }, e && e.code >= 400 && e.code < 500 ? e.code : 400) }
     })
     return true
   }
-  const status = () => ({ rules: rules.size, running: [...busy.keys()], temp: temp ? temp.rule : null, waiting: timers.size })
-  return { set, remove, restore, handle, tap, route, fire, cancel, stopAll, status, list: () => [...rules.values()], history: () => hist.slice(), get: id => rules.get(id) }
+  const status = () => ({ rules: rules.size, running: [...busy.keys()], temp: temp ? temp.rule : null, waiting: timers.size, queued: queue.map(w => w.id) })
+  // check: the rule as it would be saved, or the reason it would be refused, without saving it (the editor's preview)
+  return { set, remove, restore, handle, tap, route, fire, cancel, stopAll, status, check: r => clean(r), list: () => [...rules.values()], history: () => hist.slice(), get: id => rules.get(id) }
 }

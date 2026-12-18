@@ -33,6 +33,7 @@ import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
 import { makeFlow } from './flow.mjs'
+import { makeCatalog } from './flowcat.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeTestMode } from './testmode.mjs'
@@ -119,6 +120,8 @@ const FLOW_FILE = path.join(HOME, 'flow.json')
 const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
   load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { fs.writeFileSync(FLOW_FILE, JSON.stringify(d)) } catch {} } })
 try { FLOW.restore() } catch {}
+// the LobbiFlow catalog (dev only, its own feature 'flow'): ready-made flows set up by answering a few questions
+const FLOWCAT = makeCatalog({ actions: ACT, flow: FLOW, can: () => FEAT.can('flow') })
 // Live capture (test Bridge only, ll up): the last two minutes of TikTok messages as shapes, saved on request into the
 // dev logs folder, to see why a real LIVE missed something. Never on in the real Bridge.
 const CAP = process.env.LL_STAGING ? makeCapture({ dir: path.join(os.homedir(), '.livelobbi-dev', 'logs', 'live-capture') }) : null
@@ -325,6 +328,7 @@ const server = http.createServer((req, res) => {
   { const p = url.pathname
     if ((p.startsWith('/api/moments') || p.startsWith('/mo/')) && !FEAT.can('moments')) return off()
     if ((p.startsWith('/api/voice') || p === '/voice-ear') && !FEAT.can('voice')) return off()
+    if (p === '/api/flow/catalog' && !FEAT.can('flow')) return off()
     // settings sync and lesson progress are asked for by every page: while locked they answer "nothing here" quietly
     // (nothing is read or stored), so pages behave exactly as they do with an older Bridge and log no errors
     if ((p.startsWith('/api/sync') || p.startsWith('/api/school')) && !FEAT.can(p.startsWith('/api/sync') ? 'sync' : 'school')) { res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); return res.end(req.method === 'GET' ? 'null' : '{"ok":false,"off":true}') }
@@ -351,7 +355,8 @@ const server = http.createServer((req, res) => {
   if (MOMENTS.route(url, req, res, cors)) return
   if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
-  if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
+  if (FLOWCAT.route(url, req, res, cors)) return
+  if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '', ops: FLOWCAT.ops })) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
   if (VOICE && VOICE.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')) })) return
