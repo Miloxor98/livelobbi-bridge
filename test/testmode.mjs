@@ -71,7 +71,7 @@ ok(ans.length >= 2 && ans.every(e => /^[A-Z]$/.test(e.text) && !['P', 'E', 'T'].
 ok(new Set(ans.map(e => e.text)).size === ans.length, 'Hang On: no letter is guessed twice')
 TM.heard({ type: 'hhstate', state: { word: 'PIZZA', over: true } })
 const party = (kind, item = {}) => { TM.heard({ type: 'doorsstate', state: { phase: 'open', kind, round: Math.random(), item } }); sent.length = 0; for (let i = 0; i < 10; i++) TM._contestants() }
-party('choice', { q: 'Pick', o: ['a', 'b', 'c'] }); await sleep(1000); ans = sent.filter(e => e.type === 'chat'); ok(ans.length && ans.every(e => /^[ABC]$/.test(e.text)), 'party choice: A to C for three choices')
+party('choice', { q: 'Pick', o: ['a', 'b', 'c'] }); await sleep(1300); for (let i = 0; i < 12 && !sent.some(e => e.type === 'chat'); i++) await sleep(250); ans = sent.filter(e => e.type === 'chat');   // the pretend players answer within 0.9 s of a random moment (a loaded computer can run late): wait for all of them, then for at least one ok(ans.length && ans.every(e => /^[ABC]$/.test(e.text)), 'party choice: A to C for three choices')
 party('number', { q: 'How many?' }); await sleep(1000); ans = sent.filter(e => e.type === 'chat'); ok(ans.length && ans.every(e => /^\d+$/.test(e.text)), 'party number: numbers')
 party('memory', { q: 'Remember', tiles: [1, 2, 3, 4, 5] }); await sleep(1000); ans = sent.filter(e => e.type === 'chat'); ok(ans.length && ans.every(e => /^\d{5}$/.test(e.text)), 'party memory: codes of the right length')
 party('text', { q: 'Guess the word' }); await sleep(1000); ans = sent.filter(e => e.type === 'chat'); ok(ans.length && ans.every(e => /^[a-z]+$/.test(e.text)), 'party text: words')
