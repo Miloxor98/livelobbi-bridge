@@ -20,6 +20,7 @@ export PATH="$(dirname "$NODE"):$PATH"
 
 # Start the staging DESKTOP APP (its own settings folder, never the real Bridge). Use  LL_APP=0  to get the browser page instead.
 [ "$LL_APP" = "0" ] || export LL_APP=1
+"$NODE" scripts/ll.mjs down >/dev/null 2>&1   # clears an older staging run, so the new start is never skipped
 if ! "$NODE" scripts/ll.mjs up; then
   echo
   echo "Staging did not start. If it says credentials are missing, run:  npm run ll -- setup"

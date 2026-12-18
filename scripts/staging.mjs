@@ -13,9 +13,9 @@ const site = process.env.LL_STAGING_SITE || 'http://localhost:8091'
 let cmd = process.execPath, args = [fileURLToPath(new URL('../core.mjs', import.meta.url))]
 if (process.env.LL_APP === '1') {
   const { createRequire } = await import('module'); const req = createRequire(import.meta.url)
-  try { cmd = req('electron'); args = [fileURLToPath(new URL('..', import.meta.url)), '--user-data-dir=' + path.join(data, 'app'), ...(process.env.LL_APP_ARGS ? process.env.LL_APP_ARGS.split(' ') : [])] } catch { console.error('The desktop app (electron) is not installed here. Run npm install in the Bridge folder, or start without LL_APP.'); process.exit(2) }
+  try { cmd = req('electron'); args = ['.', '--user-data-dir=' + path.join(data, 'app'), ...(process.env.LL_APP_ARGS ? process.env.LL_APP_ARGS.split(' ') : [])] } catch { console.error('The desktop app (electron) is not installed here. Run npm install in the Bridge folder, or start without LL_APP.'); process.exit(2) }
 }
-const p = spawn(cmd, args, { stdio: 'inherit', env: { ...process.env, LL_STAGING: '1', LL_SB_URL: url, LL_SB_KEY: key, LL_SITE: site, LL_DEV_ORIGIN: site.replace(/[.]/g, '\\.'), LL_DATA: data, LL_VERSION: (process.env.LL_VERSION || '3.4.0') + '-staging' } })
+const p = spawn(cmd, args, { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit', env: { ...process.env, LL_STAGING: '1', LL_SB_URL: url, LL_SB_KEY: key, LL_SITE: site, LL_DEV_ORIGIN: site.replace(/[.]/g, '\\.'), LL_DATA: data, LL_VERSION: (process.env.LL_VERSION || '3.4.0') + '-staging' } })
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => p.kill(sig))   // closing this closes the staging Bridge too (none is left running by accident)
 process.on('exit', () => { try { p.kill() } catch {} })
 p.on('exit', c => process.exit(c || 0))
