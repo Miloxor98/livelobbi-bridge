@@ -53,4 +53,23 @@ ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says whic
   on = true; ok(B.run('es.show', {}, { src: 'deck' }).ok, 'the same action runs again when the feature comes back')
   ok(B.history().filter(h => h.id === 'es.show' && !h.ok).length === 8, 'every refusal is in the history for troubleshooting')
 }
+// ACT-1: through the web route, a request carrying the Stream Deck key (not from a LiveLobbi page) is always a deck press
+{
+  let c = 0; const R = makeActions({ send: () => {}, now: () => 90000 })
+  R.register('acct.wipe', { name: 'Wipe', sensitive: true, cooldown: 0 }, () => { c++ })
+  R.register('es.flash', { name: 'Flash', cooldown: 0 }, () => {})
+  const call = (body, page) => new Promise(done => {
+    const h = {}; const req = { method: 'POST', headers: {}, on(ev, fn) { h[ev] = fn } }
+    const res = { writeHead(code) { this.code = code }, end(b) { done({ code: this.code, body: JSON.parse(b) }) } }
+    R.route({ pathname: '/api/act' }, req, res, {}, { okOrigin: () => page, token: () => 'KEY' })
+    h.data(JSON.stringify(body)); h.end()
+  })
+  const viaKey = []
+  for (const src of [undefined, 'button', 'test', 'deck', 'voice']) viaKey.push((await call({ id: 'acct.wipe', k: 'KEY', src }, false)).body.ok)
+  ok(viaKey.every(x => x === false) && c === 0, 'with the Stream Deck key, a sensitive action never runs, whatever source the request claims')
+  ok(R.history().slice(0, 5).every(h => h.src !== 'button' && h.src !== 'test'), 'and it is written down as a deck press, never a button or a test')
+  ok((await call({ id: 'es.flash', k: 'KEY' }, false)).body.ok, 'an ordinary action still runs from the deck')
+  ok((await call({ id: 'acct.wipe', k: 'WRONG' }, false)).code === 403, 'a wrong key is refused')
+  ok((await call({ id: 'acct.wipe' }, true)).body.ok && c === 1, 'a button pressed in a LiveLobbi page can still run it')
+}
 T.done(); process.exit(T.fail ? 1 : 0)

@@ -46,8 +46,12 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
     req.on('end', () => {
       let j = {}; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
       // LiveLobbi pages may run actions; anything else needs the Stream Deck key from Control Center
-      if (!okOrigin(req) && String(j.k || '') !== token()) return json({ ok: false, why: 'wrong key' }, 403)
-      const src = j.src === 'test' || j.src === 'voice' || j.src === 'deck' || j.src === 'hotkey' ? j.src : 'button'
+      const page = okOrigin(req)
+      if (!page && String(j.k || '') !== token()) return json({ ok: false, why: 'wrong key' }, 403)
+      // a request that came in with the Stream Deck key (not from a LiveLobbi page) is a deck press: it can never call itself
+      // a button or the test harness, so a sensitive action can never run from a link (ACT-1)
+      const src = !page ? (j.src === 'voice' || j.src === 'hotkey' ? j.src : 'deck')
+        : j.src === 'test' || j.src === 'voice' || j.src === 'deck' || j.src === 'hotkey' ? j.src : 'button'
       json(run(String(j.id || ''), j.args && typeof j.args === 'object' ? j.args : {}, { src, key: String(j.key || '').slice(0, 80) }))
     })
     return true
