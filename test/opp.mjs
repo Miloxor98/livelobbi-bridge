@@ -33,6 +33,11 @@ ok(!out.some(x => x.kind === 'gift'), 'a gift streak still running is not counte
 made[0].emit(Ev.GIFT, { user: { userId: '78', nickname: 'Gifter' }, giftId: 5655, repeatCount: 5, repeatEnd: true, giftDetails: { giftType: 1, giftName: 'Rose', diamondCount: 1 } })
 let g = out.filter(x => x.type === 'oppEv' && x.kind === 'gift')
 ok(g.length === 1 && g[0].count === 5 && g[0].coins === 5 && g[0].gift === 'Rose', 'the streak counts once, at its end, with its coins')
+// LV-G1: the connector's real shape (schema v3: gift.type, repeatEnd 0/1). A 10 Corn combo is one gift of 10, not ten
+for (let i = 1; i <= 10; i++) made[0].emit(Ev.GIFT, { user: { userId: '81', nickname: 'Corny' }, giftId: '9101', repeatCount: i, repeatEnd: i === 10 ? 1 : 0, gift: { type: 1, name: 'Corn', diamondCount: 1 }, common: { msgId: String(5000 + i) } })
+g = out.filter(x => x.type === 'oppEv' && x.kind === 'gift' && x.gift === 'Corn')
+ok(g.length === 1 && g[0].count === 10 && g[0].coins === 10, 'an opponent 10 Corn combo in the real message shape counts once, 10 coins (got ' + g.length + ')')
+out.splice(0, out.length, ...out.filter(x => !(x.kind === 'gift' && x.gift === 'Corn')))
 made[0].emit(Ev.GIFT, { user: { userId: '79', nickname: 'X' }, toUserId: '1', giftId: 1, repeatCount: 1, giftDetails: { giftType: 0, giftName: 'Galaxy', diamondCount: 1000 } })
 g = out.filter(x => x.type === 'oppEv' && x.kind === 'gift')
 ok(g.length === 1, 'a gift in their room meant for another host (the creator) is not counted as theirs')

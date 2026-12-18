@@ -9,6 +9,7 @@
 //   creator's own room; a gift meant for another host in the battle is not counted as this host's.
 import { viewersOf } from './tkmap.mjs'
 import { receiverId } from './giftTarget.mjs'
+import { makeGiftCombos } from './gifts.mjs'
 export const OPP_MAX = 3, OPP_WANT_MS = 90000, OPP_GRACE_MS = 120000
 export function makeOpp({ send, who, Conn, Ev, can = () => true, off = false, now = () => Date.now(), setT = setTimeout, clearT = clearTimeout }) {
   const rooms = new Map()   // userId -> { userId, handle, name, state, conn, gen, closeT }
@@ -33,14 +34,15 @@ export function makeOpp({ send, who, Conn, Ev, can = () => true, off = false, no
       c.on(Ev.CHAT, d => { if (!mine()) return; send({ type: 'oppChat', room: { userId: r.userId, handle: r.handle, name: r.name }, user: who(d.user ?? d), text: String(d.comment || d.content || '').slice(0, 300), mid: String(d.common?.msgId ?? d.msgId ?? '') }) })
       const room = () => ({ userId: r.userId, handle: r.handle, name: r.name })
       const ev = (kind, o) => send({ type: 'oppEv', kind, room: room(), at: now(), ...o })
+      // a combo (30 Corn) counts once, at its end or 3 seconds after its last step, as in the creator's own room (gifts.mjs)
+      const combos = makeGiftCombos({ send: ({ type, combo, ...o }) => { if (mine()) ev('gift', o) }, now, later: (fn, ms) => setT(fn, ms), clear: h => clearT(h) })
       if (Ev.MEMBER) c.on(Ev.MEMBER, d => { if (mine()) ev('join', { user: who(d.user ?? d) }) })
       if (Ev.GIFT) c.on(Ev.GIFT, d => {
         if (!mine()) return
-        const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1
-        if (streaking && !d.repeatEnd) return
+        const g = d.giftDetails ?? d.gift ?? {}
         const rid = receiverId(d); if (rid && rid !== String(r.userId)) return   // for another host in the battle
-        const count = Number(d.repeatCount ?? 1) || 1, each = Number(g.diamondCount ?? d.diamondCount ?? 0) || 0
-        ev('gift', { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: String(g.giftName ?? g.name ?? 'gift').slice(0, 40), coinsEach: each, count, coins: each * count, image: g.icon?.url?.[0] ?? '' })
+        const each = Number(g.diamondCount ?? d.diamondCount ?? 0) || 0
+        combos.take(d, { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: String(g.giftName ?? g.name ?? 'gift').slice(0, 40), coinsEach: each, image: g.icon?.url?.[0] ?? '' }, { taps: false })
       })
       if (Ev.ROOM_USER) c.on(Ev.ROOM_USER, d => { if (!mine()) return; const V = viewersOf(d, who); if (V.now) ev('viewers', { count: V.now, came: V.came, top: V.top, anon: V.anon }) })
       c.on(Ev.STREAM_END, () => { if (mine()) { r.state = 'ended'; status() } })

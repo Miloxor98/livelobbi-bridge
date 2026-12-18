@@ -57,6 +57,7 @@
       "relay.mjs",
       "tkmap.mjs",
       "likes.mjs",
+      "gifts.mjs",
       "media.mjs",
       "school.mjs",
       "moments.mjs",

@@ -32,4 +32,6 @@ export const subNotify = (u, o = {}) => mk(P.WebcastSubNotifyMessage, { user: u,
 export const rankText = (o = {}) => mk(P.WebcastRankTextMessage, o)
 export const roomUser = ({ total, totalUser, anonymous = 0, ranks = [] }) => mk(P.WebcastRoomUserSeqMessage, { total: String(total), totalUser: String(totalUser), anonymous: String(anonymous), ranks: ranks.map(r => mk(P.Contributor, { score: String(r.score), rank: String(r.rank), user: r.user })) })
 export const gift = (u, { name = 'Rose', coins = 1, repeat = 1, id = 5655 } = {}) => ({ user: u, giftId: id, repeatCount: repeat, repeatEnd: true, giftDetails: { giftName: name, diamondCount: coins, giftType: 1, id } })
+// a gift message exactly as the connector hands it over (schema v3: the gift is under gift, its combo flag is gift.type)
+export const giftMsg = (u, { name = 'Rose', coins = 1, repeat = 1, end = false, id = 5655, type = 1, groupId = '', msgId = '' } = {}) => mk(P.WebcastGiftMessage, { user: u, giftId: String(id), repeatCount: repeat, repeatEnd: end ? 1 : 0, groupId: String(groupId || ''), gift: mk(P.Gift, { id: String(id), name, diamondCount: coins, type }), common: mk(P.CommonMessageData, { msgId: String(msgId || Math.random().toString().slice(2, 12)) }) })
 export { P, mk }

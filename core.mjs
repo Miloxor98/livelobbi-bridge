@@ -2,6 +2,7 @@
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
 import { viewersOf } from './tkmap.mjs'
 import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
+import { makeGiftCombos } from './gifts.mjs'
 import http from 'http'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -426,6 +427,8 @@ function account(url, req, res, cors) {
 const wss = new WebSocketServer({ server })
 let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
+// gift combos, kept across reconnections so a replayed message is not counted twice (gifts.mjs)
+const COMBOS = makeGiftCombos({ send: ev => send(ev) })
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
 let testOn = false, ONAIR = null   // ONAIR: the game and layers on stream in the one source, as it last reported
 const CENSUS = {}, STARTED = Date.now()
@@ -773,7 +776,7 @@ function startLive() {
   const mine = id => !!meId && id === meId
   const tagMe = (id, a) => mine(id) ? { name: a.name || username, handle: username, me: true } : a
   on(WebcastEvent.GIFT, d => {
-    const g = d.giftDetails ?? d.gift ?? {}, streaking = (g.giftType ?? d.giftType) === 1, count = Number(d.repeatCount ?? 1), each = Number(g.diamondCount ?? d.diamondCount ?? 0)
+    const g = d.giftDetails ?? d.gift ?? {}, each = Number(g.diamondCount ?? d.diamondCount ?? 0)
     const opp = isOpponentGift(d, meId, anchorsSeen)
     if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
     // the gift's picture: TikTok puts it in different places on different gifts and versions; the room's gift list is the backup
@@ -781,9 +784,9 @@ function startLive() {
     const image = pic(g.giftImage) || pic(g.icon) || pic(g.image) || pic(g.previewImage) || (GIFTS.find(x => x.name.toLowerCase() === String(gname).toLowerCase()) || {}).img || ''
     const base = { user: who(d.user ?? d), giftId: Number(d.giftId ?? g.id ?? 0), gift: gname, coinsEach: each, image }
     // a gift given to the opponent in a battle is not ours: no animation, no coins, no goal progress
-    if (opp) { if (streaking && !d.repeatEnd) return; return send({ type: 'oppGift', ...base, count, coins: each * count }) }
-    if (streaking && !d.repeatEnd) return send({ type: 'giftTap', ...base, count })
-    send({ type: 'gift', ...base, count, coins: each * count })
+    // a combo (30 Corn) is one 'gift' of 30 at its end, with live 'giftTap' steps before it (gifts.mjs)
+    if (opp) return COMBOS.take(d, base, { type: 'oppGift', taps: false })
+    COMBOS.take(d, base)
   })
   // likes go through the ledger (likes.mjs): repeats dropped, the room total never steps back, every message counted
   on(WebcastEvent.LIKE, d => { const ev = LIKES.take(d, who); if (!ev) return; likeTotal = ev.total; send(ev) })
