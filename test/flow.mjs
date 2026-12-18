@@ -107,7 +107,8 @@ on = false; ok(F.handle(gift('o1')).off === true && F.fire('rose').why === 'off'
 const n = F.list().length; ok(saved && saved.rules.length === n, 'every change is saved')
 const G = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, load: () => saved }); const lr = G.restore(); ok(lr.loaded === n && lr.skipped === 0 && G.get('rose').trigger.gift === 'Rose', 'rules come back after a restart')
 saved.rules.push({ id: 'broken', trigger: { type: 'gift' }, steps: [{ action: 'gone.action' }] }); saved.rules.push(null)
-const H = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, load: () => saved }); const lr2 = H.restore(); ok(lr2.loaded === n && lr2.skipped === 2, 'a damaged or outdated rule is skipped, the others load')
+const H = makeFlow({ actions: A, now: () => t, later, clear, can: () => on, load: () => saved }); const lr2 = H.restore(); ok(lr2.loaded === n + 1 && lr2.skipped === 1, 'a damaged rule is skipped, the others load; one naming an action that is not there (yet) is kept (FLOW-R2)')
+H.handle({ id: 'brk1', type: 'gift', user: 'q', gift: 'Rose', coins: 5, count: 1 }); ok(H.history().some(h => h.rule === 'broken' && /unknown action/.test(h.why)), 'when it fires, the missing action is written down, nothing crashes'); advance(600000); take()
 ok(makeFlow({ actions: A, load: () => { throw new Error('disk') } }).restore().loaded === 0, 'an unreadable file starts empty, no crash')
 F.stopAll(); ok(F.status().waiting === 0 && q.length === 0, 'stopping everything clears every waiting step')
 // ---- the Bridge's events and the API ----
@@ -146,5 +147,32 @@ F.route({ pathname: '/api/flow' }, { method: 'POST', headers: {}, on(ev, fn) { i
   ok(M3.restore().interrupted === 0 && (advance(10000), take() === ''), 'a second restart does not undo again')
   M2.set({ id: 'wheelnight2', trigger: { type: 'chat', word: 'wn2' }, steps: [{ action: 'x.a' }], temp: { ms: 1000, undo: [{ action: 'x.undo', args: { v: 'w2' } }] } })
   M2.handle({ id: 'w2', type: 'chat', user: 'e', text: 'wn2' }); take(); advance(1000); ok(take() === 'undo:w2' && sv.active === null, 'an activity that ends normally leaves nothing to undo after a restart')
+}
+// FLOW-R2: at Bridge start the rules are read before every tool has registered its actions (Essentials, overlay FX, Moments
+// and voice come later). A saved rule using one of those must still come back, run once the action exists, and never be
+// written out of the file.
+{
+  let sv = null; const tlog = []
+  const A1 = makeActions({ send: () => {}, now: () => t })
+  A1.register('x.a', { name: 'a', cooldown: 0 }, () => {})
+  A1.register('x.late', { name: 'late', cooldown: 0 }, () => {})
+  A1.register('x.undo2', { name: 'undo2', cooldown: 0 }, () => {})
+  const M = makeFlow({ actions: A1, now: () => t, later, clear, can: () => on, save: d => { sv = JSON.parse(JSON.stringify(d)) }, load: () => sv })
+  M.set({ id: 'early', trigger: { type: 'follow' }, steps: [{ action: 'x.a' }] })
+  M.set({ id: 'needslate', trigger: { type: 'chat', word: 'late' }, steps: [{ action: 'x.late', args: { v: 1 } }], temp: { ms: 600000, undo: [{ action: 'x.undo2' }] } })
+  M.handle({ id: 'l1', type: 'chat', user: 'z', text: 'late' })
+  q.length = 0
+  // restart: a new action registry where x.late and x.undo2 only appear after the rules were read
+  const A2 = makeActions({ send: () => {}, now: () => t })
+  A2.register('x.a', { name: 'a', cooldown: 0 }, () => {})
+  const M2 = makeFlow({ actions: A2, now: () => t, later, clear, can: () => on, save: d => { sv = JSON.parse(JSON.stringify(d)) }, load: () => sv })
+  const r = M2.restore()
+  A2.register('x.late', { name: 'late', cooldown: 0 }, a => { tlog.push('late') })
+  A2.register('x.undo2', { name: 'undo2', cooldown: 0 }, () => { tlog.push('undo2') })
+  ok(r.loaded === 2 && r.skipped === 0 && M2.get('needslate'), 'a rule using an action registered later in start-up still comes back (FLOW-R2)', r)
+  advance(3000); ok(tlog.includes('undo2'), 'an interrupted activity whose undo action registers later is still put back')
+  M2.set({ id: 'another', trigger: { type: 'share' }, steps: [{ action: 'x.a' }] })
+  ok(sv.rules.some(x => x.id === 'needslate'), 'saving another rule does not write it out of the file')
+  M2.handle({ id: 'l2', type: 'chat', user: 'z', text: 'late' }); ok(tlog.includes('late'), 'and it runs')
 }
 T.done && T.done()

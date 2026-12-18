@@ -25,7 +25,10 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   const log = (rule, ok, why, extra) => { hist.unshift(Object.assign({ at: now(), rule, ok, why: why || '' }, extra || {})); hist.length = Math.min(hist.length, 80) }
 
   // ---- rules: checked and cleaned when saved, so a bad rule never reaches the runner ----
-  function clean(r) {
+  // stored: a rule read back from the file at start-up. Its actions may not be registered yet (tools register theirs later
+  // in start-up), so only its shape is checked; an action that never appears is reported when the rule runs, and a
+  // sensitive one is still refused then (actions only run sensitive ones from a button) (FLOW-R2)
+  function clean(r, stored = false) {
     if (!r || typeof r !== 'object') throw new Error('a rule is an object')
     const id = str(r.id).toLowerCase(); if (!/^[a-z][a-z0-9-]{0,39}$/.test(id)) throw new Error('bad rule id')
     const t = r.trigger || {}; if (!TRIGGERS.includes(t.type)) throw new Error('unknown trigger')
@@ -34,7 +37,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     if (!steps.length) throw new Error('a rule needs at least one step')
     if (steps.length > LIMITS.steps) throw new Error('too many steps')
     const undoOf = list => (Array.isArray(list) ? list : []).slice(0, LIMITS.steps).map(s => ({ action: str(s && s.action, 60), args: s && typeof s.args === 'object' && s.args ? s.args : {}, delay: num(s && s.delay, 0, LIMITS.delayMs) }))
-    for (const s of steps.concat(r.temp ? undoOf(r.temp.undo) : [])) {
+    if (!stored) for (const s of steps.concat(r.temp ? undoOf(r.temp.undo) : [])) {
       if (!actions.has(s.action)) throw new Error('unknown action ' + s.action)
       const meta = actions.list().find(a => a.id === s.action); if (meta && meta.sensitive) throw new Error(s.action + ' can only be run from a button')
     }
@@ -58,13 +61,12 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   function restore() {
     let d = null; try { d = load() } catch {}
     rules.clear(); let bad = 0
-    for (const r of (d && Array.isArray(d.rules) ? d.rules : [])) { try { rules.set(clean(r).id, clean(r)) } catch { bad++ } }
+    for (const r of (d && Array.isArray(d.rules) ? d.rules : [])) { try { const c = clean(r, true); rules.set(c.id, c) } catch { bad++ } }
     // a temporary activity that was running when the Bridge stopped: nothing ran its undo steps, so put things back now
     // (a few seconds after start, once every action is registered), and say so in the history
     let interrupted = 0
     if (d && d.active && Array.isArray(d.active.undo) && d.active.rule) {
       const steps = d.active.undo.slice(0, LIMITS.steps).map(s => ({ action: str(s && s.action, 60), args: s && typeof s.args === 'object' && s.args ? s.args : {}, delay: num(s && s.delay, 0, LIMITS.delayMs) }))
-        .filter(s => actions.has(s.action) && !(actions.list().find(a => a.id === s.action) || {}).sensitive)
       interrupted = steps.length ? 1 : 0
       let at = 3000
       steps.forEach((s, i) => { at += s.delay; track(at, () => { const x = actions.run(s.action, s.args, { src: 'auto' }); log(d.active.rule, x.ok, 'undo after restart ' + (i + 1) + ' ' + s.action + (x.ok ? '' : ': ' + x.why)) }) })
