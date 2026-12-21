@@ -40,6 +40,7 @@ import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeLayout } from './layout.mjs'
 import { makeSetup } from './setup.mjs'
+import { makeBattleTools } from './battletools.mjs'
 import { makeTestMode } from './testmode.mjs'
 import { makeCapture, PAGE as CAPTURE_PAGE } from './capture.mjs'
 const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
@@ -75,7 +76,7 @@ const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(imp
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
-const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { try { if (typeof BT !== 'undefined') setImmediate(() => BT.arrived(ev.k)) } catch {} if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
 // Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps
 // a copy of each in the settings store (restore points, the settings file, your other computers) and hands changes back
 // to their owners through this Bridge's own requests, so each owner's checks apply. Only while settings sync is open.
@@ -922,6 +923,7 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 // ---------- test mode: pretend viewers, contestants, recognition and battles (testmode.mjs) ----------
 const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
 // Guided Setup (setup.mjs): changes each system through its own owner, and keeps restore points for Undo
+const BT = makeBattleTools({ HOME, sync: SYNC, who: () => username })
 SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
   // each owner answers at the moment it is used, from its own feature check (a getter, so a feature turned off later is seen)
   get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
@@ -929,6 +931,7 @@ SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
   get layout() { return FEAT.can('layouts') ? { get: () => LAYOUT.get(), set: p => LAYOUT.set(p) } : null },
   get moments() { return FEAT.can('moments') ? { get: () => MOMENTS.clipCfg(), set: p => MOMENTS.clipSet(p) } : null },
   get sets() { return { save: j => LIVE.sets.save(j, { keep: true }), del: id => LIVE.sets.del(id), fp: id => { const s = LIVE.sets.get(id); return s ? JSON.stringify(s) : undefined } } },
+  get battle() { return FEAT.can('setup') ? BT : null },
   test: { config: () => TM.config(), configure: j => TM.configure(j), on: () => TM.on(), set: (on, level) => TM.set(on, level), live: () => state === 'live' },
   send: ev => send(ev) } })
 let testLevel = TM.level()

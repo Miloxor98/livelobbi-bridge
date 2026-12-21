@@ -7,6 +7,7 @@
 //   Layouts (safe zones)   LAYOUT.get / LAYOUT.set({ mode })              (layout.mjs; the zones themselves are marked by the creator)
 //   Layout sets            LIVE.sets.save / LIVE.sets.del                 (live.mjs: favorites, what goes on stream)
 //   Test Mode              TM.config / TM.configure / TM.set              (testmode.mjs: the simulated LIVE demo)
+//   Battle Tools           BT.set / BT.restore                            (battletools.mjs: MVP celebration, punishment wheel, battle end, snipe alert)
 //   Moments (recording)    through the 'A big gift saves a Moment' flow; the preference itself is kept in prefs.record
 //   Safe-zone guide        prefs.guide + the 'llguide' message every tool already follows (site assets/layoutguide.js);
 //                          the Control Center's editor (assets/cc-guide.js) adopts a newer guide from here
@@ -25,6 +26,7 @@
 import fs from 'fs'
 import path from 'path'
 import { writeAtomic } from './safefile.mjs'
+import { cleanPatch } from './battletools.mjs'
 
 // ---------- the questions ----------
 // show(a): asked only when the answer can change the plan. opts: [value, label, hint]. The look (theme), the screen
@@ -70,6 +72,13 @@ export function cleanAnswers(raw) {
   a.custom = {}
   if (r.custom && typeof r.custom === 'object') for (const id of Object.keys(r.custom).slice(0, 40)) if (/^[a-z0-9.-]{3,40}$/.test(id) && r.custom[id] && typeof r.custom[id] === 'object') {
     const o = {}; for (const k of Object.keys(r.custom[id]).slice(0, 12)) { const v = prim(r.custom[id][k]); if (/^[a-zA-Z]{1,20}$/.test(k) && v !== undefined) o[k] = v } a.custom[id] = o }
+  // Battle Tools: only when the creator chose something; absent means their Battle Tools stay as they are
+  if (r.battle && typeof r.battle === 'object') { const b = {}, B = r.battle
+    if (['off', 'win', 'winDraw', 'every'].includes(B.mvp)) b.mvp = B.mvp
+    if (['off', 'lose', 'win', 'every'].includes(B.wheel)) b.wheel = B.wheel
+    if (B.snipe === true || B.snipe === false) b.snipe = B.snipe
+    if (Array.isArray(B.punish)) { const P = cleanPatch({ punish: B.punish }).punish; if (P) b.punish = P }
+    if (Object.keys(b).length) a.battle = b }
   a.off = [...new Set((Array.isArray(r.off) ? r.off : []).filter(x => typeof x === 'string' && /^[a-z0-9.!-]{3,50}$/.test(x)))].slice(0, 60)
   return a
 }
@@ -92,7 +101,7 @@ export const presentFor = mode => PRESENT[mode === 'immersive' ? 'automated' : m
 // ---------- the three profiles: what each brings ----------
 // the Control Center's own game ids (its LobbiPlay Favorites shows only audience games)
 const GAMES = { battle: ['wheel', 'tug', 'trivia'], gamenight: ['trivia', 'hangon', 'wordrace', 'scramble', 'feud'], social: ['wheel', 'hottakes', 'draw', 'nameit'] }
-export const AREAS = ['screen', 'theme', 'layout', 'games', 'sets', 'flows', 'voice', 'lobbiview', 'recording', 'demo']
+export const AREAS = ['screen', 'theme', 'layout', 'games', 'battle', 'sets', 'flows', 'voice', 'lobbiview', 'recording', 'demo']
 export function makePlan(raw) {
   const a = cleanAnswers(raw), items = []
   const add = (area, id, title, detail, op, args, more) => { if (!items.some(i => i.id === id)) items.push(Object.assign({ id, area, title, detail, op, args, on: !a.off.includes(id) }, more || {})) }
@@ -109,6 +118,10 @@ export function makePlan(raw) {
   const fav = [...new Set([].concat(battle ? GAMES.battle : [], gn ? GAMES.gamenight : [], social ? GAMES.social : []))]
   add('theme', 'theme', 'Theme on every tool', 'Every game and tool on your stream switches to this theme' + (a.shade === 'light' ? ', Light look' : '') + '. You can still switch any single game. A Premium theme shows once the account has Premium.', 'theme', { theme: a.theme, shade: a.shade })
   add('games', 'favorites', 'Favorites', 'Suggested in the Control Center: ' + fav.slice(0, 6).join(', ') + '.', 'prefs', { favorites: fav.slice(0, 8), recommended: fav.slice(0, 4) })
+  // Battle Tools: what happens when a battle ends (MVP celebration, punishment wheel), only what the creator chose
+  if (a.battle && a.battle.mvp !== undefined) add('battle', 'battle.mvp', 'Battle MVP celebration: ' + { off: 'off', win: 'when you win', winDraw: 'when you win or draw', every: 'after every battle' }[a.battle.mvp], 'Your top supporter gets a celebration when the battle ends.', 'battle', { patch: a.battle.mvp === 'off' ? { mvpAlert: false } : { mvpAlert: true, mvpOn: a.battle.mvp } })
+  if (a.battle && (a.battle.wheel !== undefined || a.battle.punish)) add('battle', 'battle.wheel', 'Punishment wheel: ' + { off: 'off', lose: 'when you lose', win: 'when you win (the other side gets one)', every: 'after every battle' }[a.battle.wheel || 'lose'], 'The wheel spins by itself when a battle ends' + (a.battle.punish ? ', with your list of punishments.' : ', with the punishments you already have.'), 'battle', { patch: Object.assign(a.battle.wheel === 'off' ? { wheel: false } : a.battle.wheel ? { wheel: true, wheelOn: a.battle.wheel } : {}, a.battle.punish ? { punish: a.battle.punish } : {}) })
+  if (a.battle && a.battle.snipe !== undefined) add('battle', 'battle.snipe', 'Snipe alert: ' + (a.battle.snipe ? 'on' : 'off'), 'Warns you when someone takes the lead in the last seconds.', 'battle', { patch: { snipeAlert: a.battle.snipe } })
   // the screen to start with: one layout set per kind (the Control Center's "Layout sets", switched with a hotkey or chat)
   if (battle) add('sets', 'set.battle', 'Layout set: Battle', 'Battle Scoreboard on stream with Battle Tools (MVP, punishment wheel) as a layer.', 'set', { name: 'Battle', onAir: 'scoreboard', extra: ['battle'].concat(alerts ? ['essentials'] : []) })
   if (gn) add('sets', 'set.games', 'Layout set: Game Night', 'Game Night on stream' + (alerts ? ' with alerts as a layer.' : '.'), 'set', { name: 'Game Night', onAir: 'gamenight', extra: alerts ? ['essentials'] : [] })
@@ -154,7 +167,7 @@ export function makePlan(raw) {
 const OWNED = ['flow', 'voice', 'set']   // things setup adds (the ledger); every other op changes a value and remembers the old one
 const DEPKEY = { flow: 'flow', voice: 'voice', set: 'sets' }
 // which saved answers each section owns (a section's Save never rewrites the answers of another section)
-const AREA_KEYS = { screen: ['zones', 'guide'], theme: ['theme', 'shade'], layout: ['mode'], games: ['kinds', 'battles', 'style'], sets: ['kinds', 'battles', 'style'], flows: ['kinds', 'battles', 'style', 'auto', 'extras'], voice: ['extras'], lobbiview: ['lobbiview'], recording: ['record'], demo: [] }
+const AREA_KEYS = { screen: ['zones', 'guide'], theme: ['theme', 'shade'], layout: ['mode'], games: ['kinds', 'battles', 'style'], battle: ['battle'], sets: ['kinds', 'battles', 'style'], flows: ['kinds', 'battles', 'style', 'auto', 'extras'], voice: ['extras'], lobbiview: ['lobbiview'], recording: ['record'], demo: [] }
 const LEASE_MS = 20000   // Practice LIVE: a page that has not checked in for this long has gone, so Test mode goes off
 const msg = e => String(e && e.message || e).slice(0, 120)
 export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () => true, watch = true }) {
@@ -204,6 +217,8 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     if (it.op === 'moments') { const M = dep('moments'); if (!M) throw new Error('Moments is not on for this account yet, so clip settings were left as they are'); const was = copy(M.get()), rec = copy(D.prefs.record) ?? null
       return { u: { op: 'moments', was, rec, wrote: copy(A.clip) }, run: () => { M.set(A.clip); D.prefs.record = A.record } } }
     if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; return { u: { op: 'guide', was }, run: () => { D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide) } } }
+    if (it.op === 'battle') { const B = dep('battle'); if (!B) throw new Error('Battle Tools settings are not available'); const box = {}
+      return { u: box, run: () => { const r = B.set(A.patch); if (!r || r.ok === false) throw new Error(r && r.error || 'could not save'); Object.assign(box, { op: 'battle', wrote: r.wrote, kept: r.kept || [], pending: !!r.pending }) } } }
     if (it.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available'); const was = copy(T.config()); return { u: { op: 'test', cfg: was, wrote: A.level }, run: () => T.configure({ ...was, level: A.level }) } }
     throw new Error('unknown step')
   }
@@ -220,6 +235,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     if (u.op === 'moments') { const M = dep('moments'); if (!M) throw new Error('Moments is not on for this account'); const cur = M.get() || {}, back = {}
       for (const k of Object.keys(u.wrote || {})) { if (cur[k] !== u.wrote[k]) kept.push({ id: 'moments.' + k, why: 'You changed the Moments ' + k + ' setting after setup, so it stays as you set it.' }); else back[k] = u.was[k] }
       if (Object.keys(back).length) M.set(back); if (u.rec === null) delete D.prefs.record; else D.prefs.record = u.rec; return }
+    if (u.op === 'battle') { const B = dep('battle'); if (!B) throw new Error('Battle Tools settings are not available'); const r = B.restore(u.wrote || {}); if (!r || r.ok === false) throw new Error(r && r.error || 'could not put back'); for (const k of r.kept || []) kept.push({ id: 'battle.' + k.field, why: k.why }); return }
     if (u.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available')
       if (u.wrote !== undefined && (T.config() || {}).level !== u.wrote) kept.push({ id: 'test', why: 'You changed the Test mode level after setup, so it stays as you set it.' }); else T.configure(u.cfg); return }
   }
@@ -252,7 +268,8 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     // status[item id] = { ok, why?, at }: what really happened the last time that item was applied (the review shows this,
     // so nothing is called ready because a preference was saved)
     state: () => ({ answers: D.answers, prefs: D.prefs, status: D.status, owned: Object.keys(D.owned), calibrated: ctx().calibrated, interrupted: interrupted(), practice: !!PR,
-      available: { flow: !!dep('flow'), voice: !!dep('voice'), sets: !!dep('sets'), layout: !!dep('layout'), test: !!dep('test'), moments: !!dep('moments') },
+      battle: (() => { try { const B = dep('battle'); return B ? B.get() : null } catch { return null } })(),
+      available: { flow: !!dep('flow'), voice: !!dep('voice'), sets: !!dep('sets'), layout: !!dep('layout'), test: !!dep('test'), battle: !!dep('battle'), moments: !!dep('moments') },
       points: D.points.map(p => ({ id: p.id, at: p.at, areas: p.areas || null, done: p.done.length, skipped: p.skipped.length, undone: !!p.undone, pending: !!p.pending })), questions: QUESTIONS.map(({ show, ...q }) => q), lobbiview: LV_TEMPLATES, areas: AREAS }),
     // a stream source that opens later gets the theme setup chose, marked with when it was chosen, so it never replaces a theme picked after that
     themeReplay: () => D.prefs.theme && D.prefs.themeAt ? { type: 'livesrc', cmd: 'theme', theme: D.prefs.theme, look: D.prefs.shade === 'light' ? 'light' : 'dark', setupAt: D.prefs.themeAt } : null,
@@ -302,7 +319,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
           D.owned[it.id] = { item: { id: it.id, area: it.area, op: it.op, args: copy(it.args) }, inv }
         } else {
           const st = valueStep(it)
-          if (st) { pt.values.push(st.u); jr(); try { await st.run() } catch (e) { pt.values.pop(); jr(); throw e } }
+          if (st) { pt.values.push(st.u); jr(); try { await st.run() } catch (e) { pt.values.pop(); jr(); throw e }; if (st.u.op === 'battle') for (const k of st.u.kept || []) kept.push({ id: it.id, why: 'Battle Tools ' + k.field + ': ' + k.why }) }
         }
         pt.done.push(it.id); mark(it.id, true); jr()
       } catch (e) { skip(it.id, msg(e)); jr() }
