@@ -71,6 +71,7 @@
       "winsafe.cjs",
       "safefile.mjs",
       "setup.mjs",
+      "battletools.mjs",
       "actions.mjs",
       "fx.mjs",
       "songs.mjs",
