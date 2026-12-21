@@ -141,102 +141,200 @@ export function makePlan(raw) {
 }
 
 // ---------- apply, the ledger, restore points, undo ----------
-// deps: { flow: { fromTemplate(template, answers) -> { id }, remove(id) }, voice: { add(cmd) -> { id }, del(id) } | null,
-//         layout: { get(), set(p) } | null, sets: { save(j) -> { id }, del(id) } | null, test: { config(), configure(j) } | null,
-//         send(ev) }. Any missing system: its items are skipped and reported, never faked.
+// deps: { flow: { fromTemplate(template, answers) -> { id }, remove(id), fp?(id) }, voice: { add(cmd) -> { id }, del(id), fp?(id) } | null,
+//         layout: { get(), set(p) } | null, sets: { save(j) -> { id }, del(id), fp?(id) } | null,
+//         test: { config(), configure(j), on?(), set?(on, level), live?() }, send(ev) }.
+// Each dep is looked at when it is used (a getter may answer null while its feature is off), never once at start.
+// Any missing system: its items are skipped and reported, never faked.
+//   fp(id) is a fingerprint of what the owner holds for that id. Setup stores it when it adds something. At Undo (or when setup
+//   replaces it) a different fingerprint means the creator edited it afterwards: it is kept, not deleted.
 const OWNED = ['flow', 'voice', 'set']   // things setup adds (the ledger); every other op changes a value and remembers the old one
-export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () => true }) {
+const DEPKEY = { flow: 'flow', voice: 'voice', set: 'sets' }
+// which saved answers each section owns (a section's Save never rewrites the answers of another section)
+const AREA_KEYS = { screen: ['zones', 'guide'], theme: ['theme', 'shade'], layout: ['mode'], games: ['kinds', 'battles', 'style'], sets: ['kinds', 'battles', 'style'], flows: ['kinds', 'battles', 'style', 'auto', 'extras'], voice: ['extras'], lobbiview: ['lobbiview'], recording: ['record'], demo: [] }
+const LEASE_MS = 20000   // Practice LIVE: a page that has not checked in for this long has gone, so Test mode goes off
+const msg = e => String(e && e.message || e).slice(0, 120)
+export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () => true, watch = true }) {
   const FILE = path.join(HOME, 'setup.json'), KEEP = 5
   let D = (() => { try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); return j && typeof j === 'object' ? j : null } catch { return null } })() || {}
-  D = Object.assign({ v: 2, answers: null, prefs: {}, points: [], owned: {}, status: {} }, D); if (!D.owned) D.owned = {}; if (!D.status) D.status = {}
-  const save = () => { try { writeAtomic(FILE, JSON.stringify(D)) } catch {} }
+  D = Object.assign({ v: 2, answers: null, prefs: {}, points: [], owned: {}, status: {} }, D); if (!D.owned) D.owned = {}; if (!D.status) D.status = {}; if (!Array.isArray(D.points)) D.points = []
+  const persist = () => { writeAtomic(FILE, JSON.stringify(D)) }   // throws when the disk refuses: nothing is ever saved silently
+  let lost = false   // a later save failed while changes were already being made: the result says so
+  const jr = () => { try { persist(); return true } catch { lost = true; return false } }
   const copy = o => o === undefined ? undefined : JSON.parse(JSON.stringify(o))
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const dep = k => { try { return deps[k] || null } catch { return null } }
   const guideOut = g => { try { deps.send && deps.send({ type: 'llguide', rects: g.rects || [], regions: g.regions || {}, at: g.at || now(), sim: true }) } catch {} }
   const themeOut = t => { try { deps.send && deps.send({ type: 'livesrc', cmd: 'theme', theme: t.theme, look: t.shade === 'light' ? 'light' : 'dark' }) } catch {} }
-  // an owned thing: add it through its owner, get the inverse back
+  // one operation at a time: apply, Undo and recovery queue behind each other
+  let chain = Promise.resolve(), busy = false
+  const lock = fn => { const run = chain.then(async () => { busy = true; try { return await fn() } finally { busy = false } }); chain = run.catch(() => {}); return run }
+  const fpOf = inv => { const o = dep(DEPKEY[inv.op]); try { return o && o.fp ? o.fp(inv.id) : undefined } catch { return undefined } }
+  // an owned thing: add it through its owner, get the inverse back (with its fingerprint)
   async function addOwned(it) {
-    const A = it.args
-    if (it.op === 'set') { if (!deps.sets) throw new Error('Layout sets are not available'); const r = await deps.sets.save(A); if (!r || r.ok === false) throw new Error(r && r.error || 'not saved'); return { op: 'set', id: r.id } }
-    if (it.op === 'flow') { if (!deps.flow) throw new Error('LobbiFlow is not on for this account'); const r = await deps.flow.fromTemplate(A.template, A.answers); return { op: 'flow', id: r.id } }
-    if (it.op === 'voice') { if (!deps.voice) throw new Error('LobbiVoice is not on for this account'); const r = await deps.voice.add({ name: A.name, phrases: [A.phrase], action: A.action }); if (!r || r.error) throw new Error(r && r.error || 'not added'); return { op: 'voice', id: r.id } }
-    throw new Error('unknown step')
+    const A = it.args; let inv
+    if (it.op === 'set') { const o = dep('sets'); if (!o) throw new Error('Layout sets are not available'); const r = await o.save(A); if (!r || r.ok === false) throw new Error(r && r.error || 'not saved'); inv = { op: 'set', id: r.id } }
+    else if (it.op === 'flow') { const o = dep('flow'); if (!o) throw new Error('LobbiFlow is not on for this account'); const r = await o.fromTemplate(A.template, A.answers); inv = { op: 'flow', id: r.id } }
+    else if (it.op === 'voice') { const o = dep('voice'); if (!o) throw new Error('LobbiVoice is not on for this account'); const r = await o.add({ name: A.name, phrases: [A.phrase], action: A.action }); if (!r || r.error) throw new Error(r && r.error || 'not added'); inv = { op: 'voice', id: r.id } }
+    else throw new Error('unknown step')
+    const fp = fpOf(inv); if (fp !== undefined) inv.fp = fp
+    return inv
   }
+  // 'removed' | 'gone' (the creator already deleted it) | 'edited' (the creator changed it since: left alone). Throws when the owner refuses.
   async function dropOwned(inv) {
-    if (inv.op === 'set' && deps.sets) await deps.sets.del(inv.id)
-    else if (inv.op === 'flow' && deps.flow) await deps.flow.remove(inv.id)
-    else if (inv.op === 'voice' && deps.voice) await deps.voice.del(inv.id)
+    const o = dep(DEPKEY[inv.op]); if (!o) throw new Error('its owner is not available right now')
+    if (inv.fp !== undefined) { const cur = fpOf(inv); if (cur === undefined) return 'gone'; if (cur !== inv.fp) return 'edited' }
+    if (inv.op === 'flow') await o.remove(inv.id); else await o.del(inv.id)
+    return 'removed'
   }
-  // a value: set it through its owner, return what it was
-  async function setValue(it) {
+  // a value: work out what it was and what setup writes (journalled before the change), then run it through its owner
+  function valueStep(it) {
     const A = it.args
     if (it.op === 'note') return null
-    if (it.op === 'prefs') { const was = {}; for (const k of Object.keys(A)) was[k] = copy(D.prefs[k]) ?? null; Object.assign(D.prefs, copy(A)); return { op: 'prefs', was } }
+    if (it.op === 'prefs') { const was = {}; for (const k of Object.keys(A)) was[k] = copy(D.prefs[k]) ?? null; return { u: { op: 'prefs', was }, run: () => { Object.assign(D.prefs, copy(A)) } } }
     // the theme of every tool: the one LiveLobbi source applies it (the same message the Control Center's theme picker sends).
     // The source does not report its theme, so Undo can only go back to a theme setup itself set before.
-    if (it.op === 'theme') { const was = D.prefs.theme ? { theme: D.prefs.theme, shade: D.prefs.shade || 'dark' } : null; D.prefs.theme = A.theme; D.prefs.shade = A.shade; themeOut(A); return { op: 'theme', was } }
-    if (it.op === 'layout') { const L = deps.layout && deps.layout.get(); if (!L) throw new Error('Layouts are not on for this account'); deps.layout.set({ mode: A.mode }); return { op: 'layout', mode: L.mode } }
-    if (it.op === 'zones') { const L = deps.layout && deps.layout.get(); if (!L) throw new Error('Layouts are not on for this account'); const was = {}; for (const k of Object.keys(A.profiles)) was[k] = copy(L.profiles[k]); deps.layout.set({ profiles: A.profiles }); return { op: 'zones', profiles: was } }
-    if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide); return { op: 'guide', was } }
-    if (it.op === 'test') { if (!deps.test) throw new Error('Test mode is not available'); const was = copy(deps.test.config()); deps.test.configure({ ...was, level: A.level }); return { op: 'test', cfg: was } }
+    if (it.op === 'theme') { const was = D.prefs.theme ? { theme: D.prefs.theme, shade: D.prefs.shade || 'dark' } : null; return { u: { op: 'theme', was }, run: () => { D.prefs.theme = A.theme; D.prefs.shade = A.shade; themeOut(A) } } }
+    if (it.op === 'layout') { const L = dep('layout') && dep('layout').get(); if (!L) throw new Error('Layouts are not on for this account'); return { u: { op: 'layout', mode: L.mode, wrote: A.mode }, run: () => dep('layout').set({ mode: A.mode }) } }
+    if (it.op === 'zones') { const L = dep('layout') && dep('layout').get(); if (!L) throw new Error('Layouts are not on for this account'); const was = {}; for (const k of Object.keys(A.profiles)) was[k] = copy(L.profiles[k]) ?? null
+      return { u: { op: 'zones', profiles: was, wrote: copy(A.profiles) }, run: () => dep('layout').set({ profiles: A.profiles }) } }
+    if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; return { u: { op: 'guide', was }, run: () => { D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide) } } }
+    if (it.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available'); const was = copy(T.config()); return { u: { op: 'test', cfg: was, wrote: A.level }, run: () => T.configure({ ...was, level: A.level }) } }
     throw new Error('unknown step')
   }
-  async function unsetValue(u) {
-    if (u.op === 'prefs') for (const k of Object.keys(u.was)) { if (u.was[k] === null) delete D.prefs[k]; else D.prefs[k] = u.was[k] }
-    else if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade } }
-    else if (u.op === 'layout' && deps.layout && u.mode) deps.layout.set({ mode: u.mode })
-    else if (u.op === 'zones' && deps.layout) deps.layout.set({ profiles: u.profiles })
-    else if (u.op === 'guide') { if (u.was) { D.prefs.guide = Object.assign({}, u.was, { at: now() }); guideOut(D.prefs.guide) } else { D.prefs.guide = { rects: [], regions: {}, at: now() }; guideOut(D.prefs.guide) } }   // empty and dated, so pages holding an older guide take this over
-    else if (u.op === 'test' && deps.test) deps.test.configure(u.cfg)
+  // put one value back, unless the creator changed it after setup (then it is kept and listed)
+  async function unsetValue(u, kept) {
+    if (u.op === 'prefs') { for (const k of Object.keys(u.was)) { if (u.was[k] === null) delete D.prefs[k]; else D.prefs[k] = u.was[k] } return }
+    if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade } return }
+    if (u.op === 'guide') { D.prefs.guide = u.was ? Object.assign({}, u.was, { at: now() }) : { rects: [], regions: {}, at: now() }; guideOut(D.prefs.guide); return }   // empty and dated, so pages holding an older guide take this over
+    if (u.op === 'layout') { const L = dep('layout'), cur = L && L.get(); if (!cur) throw new Error('Layouts are not on for this account')
+      if (u.mode && u.wrote !== undefined && cur.mode !== u.wrote) kept.push({ id: 'layout', why: 'You changed the layout mode after setup, so it stays as you set it.' }); else if (u.mode) L.set({ mode: u.mode }); return }
+    if (u.op === 'zones') { const L = dep('layout'), cur = L && L.get(); if (!cur) throw new Error('Layouts are not on for this account'); const back = {}
+      for (const k of Object.keys(u.wrote || u.profiles)) { if (u.wrote && !same(cur.profiles[k], u.wrote[k])) kept.push({ id: 'zones.' + k, why: 'You moved your ' + k + ' screen areas after setup, so they stay as you set them.' }); else back[k] = u.profiles[k] }
+      if (Object.keys(back).length) L.set({ profiles: back }); return }
+    if (u.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available')
+      if (u.wrote !== undefined && (T.config() || {}).level !== u.wrote) kept.push({ id: 'test', why: 'You changed the Test mode level after setup, so it stays as you set it.' }); else T.configure(u.cfg); return }
   }
-  const ctx = () => ({ calibrated: !!(deps.layout && (deps.layout.get() || {}).calibrated) })
+  const ctx = () => ({ calibrated: !!(dep('layout') && (dep('layout').get() || {}).calibrated) })
+  const interrupted = () => { const p = D.points.find(x => x.pending && !x.undone); return p && !busy ? { id: p.id, at: p.at } : null }
+
+  // undo one restore point. What worked is taken off the point as it goes, so a partial Undo can be tried again.
+  async function undoPoint(pt) {
+    const errs = [], kept = []
+    for (const iid of Object.keys(pt.before || {})) {
+      const cur = D.owned[iid], was = pt.before[iid]
+      try {
+        if (cur) { const r = await dropOwned(cur.inv); delete D.owned[iid]
+          if (r === 'edited') { kept.push({ id: iid, why: 'You edited it after setup, so it was kept.' }); delete D.status[iid]; delete pt.before[iid]; jr(); continue } }
+        delete D.status[iid]
+        if (was) { const inv = await addOwned(was.item); D.owned[iid] = { item: was.item, inv }; D.status[iid] = { ok: true, at: now() } }
+        delete pt.before[iid]; jr()
+      } catch (e) { errs.push({ id: iid, why: msg(e) }) }
+    }
+    for (const u of [...(pt.values || [])].reverse()) {
+      try { await unsetValue(u, kept); pt.values.splice(pt.values.indexOf(u), 1); jr() } catch (e) { errs.push({ id: u.op, why: msg(e) }) }
+    }
+    for (const it of pt.done) if (!D.owned[it]) delete D.status[it]
+    if (errs.length) { jr(); return { ok: false, partial: true, point: pt.id, errors: errs, kept, persist: !lost } }
+    D.answers = pt.answers || null; pt.undone = now(); delete pt.pending
+    const saved = jr(); return { ok: true, point: pt.id, errors: [], kept, persist: saved }
+  }
+
   const api = {
     // status[item id] = { ok, why?, at }: what really happened the last time that item was applied (the review shows this,
     // so nothing is called ready because a preference was saved)
-    state: () => ({ answers: D.answers, prefs: D.prefs, status: D.status, owned: Object.keys(D.owned), calibrated: ctx().calibrated,
-      points: D.points.map(p => ({ id: p.id, at: p.at, areas: p.areas || null, done: p.done.length, skipped: p.skipped.length, undone: !!p.undone })), questions: QUESTIONS.map(({ show, ...q }) => q), lobbiview: LV_TEMPLATES, areas: AREAS }),
+    state: () => ({ answers: D.answers, prefs: D.prefs, status: D.status, owned: Object.keys(D.owned), calibrated: ctx().calibrated, interrupted: interrupted(), practice: !!PR,
+      available: { flow: !!dep('flow'), voice: !!dep('voice'), sets: !!dep('sets'), layout: !!dep('layout'), test: !!dep('test') },
+      points: D.points.map(p => ({ id: p.id, at: p.at, areas: p.areas || null, done: p.done.length, skipped: p.skipped.length, undone: !!p.undone, pending: !!p.pending })), questions: QUESTIONS.map(({ show, ...q }) => q), lobbiview: LV_TEMPLATES, areas: AREAS }),
     questions: (raw, c) => questionsFor(raw, c || ctx()),
     plan: raw => makePlan(raw),
     // only=[item ids] (else every item not in answers.off); areas=[area ids] limits the whole apply to those sections
-    async apply(raw, only, { areas } = {}) {
-      const P = api.plan(raw), scope = Array.isArray(areas) && areas.length ? new Set(areas.filter(x => AREAS.includes(x))) : null
-      const inScope = it => !scope || scope.has(it.area), want = new Set((Array.isArray(only) ? P.items.filter(it => only.includes(it.id)) : P.items.filter(it => it.on)).filter(inScope).map(it => it.id))
-      const pt = { id: 'r' + now().toString(36) + Math.random().toString(36).slice(2, 5), at: now(), areas: scope ? [...scope] : null, answers: copy(D.answers), before: {}, values: [], done: [], skipped: [] }
-      const mark = (id, ok, why) => { D.status[id] = Object.assign({ ok, at: now() }, why ? { why } : {}) }
-      // 1. owned things in scope that are no longer wanted go away
-      for (const id of Object.keys(D.owned)) { const o = D.owned[id]; if (want.has(id) || (scope && !scope.has(o.item.area))) continue
-        pt.before[id] = copy(o); try { await dropOwned(o.inv) } catch {} delete D.owned[id]; delete D.status[id] }
-      // 2. every wanted item, through its owner; an owned one replaces setup's earlier version of itself
-      for (const it of P.items) {
-        if (!want.has(it.id)) { if (inScope(it) && !OWNED.includes(it.op)) delete D.status[it.id]; continue }
-        try {
-          if (OWNED.includes(it.op)) {
-            const old = D.owned[it.id]; if (!(it.id in pt.before)) pt.before[it.id] = old ? copy(old) : null
-            if (old && JSON.stringify(old.item.args) === JSON.stringify(it.args)) { pt.done.push(it.id); mark(it.id, true); continue }   // unchanged: left alone
-            if (old) { try { await dropOwned(old.inv) } catch {} delete D.owned[it.id] }
-            const inv = await addOwned(it); D.owned[it.id] = { item: { id: it.id, area: it.area, op: it.op, args: copy(it.args) }, inv }
-          } else { const u = await setValue(it); if (u) pt.values.push(u) }
-          pt.done.push(it.id); mark(it.id, true)
-        } catch (e) { const why = String(e && e.message || e).slice(0, 120); pt.skipped.push({ id: it.id, why }); mark(it.id, false, why) }
-      }
-      D.answers = P.answers; if (!scope || scope.has('layout')) { D.prefs.present = P.prefs.present } D.prefs.kinds = P.prefs.kinds
-      D.points.push(pt); while (D.points.length > KEEP) D.points.shift(); save()
-      return { ok: true, point: pt.id, done: pt.done, skipped: pt.skipped, status: D.status }
-    },
-    // undo the newest restore point not yet undone (or the one named)
-    async undo(id) {
+    apply: (raw, only, opts) => lock(() => applyNow(raw, only, opts || {})),
+    // undo the newest restore point not yet undone (or the one named); a partial Undo is finished by calling it again
+    undo: id => lock(async () => {
       const pt = id ? D.points.find(p => p.id === id && !p.undone) : [...D.points].reverse().find(p => !p.undone)
       if (!pt) return { ok: false, why: 'Nothing to undo.' }
-      const errs = []
-      for (const iid of Object.keys(pt.before || {})) {
-        const cur = D.owned[iid], was = pt.before[iid]
-        try { if (cur) { await dropOwned(cur.inv); delete D.owned[iid] } delete D.status[iid]
-          if (was) { const inv = await addOwned(was.item); D.owned[iid] = { item: was.item, inv }; D.status[iid] = { ok: true, at: now() } } } catch (e) { errs.push(iid) }
-      }
-      for (const u of [...(pt.values || [])].reverse()) { try { await unsetValue(u) } catch (e) { errs.push(u.op) } }
-      for (const it of pt.done) if (!D.owned[it]) delete D.status[it]
-      D.answers = pt.answers || null; pt.undone = now(); save(); return { ok: true, point: pt.id, errors: errs }
+      return undoPoint(pt)
+    }),
+    // after a crash or a closed Bridge in the middle of a setup: put back what that setup had already changed
+    recover: () => lock(async () => { const pt = D.points.find(x => x.pending && !x.undone); if (!pt) return { ok: true, why: 'Nothing to recover.' }; return undoPoint(pt) })
+  }
+  async function applyNow(raw, only, { areas } = {}) {
+    lost = false
+    const P = api.plan(raw), scope = Array.isArray(areas) && areas.length ? new Set(areas.filter(x => AREAS.includes(x))) : null
+    const inScope = it => !scope || scope.has(it.area), want = new Set((Array.isArray(only) ? P.items.filter(it => only.includes(it.id)) : P.items.filter(it => it.on)).filter(inScope).map(it => it.id))
+    // an earlier setup that was cut off is put back first, so this one starts from a known state
+    const stale = D.points.find(x => x.pending && !x.undone)
+    if (stale) { const r = await undoPoint(stale); if (!r.ok) return { ok: false, interrupted: true, error: 'An earlier setup was cut off and could not be fully put back yet. Try again.', errors: r.errors } }
+    const pt = { id: 'r' + now().toString(36) + Math.random().toString(36).slice(2, 5), at: now(), areas: scope ? [...scope] : null, answers: copy(D.answers), pending: true, before: {}, values: [], done: [], skipped: [] }
+    // the restore point goes to disk BEFORE anything changes; if it cannot be saved, nothing is changed
+    D.points.push(pt)
+    try { persist() } catch { D.points.pop(); return { ok: false, persist: false, error: 'Could not save the restore point, so nothing was changed. Check that this computer has free space and try again.' } }
+    const kept = [], mark = (id, ok, why) => { D.status[id] = Object.assign({ ok, at: now() }, why ? { why } : {}) }
+    const skip = (id, why) => { pt.skipped.push({ id, why }); mark(id, false, why) }
+    // 1. owned things in scope that are no longer wanted go away (the ones that cannot be removed stay, and are reported)
+    for (const id of Object.keys(D.owned)) { const o = D.owned[id]; if (want.has(id) || (scope && !scope.has(o.item.area))) continue
+      pt.before[id] = copy(o); jr()
+      try { const r = await dropOwned(o.inv); delete D.owned[id]; delete D.status[id]; if (r === 'edited') { kept.push({ id, why: 'You edited it after setup, so setup left it alone.' }); delete pt.before[id] } jr() }
+      catch (e) { delete pt.before[id]; skip(id, 'Could not remove it: ' + msg(e)); jr() } }
+    // 2. every wanted item, through its owner; an owned one replaces setup's earlier version of itself
+    for (const it of P.items) {
+      if (!want.has(it.id)) { if (inScope(it) && !OWNED.includes(it.op) && !D.owned[it.id]) delete D.status[it.id]; continue }
+      try {
+        if (OWNED.includes(it.op)) {
+          const old = D.owned[it.id]
+          if (old && same(old.item.args, it.args)) { pt.done.push(it.id); mark(it.id, true); continue }   // unchanged: left alone
+          pt.before[it.id] = old ? copy(old) : null; jr()
+          if (old) { let r; try { r = await dropOwned(old.inv) } catch (e) { delete pt.before[it.id]; skip(it.id, 'Could not replace the earlier version: ' + msg(e)); jr(); continue }
+            delete D.owned[it.id]
+            if (r === 'edited') { delete pt.before[it.id]; kept.push({ id: it.id, why: 'You edited it after setup, so setup left it as it is.' }); mark(it.id, true, 'Yours now: you edited it after setup'); jr(); continue } }
+          let inv; try { inv = await addOwned(it) } catch (e) { if (!old) delete pt.before[it.id]; throw e }
+          D.owned[it.id] = { item: { id: it.id, area: it.area, op: it.op, args: copy(it.args) }, inv }
+        } else {
+          const st = valueStep(it)
+          if (st) { pt.values.push(st.u); jr(); try { await st.run() } catch (e) { pt.values.pop(); jr(); throw e } }
+        }
+        pt.done.push(it.id); mark(it.id, true); jr()
+      } catch (e) { skip(it.id, msg(e)); jr() }
+    }
+    // answers: a section's Save takes over only that section's answers (and the unchecked boxes of its own items)
+    if (!scope || !D.answers) D.answers = P.answers
+    else { const A0 = copy(D.answers), ids = new Set(P.items.filter(inScope).map(i => i.id)); for (const ar of scope) for (const k of AREA_KEYS[ar] || []) { if (P.answers[k] === undefined) delete A0[k]; else A0[k] = P.answers[k] }
+      A0.off = (A0.off || []).filter(x => !ids.has(x.replace(/^!/, ''))).concat((P.answers.off || []).filter(x => ids.has(x.replace(/^!/, '')))); A0.custom = Object.assign({}, A0.custom, Object.fromEntries(Object.entries(P.answers.custom || {}).filter(([k]) => ids.has(k)))); D.answers = A0 }
+    if (!scope || scope.has('layout')) D.prefs.present = P.prefs.present
+    if (!scope || ['games', 'sets', 'flows', 'voice'].some(a => scope.has(a))) D.prefs.kinds = P.prefs.kinds
+    delete pt.pending; while (D.points.length > KEEP) D.points.shift()
+    const saved = jr()
+    return Object.assign({ ok: true, point: pt.id, done: pt.done, skipped: pt.skipped, kept, status: D.status }, saved && !lost ? {} : { persist: false, warning: 'Setup was applied, but its restore point could not be fully saved. Undo may not work after the Bridge restarts.' })
+  }
+
+  // ---------- Practice LIVE: Test mode on loan ----------
+  // The page asks for it, keeps checking in, and the Bridge turns Test mode off by itself when the page goes quiet, when a real LIVE
+  // starts, or when someone else turned Test mode off. It never starts during a real LIVE and never takes over Test mode that
+  // someone else started.
+  let PR = null
+  const T = () => dep('test')
+  const practice = {
+    async start({ level } = {}) {
+      const t = T(); if (!t || !t.set) return { ok: false, why: 'unavailable', error: 'Test mode is not available.' }
+      if (PR) { PR.last = now(); return { ok: true, again: true } }
+      if (t.live && t.live()) return { ok: false, why: 'live', error: 'You are LIVE right now, so Practice LIVE stays off.' }
+      if (t.on && t.on()) return { ok: false, why: 'test-on', error: 'Test mode is already on, so Practice LIVE did not take it over.' }
+      const was = level && t.config ? (t.config() || {}).level : undefined
+      t.set(true, level); PR = { since: now(), last: now(), level: was }
+      return { ok: true }
+    },
+    ping() { if (PR) PR.last = now(); return { ok: !!PR } },
+    async stop() { if (!PR) return { ok: true, idle: true }; const t = T(), lvl = PR.level; PR = null; try { if (t && t.set) t.set(false, lvl) } catch {} return { ok: true } },
+    check() {
+      if (!PR) return
+      const t = T(); if (!t) { PR = null; return }
+      if (t.live && t.live()) { practice.stop(); return }
+      if (t.on && !t.on()) { PR = null; return }   // someone else turned it off: let go
+      if (now() - PR.last > LEASE_MS) practice.stop()
     }
   }
+  if (watch) { const iv = setInterval(() => practice.check(), 5000); if (iv.unref) iv.unref() }
   // GET /api/setup (state), POST /api/setup { op: 'questions' | 'plan' | 'apply' | 'undo', answers, only, areas, id }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     if (url.pathname !== '/api/setup') return false
@@ -252,9 +350,11 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
         if (j.op === 'plan') return json(api.plan(j.answers))
         if (j.op === 'apply') return json(await api.apply(j.answers, j.only, { areas: j.areas }))
         if (j.op === 'undo') return json(await api.undo(j.id))
+        if (j.op === 'recover') return json(await api.recover())
+        if (j.op === 'practice') return json(j.cmd === 'start' ? await practice.start({ level: j.level }) : j.cmd === 'ping' ? practice.ping() : await practice.stop())
         json({ error: 'unknown op' }, 400)
       } catch (e) { json({ ok: false, error: String(e && e.message || e).slice(0, 160) }, 500) } })
     return true
   }
-  return { route, ...api }
+  return { route, practice, ...api }
 }

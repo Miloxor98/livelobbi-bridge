@@ -922,11 +922,12 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
 // Guided Setup (setup.mjs): changes each system through its own owner, and keeps restore points for Undo
 SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
-  flow: { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id) },
-  voice: { add: c => VOICE && FEAT.can('voice') ? VOICE.command({ op: 'add', cmd: c }) : { error: 'LobbiVoice is not on for this account' }, del: id => VOICE && VOICE.command({ op: 'del', id }) },
-  layout: { get: () => FEAT.can('layouts') ? LAYOUT.get() : null, set: p => { if (!FEAT.can('layouts')) throw new Error('Layouts are not on for this account'); return LAYOUT.set(p) } },
-  sets: { save: j => LIVE.sets.save(j), del: id => LIVE.sets.del(id) },
-  test: { config: () => TM.config(), configure: j => TM.configure(j) },
+  // each owner answers at the moment it is used, from its own feature check (a getter, so a feature turned off later is seen)
+  get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
+  get voice() { return VOICE && FEAT.can('voice') ? { add: c => VOICE.command({ op: 'add', cmd: c }), del: id => VOICE.command({ op: 'del', id }), fp: id => { const c = ((VOICE.state() || {}).commands || []).find(x => x.id === id); return c ? JSON.stringify({ name: c.name, phrases: c.phrases, action: c.action }) : undefined } } : null },
+  get layout() { return FEAT.can('layouts') ? { get: () => LAYOUT.get(), set: p => LAYOUT.set(p) } : null },
+  get sets() { return { save: j => LIVE.sets.save(j, { keep: true }), del: id => LIVE.sets.del(id), fp: id => { const s = LIVE.sets.get(id); return s ? JSON.stringify(s) : undefined } } },
+  test: { config: () => TM.config(), configure: j => TM.configure(j), on: () => TM.on(), set: (on, level) => TM.set(on, level), live: () => state === 'live' },
   send: ev => send(ev) } })
 let testLevel = TM.level()
 const setTest = (on, level) => TM.set(on, level)
