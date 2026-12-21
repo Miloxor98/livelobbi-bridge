@@ -926,7 +926,8 @@ SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
   voice: { add: c => VOICE && FEAT.can('voice') ? VOICE.command({ op: 'add', cmd: c }) : { error: 'LobbiVoice is not on for this account' }, del: id => VOICE && VOICE.command({ op: 'del', id }) },
   layout: { get: () => FEAT.can('layouts') ? LAYOUT.get() : null, set: p => { if (!FEAT.can('layouts')) throw new Error('Layouts are not on for this account'); return LAYOUT.set(p) } },
   sets: { save: j => LIVE.sets.save(j), del: id => LIVE.sets.del(id) },
-  test: { config: () => TM.config(), configure: j => TM.configure(j) } } })
+  test: { config: () => TM.config(), configure: j => TM.configure(j) },
+  send: ev => send(ev) } })
 let testLevel = TM.level()
 const setTest = (on, level) => TM.set(on, level)
 

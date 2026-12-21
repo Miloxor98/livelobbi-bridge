@@ -12,7 +12,8 @@ import path from 'path'
 export const CW = 1080, CH = 1920
 export const MODES = ['regular', 'compact', 'automated']
 export const PROFILES = ['regular', 'battle']
-export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent' }
+// input (the comment box) and keep1..keep3 (anything else to keep clear) are marked in Guided Setup; they have no default box
+export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent', input: 'Comment box', keep1: 'Keep clear', keep2: 'Keep clear 2', keep3: 'Keep clear 3' }
 // sensible starting points for a vertical TikTok LIVE; the creator drags them to match their own screen
 export const DEFAULTS = {
   regular: [
@@ -42,7 +43,7 @@ export function cleanZone(z) {
 export function cleanProfile(list, def) {
   if (!Array.isArray(list)) return copy(def)
   const seen = new Set(), out = []
-  for (const z of list.slice(0, 8)) { const c = cleanZone(z); if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c) } }
+  for (const z of list.slice(0, 10)) { const c = cleanZone(z); if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c) } }
   return out
 }
 // only known fields, in safe shapes: this is written from a web page
