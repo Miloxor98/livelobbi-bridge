@@ -33,7 +33,7 @@ export const DEFAULTS = {
 const KEEP = 10
 const copy = x => JSON.parse(JSON.stringify(x))
 const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d }
-export const fresh = () => ({ v: 1, mode: 'automated', on: true, calibrated: false, profiles: copy(DEFAULTS), at: 0 })
+export const fresh = () => ({ v: 1, mode: 'automated', on: true, calibrated: false, profiles: copy(DEFAULTS), games: {}, at: 0 })
 // a zone in a safe shape: inside the canvas, at least 40 px each way, a known id
 export function cleanZone(z) {
   if (!z || typeof z !== 'object' || !Object.prototype.hasOwnProperty.call(ZONES, z.id)) return null
@@ -52,6 +52,15 @@ export function cleanLayout(p, old = fresh()) {
   if (!p || typeof p !== 'object') return o
   if (MODES.includes(p.mode)) o.mode = p.mode
   if (typeof p.on === 'boolean') o.on = p.on
+  // a mode for one game only (the rest follow the main mode); null or 'recommended' puts that game back to following it
+  if (p.games && typeof p.games === 'object' && !Array.isArray(p.games)) {
+    o.games = Object.assign({}, o.games || {})
+    for (const [k, v] of Object.entries(p.games).slice(0, 80)) {
+      if (!/^[a-z0-9_-]{1,24}$/.test(k)) continue
+      if (MODES.includes(v)) o.games[k] = v; else if (v === null || v === 'recommended') delete o.games[k]
+    }
+    if (Object.keys(o.games).length > 80) o.games = Object.fromEntries(Object.entries(o.games).slice(0, 80))
+  }
   if (p.profiles && typeof p.profiles === 'object') for (const k of PROFILES) if (k in p.profiles) o.profiles[k] = cleanProfile(p.profiles[k], DEFAULTS[k])
   return o
 }
@@ -72,13 +81,13 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
   const api = {
     get: view,
     set(p) { const next = cleanLayout(p, rec().cur); if (p && p.profiles) next.calibrated = true; return change(next) },
-    reset(which) { const next = copy(rec().cur); for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
+    reset(which) { const next = copy(rec().cur); if (which === 'games') { next.games = {}; return change(next) } for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
     undo() { const r = rec(); if (!r.back.length) return view(); r.cur = r.back.pop(); r.cur.at = now(); save(); tell(); return view() },
     // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends
     seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle) { battle = b; tell() } },
     battle: () => battle
   }
-  // GET and POST /api/layout. POST { mode, on, profiles } saves; { reset: 'regular'|'battle'|'all' }; { undo: true }
+  // GET and POST /api/layout. POST { mode, on, profiles, games } saves; { reset: 'regular'|'battle'|'all'|'games' }; { undo: true }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     if (url.pathname !== '/api/layout') return false
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
@@ -90,7 +99,7 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     req.on('end', () => { let j = null; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
       if (!j || typeof j !== 'object') return json({ error: 'bad json' }, 400)
       if (j.undo === true) return json(api.undo())
-      if (j.reset) return json(PROFILES.includes(j.reset) || j.reset === 'all' ? api.reset(j.reset) : { error: 'unknown profile' }, PROFILES.includes(j.reset) || j.reset === 'all' ? 200 : 400)
+      if (j.reset) { const okR = PROFILES.includes(j.reset) || j.reset === 'all' || j.reset === 'games'; return json(okR ? api.reset(j.reset) : { error: 'unknown profile' }, okR ? 200 : 400) }
       json(api.set(j)) })
     return true
   }
