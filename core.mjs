@@ -117,7 +117,7 @@ const FEAT = makeFeatures({ isDev: teamFor, hasCap: capFor, stageOf: f => STAGES
   isCore: f => teamFor(f, v => v.founder === true || (Array.isArray(v.early) && v.early.includes('dev'))),
   isFounder: f => teamFor(f, v => v.founder === true), isBeta: f => teamFor(f, v => v.beta === true) })
 const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
-registerMain(ACT, ev => send(ev))   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
+registerMain(ACT, ev => send(ev), { onAir: () => ONAIR })   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 // LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
 const FLOW_FILE = path.join(HOME, 'flow.json')
 const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),

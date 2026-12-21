@@ -72,4 +72,28 @@ ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says whic
   ok((await call({ id: 'acct.wipe', k: 'WRONG' }, false)).code === 403, 'a wrong key is refused')
   ok((await call({ id: 'acct.wipe' }, true)).body.ok && c === 1, 'a button pressed in a LiveLobbi page can still run it')
 }
+// game.back: what was on before the last game.play comes back, once (FLOW-BACK-1, A02-10A)
+{
+  const { registerMain } = await import('../actions.mjs')
+  let t3 = 9000, air = { game: 'trivia' }; const out = [], late = []
+  const C = makeActions({ send: e => out.push(e), now: () => t3 })
+  const ids = registerMain(C, e => { out.push(e); if (e.type === 'livesrc') air = { game: e.game } }, { onAir: () => air, now: () => t3, later: (fn, ms) => late.push([fn, ms]) })
+  const games = () => out.filter(e => e.type === 'livesrc').map(e => e.game).join()
+  ok(ids.includes('game.back') && C.has('game.back') && !C.list().find(a => a.id === 'game.back').sensitive, 'game.back is a shared action voice, hotkeys and LobbiFlow may run')
+  ok(C.run('game.back', {}, { src: 'voice' }).why === 'nothing to do' && !games(), 'with nothing to put back it does nothing and says so')
+  ok(C.run('game.play', { id: 'wheel' }, { src: 'voice' }).ok && games() === 'wheel' && late.length === 1 && late[0][1] === 2500, 'game.play puts the wheel on and waits to press its button')
+  late.shift()[0](); ok(out.some(e => e.type === 'wh' && e.cmd === 'spin'), 'then presses it')
+  t3 += 4000; ok(C.run('game.back', {}, { src: 'auto' }).ok && games() === 'wheel,trivia', 'game.back puts Trivia back')
+  t3 += 2000; ok(C.run('game.back', {}, { src: 'auto' }).why === 'nothing to do' && games() === 'wheel,trivia', 'a second game.back has nothing to put back')
+  // two games in a row still go back to what the creator had on
+  t3 += 4000; C.run('game.play', { id: 'wheel' }, { src: 'voice' }); t3 += 4000; C.run('game.play', { id: 'hangon' }, { src: 'voice' }); t3 += 4000
+  out.length = 0; ok(C.run('game.back', {}, { src: 'voice' }).ok && games() === 'trivia', 'after two games in a row, back is still the creator\'s own game')
+  // going back right away: the button press that was waiting for the game is dropped
+  t3 += 8000; late.length = 0; C.run('game.play', { id: 'wheel' }, { src: 'voice' }); t3 += 1100; C.run('game.back', {}, { src: 'voice' }); out.length = 0; late.forEach(([fn]) => fn())
+  ok(!out.some(e => e.type === 'wh'), 'going back before the game loaded does not press its button afterwards')
+  // the source never said what is on: nothing is remembered, nothing is guessed
+  let t4 = 100; const out4 = [], D = makeActions({ send: e => out4.push(e), now: () => t4 }); registerMain(D, e => out4.push(e), { now: () => t4, later: () => {} })
+  D.run('game.play', { id: 'wheel' }, { src: 'voice' }); t4 += 9000
+  ok(D.run('game.back', {}, { src: 'voice' }).why === 'nothing to do', 'if the source never reported what was on, game.back does not guess')
+}
 T.done(); process.exit(T.fail ? 1 : 0)

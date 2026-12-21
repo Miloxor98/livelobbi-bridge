@@ -34,7 +34,7 @@ const Q = {
   text: (def, label = 'What should it say?') => ({ key: 'text', label, type: 'text', need: true, max: 40, def }),
   busy: (def = 'wait') => ({ key: 'busy', label: 'If something else is already on', type: 'select', def, help: 'Something else means another flow that has not finished yet, like a wheel still spinning.', options: [{ v: 'wait', label: 'Wait for it to finish, then go' }, { v: 'interrupt', label: 'Stop it and go now' }, { v: 'skip', label: 'Skip this one' }] }),
   secs: (def, label = 'How long does it stay on stream?') => ({ key: 'secs', label, type: 'number', min: 3, max: 3600, def, unit: 'seconds' }),
-  back: ctx => ({ key: 'back', label: 'Afterwards', type: 'select', def: 'none', help: 'Layout sets are saved in the Control Center under Layout sets.', options: [{ v: 'none', label: 'Leave things as they are' }].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ v: 'set' + n, label: 'Put layout set ' + n + ' back', off: need(ctx, 'set.' + n) }))) }),
+  back: ctx => ({ key: 'back', label: 'Afterwards', type: 'select', def: 'none', help: 'Layout sets are saved in the Control Center under Layout sets.', options: [{ v: 'none', label: 'Leave things as they are' }, { v: 'before', label: 'Put back what was on before', off: need(ctx, 'game.back') }].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ v: 'set' + n, label: 'Put layout set ' + n + ' back', off: need(ctx, 'set.' + n) }))) }),
   effect: ctx => ({ key: 'effect', label: 'Also play an effect?', type: 'select', def: 'none', options: [{ v: 'none', label: 'No' }, { v: 'random', label: 'Yes, a random Overlay FX effect', off: need(ctx, 'fx.random') }] }),
   every: (def, label = 'At most once every') => ({ key: 'every', label, type: 'number', min: 0, max: 86400, def, unit: 'seconds', help: '0 means every time.' })
 }
@@ -49,7 +49,7 @@ function answer(q, a) {
 }
 
 // ---------- pieces the templates share ----------
-const backSteps = a => a.back && a.back !== 'none' ? [{ action: 'set.' + a.back.slice(3) }] : []
+const backSteps = a => a.back === 'before' ? [{ action: 'game.back' }] : a.back && a.back !== 'none' ? [{ action: 'set.' + a.back.slice(3) }] : []
 // something that takes over the stream for a while: it counts as "on" for that long (so the next one can wait for it),
 // then the chosen layout comes back
 const takeover = (a, steps) => ({ busy: a.busy, steps, temp: { ms: a.secs * 1000, undo: backSteps(a) } })
@@ -132,6 +132,7 @@ export function describe(r, names = {}) {
   const step = s => {
     const a = s.args || {}
     const what = s.action === 'game.play' ? 'show and start ' + gname(a.id)
+      : s.action === 'game.back' ? 'put back what was on before'
       : s.action === 'es.flash' ? 'flash "' + (a.text || '') + '"'
       : s.action === 'es.intermission' ? 'intermission ' + (a.on === false ? 'off' : 'on')
       : /^set\.[1-9]$/.test(s.action) ? 'layout set ' + s.action.slice(4)

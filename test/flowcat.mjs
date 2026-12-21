@@ -14,10 +14,12 @@ const clear = h => { const i = q.findIndex(x => x.h === h); if (i >= 0) q.splice
 const advance = ms => { const end = t + ms; for (;;) { q.sort((a, b) => a.at - b.at); const n = q[0]; if (!n || n.at > end) break; q.shift(); t = Math.max(t, n.at); n.fn() } t = end }
 
 // the Bridge's actions, as stand-ins that write down what they were asked to do. feats: the features this account has.
-function bridge(feats = { essentials: true, moments: true, fx: true }, skip = []) {
+function bridge(feats = { essentials: true, moments: true, fx: true }, skip = [], air = null) {
   const said = []
   const A = makeActions({ now: () => t, can: f => !!feats[f] })
-  registerMain(A, ev => said.push(ev.type + ':' + ev.cmd + (ev.game ? ':' + ev.game : '')))
+  // air: what the one LiveLobbi source last said is on stream (null: it never reported). Our own changes are written into it
+  // like the source would report them.
+  registerMain(A, ev => { said.push(ev.type + ':' + ev.cmd + (ev.game ? ':' + ev.game : '')); if (air && ev.type === 'livesrc' && ev.cmd === 'game') air.v = { game: ev.game } }, { onAir: () => air && air.v, now: () => t })
   const reg = (id, meta, fn) => { if (!skip.includes(id)) A.register(id, meta, fn) }
   for (const id of ['es.flash', 'es.intermission', 'es.show']) reg(id, { name: id, group: 'Essentials' }, a => { said.push(id + (a && a.text ? ':' + a.text : '') + (a && typeof a.on === 'boolean' ? ':' + a.on : '')) })
   reg('fx.random', { name: 'Play a random Overlay FX effect', feature: 'fx' }, () => { said.push('fx.random') })
@@ -117,6 +119,28 @@ for (const want of ['gift-wheel', 'battle-punish', 'gift-moment', 'follow-thanks
   const s = r => describe(Object.assign({ steps: [{ action: 'x.y' }] }, r), { 'x.y': 'Do the thing' })
   ok(s({ trigger: { type: 'share' } }) === 'Someone shares the LIVE -> do the thing' && s({ trigger: { type: 'join' } }).startsWith('Someone joins') && s({ trigger: { type: 'sub' } }).startsWith('Someone subscribes') && s({ trigger: { type: 'like', likes: 50 } }).startsWith('50 likes at once'), 'share, join, sub and like read plainly')
   ok(s({ trigger: { type: 'gift', gift: 'Rose' }, when: { users: ['ann', 'bo'] } }).startsWith('Rose received from @ann, @bo'), 'named viewers read plainly')
+}
+
+// ---- "Put back what was on before" (FLOW-BACK-1): no layout set needed, the game that was on comes back ----
+{
+  const air = { v: { game: 'trivia' } }, { K, F, said } = bridge(undefined, [], air)
+  const b = K.build('gift-wheel', { gift: 'Flying Jet', busy: 'wait', secs: 20, back: 'before' })
+  ok(b.ok !== false && b.rule.temp.undo.length === 1 && b.rule.temp.undo[0].action === 'game.back', 'the answer "Put back what was on before" becomes one undo step')
+  ok(b.summary === 'Flying Jet received -> wait if busy -> show and start Spin the Wheel -> after 20 s: put back what was on before', 'and the summary says so in plain words', b.summary)
+  K.ops.fromTemplate({ id: 'gift-wheel', answers: { gift: 'Flying Jet', busy: 'wait', secs: 20, back: 'before' } })
+  const jet = (id, user) => F.handle({ id, type: 'gift', user, gift: 'Flying Jet', coins: 1000, count: 1, role: 'viewer' })
+  ok(jet('b1', 'ann').ran.join() === 'gift-wheel' && said.splice(0).join() === 'livesrc:game:wheel', 'Trivia is on; a Flying Jet puts the wheel on stream')
+  jet('b2', 'bob')
+  advance(20000); ok(said.splice(0).join() === 'livesrc:game:trivia,livesrc:game:wheel', 'after 20 s Trivia comes back, then the waiting spin starts', said.join())
+  advance(20000); ok(said.splice(0).join() === 'livesrc:game:trivia' && air.v.game === 'trivia' && F.status().temp === null, 'and after the second spin Trivia is back again, not the wheel')
+  // nothing was on before: afterwards nothing is on
+  air.v = { game: '' }; t += 10000
+  jet('b3', 'cat'); said.splice(0); advance(20000); ok(said.splice(0).join() === 'livesrc:game' && air.v.game === '', 'with nothing on before, the wheel is taken off again afterwards')
+  // the creator picks another game by hand during the activity: that choice stands
+  air.v = { game: 'trivia' }; t += 10000
+  jet('b4', 'dan'); said.splice(0); t += 7000; air.v = { game: 'hangon' }; advance(13000)
+  ok(said.splice(0).join() === '' && air.v.game === 'hangon', 'a game the creator switched to by hand in the meantime is left alone')
+  F.stopAll()
 }
 
 // ---- end to end: two Flying Jets sent together take turns, and the layout comes back between them ----
