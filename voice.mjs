@@ -46,10 +46,15 @@ const GAME_NAMES = { hangon: 'HANG ON', trivia: 'TRIVIA RUSH|TRIVIA', wordrace: 
   minority: 'MINORITY RULES', capfact: 'CAP OR FACT', emoji: 'EMOJI DECODER', doors: 'PICK A DOOR', price: 'NAME THAT PRICE', memory: 'MEMORY RUSH', knowme: 'KNOW YOUR STREAMER', crack: 'CRACK THE CODE', treasure: 'TREASURE HUNT',
   vschat: 'STREAMER VERSUS CHAT|STREAMER VS CHAT', choose: 'CHAT CHOOSES', lyric: 'FINISH THE LYRIC', likely: 'MOST LIKELY TO', hotseat: 'HOT SEAT', truths: 'TWO TRUTHS AND A LIE', guessme: 'GUESS MY ANSWER', dontmove: "DON'T MOVE|DONT MOVE", passbomb: 'PASS THE BOMB', king: 'KING OF THE LOBBI|KING OF THE LOBBY', dares: 'DARE ROULETTE' }
 export function builtIn(text) {
-  const t = say(text).replace(/\b(PLEASE|NOW|OKAY|OK)\b/g, ' ').replace(/\s+/g, ' ').trim()
+  // said the way people say it: polite words and lead-ins are dropped ("can you play hang on for me", "let's play trivia"),
+  // and "put on", "open", "switch to", "go to" mean "play" (A02-10A)
+  const t = say(text).replace(/\b(PLEASE|NOW|OKAY|OK|THANKS|THANK YOU)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(HEY )?(CAN|COULD|WOULD|WILL) (YOU|WE) /, '').replace(/^(I WANT TO|I WANNA|I WOULD LIKE TO|WE WANT TO|GO AHEAD AND|LETS|LET US|LET'S) /, '')
+    .replace(/ (FOR ME|FOR US|FOR CHAT|FOR EVERYONE|REAL QUICK|RIGHT)$/, '').replace(/^(PUT ON|OPEN|OPEN UP|SWITCH TO|GO TO|BRING UP|LOAD|LOAD UP) (?!THE SCREEN)/, 'PLAY ').replace(/^PLAY (THE GAME|A GAME OF|SOME|A ROUND OF) /, 'PLAY ').trim()
   const R = [
     [/^(SPIN (THE )?PUNISHMENT WHEEL|PUNISHMENT WHEEL)$/, () => ({ id: 'tool.battle', name: 'Spin the punishment wheel' })],
     [/^SPIN THE WHEEL$/, () => ({ id: 'game.play', args: { id: 'wheel' }, name: 'Show Spin the Wheel and spin it' })],
+    [/^(GO BACK|PUT IT BACK|BACK TO BEFORE|GO BACK TO BEFORE)$/, () => ({ id: 'game.back', name: 'Put back what was on stream before' })],
     [/^NEXT GAME$/, () => ({ id: 'gn.nextgame', name: 'Next game in Game Night' })],
     [/^CLEAR (THE )?SCREEN$/, () => ({ id: 'screen.hide', name: 'Clear screen' })],
     [/^BRING (THE )?SCREEN BACK$|^BRING BACK (THE )?SCREEN$/, () => ({ id: 'screen.show', name: 'Bring screen back' })],
@@ -62,6 +67,15 @@ export function builtIn(text) {
   ]
   for (const [re, f] of R) { const m = t.match(re); if (m) { const r = f(m); if (r) return r } }
   return null
+}
+// A sentence with more than one command: "play hang on then clear the screen", "clear the screen and spin the punishment wheel".
+// It is split only at "then", "and then", "after that" or "and", into at most 3 parts, and only when every part is a command
+// by itself (resolve(part) -> { id, args, name } or null); otherwise nothing is split, so a game or phrase with "and" in its name
+// still matches whole. Returns the parts in order, or null. (A02-10A, compound commands)
+export function compound(text, resolve) {
+  const t = say(text).replace(/\s+/g, ' ').trim()
+  const cut = re => { const parts = t.split(re).map(x => x.trim()).filter(Boolean); if (parts.length < 2 || parts.length > 3) return null; const r = parts.map(p => resolve(p)); return r.every(Boolean) ? r : null }
+  return cut(/ (?:AND THEN|THEN|AFTER THAT|AND AFTER THAT) /) || cut(/ (?:AND THEN|THEN|AFTER THAT|AND AFTER THAT|AND) /)
 }
 // microphones that are not a microphone: they carry the computer's own sound (the stream, an opponent, music), so they
 // are never used unless the creator confirms it on purpose
@@ -474,7 +488,16 @@ export function makeVoice({ allowed = () => true, HOME, act, send = () => {}, sy
       if (c.phrases.some(p => variants(p, true).concat(variants(p, false)).includes(t))) return run(c.action.id, c.action.args, c.name)
     }
     const b = builtIn(t); if (b) return run(b.id, b.args, b.name)
-    return { ok: false, why: 'No command matches "' + t.toLowerCase() + '". Try one of your command phrases, or: play hang on, spin the wheel, next game, clear the screen.' }
+    // more than one command in a sentence: each part in order. After a game is put on stream the next part waits for it to load.
+    const own = part => { for (const c of [...C.commands].sort((a, b) => (b.priority || 5) - (a.priority || 5))) if (c.on && c.action && c.action.id && c.phrases.some(p => variants(p, true).concat(variants(p, false)).includes(part))) return { id: c.action.id, args: c.action.args, name: c.name }; return builtIn(part) }
+    const parts = compound(t, own)
+    if (parts) {
+      const missing = parts.find(x => !act || !act.has(x.id)); if (missing) return { ok: false, why: missing.name + ' is not available on this computer right now', name: missing.name }
+      const first = run(parts[0].id, parts[0].args, parts[0].name); if (!first.ok) return first
+      let wait = 0; parts.slice(1).forEach((x, i) => { wait += parts[i].id === 'game.play' ? 4000 : 900; const tm = setTimeout(() => run(x.id, x.args, x.name), wait); if (tm.unref) tm.unref() })
+      return Object.assign({}, first, { name: parts.map(x => x.name).join(', then '), steps: parts.map(x => x.id) })
+    }
+    return { ok: false, why: 'No command matches "' + t.toLowerCase() + '". Try one of your command phrases, or: play hang on, spin the wheel, next game, go back, clear the screen. Join two with "then".' }
   }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     const p = url.pathname; if (!p.startsWith('/api/voice')) return false

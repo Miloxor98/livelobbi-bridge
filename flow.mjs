@@ -16,7 +16,8 @@
 //   'skip'      do nothing this time (written in the history)
 export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000, queue: 20, waitMs: 600000 }
 const BUSY = ['interrupt', 'wait', 'skip']
-const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'manual']
+const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'battle', 'manual']
+const RESULTS = ['win', 'lose', 'draw', 'any']   // a battle trigger: which result of the creator's own side starts the rule
 const ROLES = ['any', 'follower', 'sub', 'mod']
 const num = (v, lo, hi, d = 0) => { v = +v; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d }
 const str = (v, n = 80) => String(v == null ? '' : v).slice(0, n)
@@ -49,7 +50,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     }
     const out = {
       id, name: str(r.name || id, 60), on: r.on !== false,
-      trigger: { type: t.type, gift: str(t.gift, 60), word: str(t.word, 60).toLowerCase(), likes: num(t.likes, 0, 100000) },
+      trigger: Object.assign({ type: t.type, gift: str(t.gift, 60), word: str(t.word, 60).toLowerCase(), likes: num(t.likes, 0, 100000) }, t.type === 'battle' ? { result: RESULTS.includes(t.result) ? t.result : 'win' } : {}),
       when: { minCoins: num(w.minCoins, 0, 10000000), minCount: num(w.minCount, 0, 100000), role: ROLES.includes(w.role) ? w.role : 'any', users: (Array.isArray(w.users) ? w.users : []).slice(0, 50).map(u => str(u, 40).toLowerCase().replace(/^@/, '')) },
       cooldown: num(r.cooldown, 0, LIMITS.cooldownSec), userCooldown: num(r.userCooldown, 0, LIMITS.cooldownSec),
       overlap: r.overlap === true, busy: BUSY.includes(r.busy) ? r.busy : 'interrupt', steps
@@ -100,6 +101,8 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     }
     if (t.type === 'chat') { const x = str(ev.text, 300).toLowerCase(); if (!t.word || !x.split(/[^a-z0-9!@#?']+/i).includes(t.word) && !x.includes(t.word)) return false }
     if (t.type === 'like' && t.likes && num(ev.count, 0, 1e9) < t.likes) return false
+    // a battle that ended: nobody "sent" it, so the viewer and role conditions do not apply
+    if (t.type === 'battle') return (t.result || 'win') === 'any' || ev.result === (t.result || 'win')
     const who = str(ev.user, 40).toLowerCase().replace(/^@/, '')
     if (w.users.length && !w.users.includes(who)) return false
     if (w.role !== 'any' && !roleOk(ev.role, w.role)) return false
@@ -200,7 +203,14 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   function stopAll() { for (const h of timers) clear(h); timers.clear(); byRun.clear(); busy.clear(); temp = null; queue.length = 0 }
   // the Bridge's own events -> a flow event. user is the who() object: handle, name, mod, sub, fol (follow status, 1 or more)
   function tap(ev) {
-    if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual') return null
+    // a battle ended (the Bridge's own battleEnd, sent once per battle): the creator's side's result starts 'battle' rules.
+    // Our side is the entry the Bridge marked as "me"; with no mark (it could not tell which host is the creator) nothing
+    // runs, since guessing would celebrate a loss. An 'unknown' result runs nothing either. (FLOW-BATTLE-1)
+    if (ev && ev.type === 'battleEnd') {
+      const mine = (Array.isArray(ev.results) ? ev.results : []).find(r => r && r.me), res = mine && ['win', 'lose', 'draw'].includes(mine.result) ? mine.result : ''
+      return res ? handle({ id: ev.battleId ? 'battle-' + ev.battleId : '', type: 'battle', user: '', result: res }) : null
+    }
+    if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual' || ev.type === 'battle') return null
     const u = ev.user && typeof ev.user === 'object' ? ev.user : { handle: ev.user }
     const role = u.mod ? 'mod' : u.sub ? 'sub' : u.fol ? 'follower' : 'viewer'
     return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, text: ev.text, role })

@@ -69,6 +69,7 @@
       "cloudsync.mjs",
       "syncfiles.mjs",
       "winsafe.cjs",
+      "safefile.mjs",
       "actions.mjs",
       "fx.mjs",
       "songs.mjs",

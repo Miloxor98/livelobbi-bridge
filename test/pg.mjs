@@ -24,7 +24,9 @@ export async function startServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llpg-')); fs.chmodSync(dir, 0o777)
   const port = 55000 + Math.floor(Math.random() * 4000)
   sh(`${BIN}/initdb -D ${dir}/data -U supabase_admin --auth=trust -E UTF8 --no-locale`)
-  let conf = `\nport = ${port}\nunix_socket_directories = '${dir}'\nlisten_addresses = ''\nmax_connections = 60\n`
+  // the hosted database runs in UTC, so the test database does too: on a computer in another time zone "today" in SQL was
+  // the local day, and tests about days and weeks failed for a few hours around the UTC week change (TEST-TZ-1)
+  let conf = `\nport = ${port}\nunix_socket_directories = '${dir}'\nlisten_addresses = ''\nmax_connections = 60\ntimezone = 'UTC'\n`
   if (fs.existsSync(path.join(BIN, '..', 'lib', 'pg_cron.so'))) conf += `shared_preload_libraries = 'pg_cron'\ncron.database_name = 'postgres'\n`
   fs.appendFileSync(`${dir}/data/postgresql.conf`, conf)
   sh(`${BIN}/pg_ctl -D ${dir}/data -l ${dir}/log -w start`)

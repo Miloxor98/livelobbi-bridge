@@ -4,6 +4,7 @@
 // 1 GB in all, and nothing is ever run or opened. Nothing is ever deleted by itself: a file that would go over 1 GB is
 // refused with a clear reason, and the library says when it is getting full (80 percent) so the creator chooses what goes.
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 import crypto from 'crypto'
 
@@ -37,7 +38,7 @@ export function makeMedia({ HOME, total = TOTAL }) {
   try { fs.mkdirSync(DIR, { recursive: true }) } catch {}
   let items = []; try { items = JSON.parse(fs.readFileSync(LIST, 'utf8')) || [] } catch {}
   items = items.filter(i => fs.existsSync(path.join(DIR, i.id + '.' + i.ext)))
-  const save = () => { try { fs.writeFileSync(LIST, JSON.stringify(items)) } catch {} }
+  const save = () => { try { writeAtomic(LIST, JSON.stringify(items)) } catch {} }
   const pub = i => ({ id: i.id, name: i.name, ext: i.ext, kind: AUDIO.includes(i.ext) ? 'audio' : VIDEO.includes(i.ext) ? 'video' : 'image', size: i.size, at: i.at, url: '/m/' + i.id + '.' + i.ext })
   const used = () => items.reduce((a, i) => a + i.size, 0)
   const mb = n => Math.round(n / 1048576)

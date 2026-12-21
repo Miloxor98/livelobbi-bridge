@@ -79,21 +79,40 @@ export const MAIN = {
 export const GAMES = new Set(['king', 'passbomb', 'dontmove', 'minority', 'capfact', 'emoji', 'doors', 'price', 'memory', 'knowme', 'crack', 'treasure', 'vschat', 'choose', 'lyric', 'likely', 'hotseat', 'truths', 'guessme', 'dares', 'hottakes', 'higher', 'describe', 'nameit', 'puzzle', 'zoom', 'scramble', 'wordchain', 'wordrace', 'wheel', 'tug', 'feud', 'draw', 'trivia', 'hangon', 'gamenight'])
 // registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
 // keeps a double press, or a phrase heard twice, from skipping two questions.
-export function registerMain(A, emit) {
-  for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => { emit({ type, cmd }) })
+export function registerMain(A, emit, { onAir = () => null, now = () => Date.now(), later = setTimeout } = {}) {
+  for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => {
+    // the punishment wheel lives in Battle Tools: when the one LiveLobbi source says Battle Tools is not on stream, it is put
+    // on as a layer first and the wheel spins once it has loaded ("spin the punishment wheel" used to do nothing then, A02-10g).
+    // What is already on stays on. If the source never reported what is on, the press is sent as before.
+    if (id === 'battle') { const o = onAir(); if (o && typeof o.game === 'string' && o.game !== 'battle' && !(o.extra || []).includes('battle')) {
+      emit({ type: 'livesrc', cmd: 'layers', extra: (o.extra || []).concat('battle').slice(-8) }); later(() => emit({ type, cmd }), 2500); return } }
+    emit({ type, cmd }) })
   // Game Night: straight to the next game in the plan (the game on now is scored; the standings card is skipped)
   A.register('gn.nextgame', { name: 'Next game in Game Night', group: 'Game Night', cooldown: 1500 }, () => { emit({ type: 'gn', cmd: 'nextGame' }) })
   // a compound command (Assignment 02 task 10): put a game on stream in the one LiveLobbi source, then press its main button
-  // once it has loaded ("Lobbi play Hang On", "Lobbi spin the wheel"). Only the two steps, in order; going back to what was
-  // on before is LobbiFlow's job (Assignment 03), not this action's.
+  // once it has loaded ("Lobbi play Hang On", "Lobbi spin the wheel").
+  // What was on before is remembered, so game.back can put it back (temporary activities in LobbiFlow, "Lobbi go back";
+  // A02-10A, FLOW-BACK-1). The source reports what is on a moment after each change, so for 3 seconds after our own
+  // change we go by what we last asked for, not by its last report.
+  let asked = null, before = null       // asked: { game, at } our last change; before: { game, mine } what game.back restores, and the game we put on
+  const onNow = () => { if (asked && now() - asked.at < 3000) return asked.game; const o = onAir(); return o && typeof o.game === 'string' ? o.game : null }
+  const put = game => { asked = { game, at: now() }; emit({ type: 'livesrc', cmd: 'game', game }) }
   A.register('game.play', { name: 'Show a game on stream and start it', group: 'Games and tools', visual: true, cooldown: 3000, args: { id: 'game' } }, a => {
     const id = String((a && a.id) || '').toLowerCase().replace(/[^a-z]/g, ''), m = MAIN[id]; if (!m || !GAMES.has(id)) return false
-    emit({ type: 'livesrc', cmd: 'game', game: id }); setTimeout(() => emit({ type: m[0], cmd: m[1] }), +(a && a.wait) > 0 ? Math.min(8000, +a.wait) : 2500); return true })
+    const was = onNow(); if (was !== null && was !== id) before = { game: before && before.mine === was ? before.game : was, mine: id }; else if (before) before.mine = id   // a second game.play on top of the first still goes back to what the creator had on
+    put(id); later(() => { if (!asked || asked.game === id) emit({ type: m[0], cmd: m[1] }) }, +(a && a.wait) > 0 ? Math.min(8000, +a.wait) : 2500); return true })
+  // put back what was on stream before the last game.play (another game, or nothing). Once: a second press has nothing to
+  // put back and says so. Unknown when the source never reported what was on.
+  A.register('game.back', { name: 'Put back what was on stream before', group: 'Games and tools', visual: true, cooldown: 1000 }, () => {
+    if (!before) return false
+    // the creator changed the game by hand since: that choice stands, there is nothing of ours to put back
+    const cur = onNow(); if (cur !== null && cur !== before.mine) { before = null; return false }
+    const g = before.game; before = null; put(g); return true })
   // LobbiArcade: start (the game picked, or the one named), pause, resume, restart, through its stream page's own messages
   const arc = cmd => extra => emit(Object.assign({ type: 'arcade', cmd }, extra || {}))
   A.register('arcade.start', { name: 'Start the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 1500, feature: 'arcade', args: { game: 'arcadegame' } }, a => { const g = String((a && a.game) || '').replace(/[^a-z]/g, ''); if (g) arc('game')({ game: g }); else arc('restart')(); arc('pause')({ on: false }) })
   A.register('arcade.pause', { name: 'Pause the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 800, feature: 'arcade' }, () => arc('pause')({ on: true }))
   A.register('arcade.resume', { name: 'Resume the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 800, feature: 'arcade' }, () => arc('pause')({ on: false }))
   A.register('arcade.restart', { name: 'Restart the Arcade game', group: 'LobbiArcade', visual: true, cooldown: 1500, feature: 'arcade' }, () => arc('restart')())
-  return Object.keys(MAIN).map(id => 'tool.' + id).concat('gn.nextgame', 'game.play', 'arcade.start', 'arcade.pause', 'arcade.resume', 'arcade.restart')
+  return Object.keys(MAIN).map(id => 'tool.' + id).concat('gn.nextgame', 'game.play', 'game.back', 'arcade.start', 'arcade.pause', 'arcade.resume', 'arcade.restart')
 }

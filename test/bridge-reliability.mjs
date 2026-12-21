@@ -159,8 +159,11 @@ ws.close()
 
 // ---------- 4. long session ----------
 // Each burst is 24,000 TikTok messages, every viewer new (chat, likes, gifts, joins, viewer counts): about 10 minutes of a
-// very busy LIVE (40 a second). Four bursts, about 40 minutes, fast-forwarded.
-const N = 24000, heap = [], NB = +process.env.LL_BURSTS || 4
+// very busy LIVE (40 a second). Twelve bursts, about two hours, fast-forwarded. The Bridge's per-viewer tables have limits
+// and fill up over the first hour (memory climbs until then, with dips when a table is trimmed), so "flat" is judged on the
+// second hour: the highest of the last three bursts against the highest of the three before. Four bursts measured the
+// filling-up and failed by 0.3 MB once the newer tables were added (TEST-MEM-1); a real leak of 0.7 MB per 10 minutes fails here.
+const N = 24000, heap = [], NB = Math.max(12, +process.env.LL_BURSTS || 12)
 for (let k = 0; k < NB; k++) {
   for (let i = 0; i < N; i += 2000) await ctl('/burst', { n: 2000, from: k * N + i })
   await sleep(1200)   // the recap file is saved 0.8 s after the last change
@@ -181,6 +184,6 @@ const gifters = Object.keys(recap.coins || {}).length, MB = n => (n / 1048576).t
   ok(named === 5000 && taps === 60000 && oth.viewers === 55000, `a like bundle held while the relay is down stays capped and loses no taps (${named} named, ${oth.viewers} others, ${taps} taps)`)
   ok(r.viewers <= 20000 && r.messages === 100000 && r.namedTaps === 200000 && r.roomTotal === 200000, `the like diagnostic keeps at most 20,000 viewers and still counts every tap (${r.viewers} kept, ${r.messages} messages, ${r.namedTaps} taps)`) }
 ok(recap.total >= 4 * N / 5 && gifters <= 10000, `the LIVE recap keeps at most 10,000 gifters and every coin (${gifters} kept of ${4 * N / 5}, ${recap.total} coins)`)
-ok(heap[NB - 1] - heap[NB - 3] < 4 * 1048576, `memory stays flat over the last 20 minutes of messages (heap after each 10 minutes: ${heap.map(MB).join(', ')} MB)`)
+{ const hi = a => Math.max(...a); ok(hi(heap.slice(NB - 3)) - hi(heap.slice(NB - 6, NB - 3)) < 2 * 1048576, `memory stays flat over the second hour of messages (heap after each 10 minutes: ${heap.map(MB).join(', ')} MB)`) }
 await ctl('/mode', { mode: 'fail' })
 p.kill('SIGKILL'); done()
