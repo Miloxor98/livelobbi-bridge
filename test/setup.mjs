@@ -81,7 +81,7 @@ S = makeSetup({ HOME, deps })
 ok(S.state().points.filter(p => !p.undone).length === 2 && S.state().owned.length >= nf, 'restore points and the ledger survive a restart')
 await S.undo(); const u = await S.undo()
 ok(u.ok && !u.errors.length && W.flows.size === 1 && W.flows.has('mine') && W.voice.size === 1 && W.sets.size === 1 && W.layout.mode === 'regular' && W.test.level === 'calm' && W.layout.profiles.regular.length === 1 && W.layout.profiles.regular[0].w === 100, 'Undo of everything: what setup added is gone, values and the marked zones are back, the creator\'s own things stay', [W.flows.size, W.voice.size, W.sets.size, W.layout.mode])
-ok(!S.state().prefs.theme && !S.state().prefs.guide && W.sent.filter(e => e.type === 'llguide').pop().rects.length === 0 && S.state().answers === null && (await S.undo()).ok === false, 'prefs and the guide are back too (every tool is told), and another Undo has nothing to undo')
+ok(!S.state().prefs.theme && (g => g && !g.rects.length && !Object.keys(g.regions).length && g.at > 0)(S.state().prefs.guide) && W.sent.filter(e => e.type === 'llguide').pop().rects.length === 0 && S.state().answers === null && (await S.undo()).ok === false, 'prefs are back and the guide is empty and dated (every tool and the Control Center take it over), and another Undo has nothing to undo')
 // the creator deleted one of setup's flows by hand before Undo: Undo still finishes
 await S.apply({ kinds: ['battle'], extras: ['alerts'] }); const mine = [...W.flows.keys()].find(k => k !== 'mine'); W.flows.delete(mine)
 ok((await S.undo()).ok && W.flows.size === 1, 'something already removed by hand does not stop Undo')

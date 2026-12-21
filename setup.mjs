@@ -185,7 +185,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     else if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade } }
     else if (u.op === 'layout' && deps.layout && u.mode) deps.layout.set({ mode: u.mode })
     else if (u.op === 'zones' && deps.layout) deps.layout.set({ profiles: u.profiles })
-    else if (u.op === 'guide') { if (u.was) { D.prefs.guide = Object.assign({}, u.was, { at: now() }); guideOut(D.prefs.guide) } else { delete D.prefs.guide; guideOut({ rects: [], regions: {}, at: now() }) } }
+    else if (u.op === 'guide') { if (u.was) { D.prefs.guide = Object.assign({}, u.was, { at: now() }); guideOut(D.prefs.guide) } else { D.prefs.guide = { rects: [], regions: {}, at: now() }; guideOut(D.prefs.guide) } }   // empty and dated, so pages holding an older guide take this over
     else if (u.op === 'test' && deps.test) deps.test.configure(u.cfg)
   }
   const ctx = () => ({ calibrated: !!(deps.layout && (deps.layout.get() || {}).calibrated) })
