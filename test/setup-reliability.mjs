@@ -13,12 +13,13 @@ const A = { kinds: ['battle', 'gamenight'], battles: 'often', auto: 'lots', extr
   zones: { regular: [{ id: 'face', x: 300, y: 300, w: 400, h: 500 }] } }
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'llsr-'))
 function world(over = {}) {
-  const W = { flows: new Map(), voice: new Map(), sets: new Map(), layout: { mode: 'regular', calibrated: false, profiles: {} }, test: { level: 'normal' }, testOn: false, live: false, sent: [], calls: [], inflight: 0, maxInflight: 0, feat: { flow: true, voice: true, sets: true, layouts: true }, delay: 0, failDel: new Set(), n: 0 }
+  const W = { flows: new Map(), voice: new Map(), sets: new Map(), layout: { mode: 'regular', calibrated: false, profiles: {} }, test: { level: 'normal' }, mom: { pre: 15, post: 15, sec: 30, mvp: false, win: true }, testOn: false, live: false, sent: [], calls: [], inflight: 0, maxInflight: 0, feat: { flow: true, voice: true, sets: true, layouts: true }, delay: 0, failDel: new Set(), n: 0 }
   const slow = async () => { W.inflight++; W.maxInflight = Math.max(W.maxInflight, W.inflight); if (W.delay) await new Promise(r => setTimeout(r, W.delay)); W.inflight-- }
   const deps = {
     get flow() { return W.feat.flow ? { fromTemplate: async (id, a) => { await slow(); const rid = 'f' + (++W.n); W.flows.set(rid, { id: rid, t: id, a }); W.calls.push('flow+' + rid); (over.afterFlow || (() => {}))(W); return { id: rid } }, remove: id => { if (W.failDel.has(id)) throw new Error('owner refused'); W.flows.delete(id) }, fp: id => W.flows.has(id) ? JSON.stringify(W.flows.get(id)) : undefined } : null },
     get voice() { return W.feat.voice ? { add: async c => { await slow(); const id = 'v' + (++W.n); W.voice.set(id, c); return { ok: true, id } }, del: id => { W.voice.delete(id) }, fp: id => W.voice.has(id) ? JSON.stringify(W.voice.get(id)) : undefined } : null },
     get sets() { return W.feat.sets ? { save: async j => { await slow(); const id = 's' + (++W.n); W.sets.set(id, j); return { ok: true, id } }, del: id => { W.sets.delete(id) }, fp: id => W.sets.has(id) ? JSON.stringify(W.sets.get(id)) : undefined } : null },
+    get moments() { return W.feat.moments === false ? null : { get: () => ({ ...W.mom }), set: p => { Object.assign(W.mom, p); return { ...W.mom } } } },
     get layout() { return W.feat.layouts ? { get: () => JSON.parse(JSON.stringify(W.layout)), set: p => { Object.assign(W.layout, JSON.parse(JSON.stringify(p))); if (p.profiles) W.layout.calibrated = true; return W.layout } } : null },
     test: { config: () => ({ ...W.test }), configure: j => { W.test = { ...j } }, on: () => W.testOn, set: (on, lvl) => { W.testOn = !!on; if (lvl) W.test.level = lvl }, live: () => W.live },
     send: ev => W.sent.push(ev) }
@@ -110,7 +111,26 @@ const disk = HOME => JSON.parse(fs.readFileSync(path.join(HOME, 'setup.json'), '
   W.feat.voice = true; W.feat.flow = true; const r2 = await S.apply(A); ok(W.flows.size >= 2 && W.voice.size >= 2, 'turned on later, the next apply adds them', r2.skipped) }
 
 // ---------- 8. Practice LIVE ----------
-{ const HOME = tmp(), { W, deps } = world(); let t = 1000; const S = mk(HOME, deps, { now: () => t, watch: false }); if (!S.practice) { ok(false, 'engine has no practice lease'); T.done(); process.exit(0) }
+{ const HOME = tmp(), { W, deps } = world(); let t = 1000; const S = mk(HOME, deps, { now: () => t, watch: false }); if (!S.practice) { ok(false, 'engine has no practice lease'); // ---------- 9. a stream source opened later gets setup's theme, marked with when it was chosen ----------
+{ const HOME = tmp(), { W, deps } = world(), S = mk(HOME, deps)
+  ok(S.themeReplay() === null, 'no theme chosen yet: nothing to replay')
+  await S.apply({ kinds: ['social'], theme: 'frost', shade: 'light', extras: [] })
+  const m = S.themeReplay(), live = W.sent.find(e => e.cmd === 'theme')
+  ok(m && m.theme === 'frost' && m.look === 'light' && m.setupAt === S.state().prefs.themeAt && live && live.setupAt === m.setupAt, 'the replay carries the theme, the look and when it was chosen, the same as the live message')
+  await S.undo(); ok(S.themeReplay() === null, 'after Undo there is nothing to replay (a source opened later keeps whatever it had)') }
+
+// ---------- 10. Moments: only the clip settings, never switched on, and Undo keeps what the creator changed ----------
+{ const HOME = tmp(), { W, deps } = world(), S = mk(HOME, deps)
+  await S.apply({ kinds: ['social'], extras: [], record: 'lots' })
+  ok(W.mom.sec === 45 && W.mom.pre === 20 && W.mom.mvp === true && S.state().prefs.record === 'lots' && !('on' in W.mom), 'a creator who wants every highlight gets longer clips, MVP and win moments; recording itself is not touched')
+  W.mom.sec = 60   // the creator changed the length afterwards
+  const u = await S.undo()
+  ok(W.mom.sec === 60 && W.mom.pre === 15 && W.mom.mvp === false && u.kept.some(k => k.id === 'moments.sec') && S.state().prefs.record === undefined, 'Undo puts back what setup changed and keeps the length the creator set')
+  await S.apply({ kinds: ['social'], extras: [], record: 'off' }); ok(W.mom.pre === 15 && !S.state().status.record.why, 'recording "off" changes no Moments setting') }
+{ const HOME = tmp(), { W, deps } = world(); W.feat.moments = false; const S = mk(HOME, deps), r = await S.apply({ kinds: ['social'], extras: [], record: 'highlights' })
+  ok(r.skipped.some(x => x.id === 'record' && /Moments is not on/.test(x.why)) && W.mom.sec === 30 && S.state().available.moments === false, 'with Moments off for the account the clip settings are skipped with the reason, nothing is faked') }
+
+T.done(); process.exit(0) }
   W.live = true; let p = await S.practice.start(); ok(p.ok === false && p.why === 'live' && !W.testOn, 'never starts while a real LIVE is connected')
   W.live = false; W.testOn = true; p = await S.practice.start(); ok(p.ok === false && p.why === 'test-on' && W.testOn, 'never takes over a Test mode someone started')
   p = await S.practice.stop(); ok(W.testOn === true, 'and stopping a practice that was not started leaves their Test mode on')
@@ -120,5 +140,24 @@ const disk = HOME => JSON.parse(fs.readFileSync(path.join(HOME, 'setup.json'), '
   p = await S.practice.start(); W.live = true; S.practice.check(); ok(!W.testOn, 'a real LIVE that connects during a practice stops it at once')
   W.live = false; W.testOn = false; p = await S.practice.start(); W.testOn = false; S.practice.check(); ok(!S.state().practice, 'if someone else turned Test mode off, the practice lets go')
   const lvl = W.test.level; await S.practice.start(); await S.practice.stop(); ok(W.test.level === lvl, 'practice does not change the creator\'s Test mode level') }
+
+// ---------- 9. a stream source opened later gets setup's theme, marked with when it was chosen ----------
+{ const HOME = tmp(), { W, deps } = world(), S = mk(HOME, deps)
+  ok(S.themeReplay() === null, 'no theme chosen yet: nothing to replay')
+  await S.apply({ kinds: ['social'], theme: 'frost', shade: 'light', extras: [] })
+  const m = S.themeReplay(), live = W.sent.find(e => e.cmd === 'theme')
+  ok(m && m.theme === 'frost' && m.look === 'light' && m.setupAt === S.state().prefs.themeAt && live && live.setupAt === m.setupAt, 'the replay carries the theme, the look and when it was chosen, the same as the live message')
+  await S.undo(); ok(S.themeReplay() === null, 'after Undo there is nothing to replay (a source opened later keeps whatever it had)') }
+
+// ---------- 10. Moments: only the clip settings, never switched on, and Undo keeps what the creator changed ----------
+{ const HOME = tmp(), { W, deps } = world(), S = mk(HOME, deps)
+  await S.apply({ kinds: ['social'], extras: [], record: 'lots' })
+  ok(W.mom.sec === 45 && W.mom.pre === 20 && W.mom.mvp === true && S.state().prefs.record === 'lots' && !('on' in W.mom), 'a creator who wants every highlight gets longer clips, MVP and win moments; recording itself is not touched')
+  W.mom.sec = 60   // the creator changed the length afterwards
+  const u = await S.undo()
+  ok(W.mom.sec === 60 && W.mom.pre === 15 && W.mom.mvp === false && u.kept.some(k => k.id === 'moments.sec') && S.state().prefs.record === undefined, 'Undo puts back what setup changed and keeps the length the creator set')
+  await S.apply({ kinds: ['social'], extras: [], record: 'off' }); ok(W.mom.pre === 15 && !S.state().status.record.why, 'recording "off" changes no Moments setting') }
+{ const HOME = tmp(), { W, deps } = world(); W.feat.moments = false; const S = mk(HOME, deps), r = await S.apply({ kinds: ['social'], extras: [], record: 'highlights' })
+  ok(r.skipped.some(x => x.id === 'record' && /Moments is not on/.test(x.why)) && W.mom.sec === 30 && S.state().available.moments === false, 'with Moments off for the account the clip settings are skipped with the reason, nothing is faked') }
 
 T.done()

@@ -41,13 +41,14 @@ ok(!keys(P({ kinds: ['social'] })).includes('zones') && keys(P({ kinds: ['social
 
 // ---- apply, the ledger and undo through stand-ins ----
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'llsetup-'))
-const W = { flows: new Map([['mine', { id: 'mine' }]]), voice: new Map([['c0', { name: 'my own' }]]), sets: new Map([['s0', { name: 'My set' }]]), layout: { mode: 'regular', calibrated: true, profiles: { regular: [{ id: 'face', x: 1, y: 1, w: 100, h: 100 }], battle: [] } }, test: { level: 'calm', every: 9 }, sent: [] }
+const W = { mom: { pre: 15, post: 15, sec: 30, mvp: false, win: true }, flows: new Map([['mine', { id: 'mine' }]]), voice: new Map([['c0', { name: 'my own' }]]), sets: new Map([['s0', { name: 'My set' }]]), layout: { mode: 'regular', calibrated: true, profiles: { regular: [{ id: 'face', x: 1, y: 1, w: 100, h: 100 }], battle: [] } }, test: { level: 'calm', every: 9 }, sent: [] }
 let n = 0
 const deps = {
   flow: { fromTemplate: (t, a) => { if (t === 'gift-next') throw new Error('Game Night is not on for this account'); const id = t + '-' + (++n); W.flows.set(id, { t, a }); return { id } }, remove: id => W.flows.delete(id) },
   voice: { add: c => { const id = 'v' + (++n); W.voice.set(id, c); return { ok: true, id } }, del: id => W.voice.delete(id) },
   layout: { get: () => JSON.parse(JSON.stringify(W.layout)), set: p => { if (p.mode) W.layout.mode = p.mode; if (p.profiles) Object.assign(W.layout.profiles, p.profiles) } },
   sets: { save: j => { const id = 'S' + (++n); W.sets.set(id, j); return { ok: true, id } }, del: id => W.sets.delete(id) },
+  moments: { get: () => ({ ...W.mom }), set: p => { Object.assign(W.mom, p); return { ...W.mom } } },
   test: { config: () => ({ ...W.test }), configure: j => { W.test = { ...j } } },
   send: ev => W.sent.push(ev)
 }
@@ -60,7 +61,7 @@ ok(W.flows.size === 1 + nf && W.flows.has('mine'), 'flows are added next to the 
 ok(W.voice.has('c0') && W.sets.has('s0') && W.sets.size === 3 && W.layout.mode === 'automated' && W.test.level === 'busy' && W.test.every === 9, 'own commands and sets stay; layout mode and Test level set; other Test settings kept')
 ok(W.sent.some(e => e.type === 'livesrc' && e.cmd === 'theme' && e.theme === 'gold' && e.look === 'dark'), 'the theme is sent to the one LiveLobbi source, which themes every tool')
 ok(W.layout.profiles.regular.length === 2 && W.layout.profiles.regular[1].id === 'input' && W.sent.filter(e => e.type === 'llguide').length === 1 && W.sent.find(e => e.type === 'llguide').regions.game.w === 800 && S.state().prefs.guide.rects.length === 1, 'the marked zones go to Layouts, and the guide is kept and told to every tool')
-ok(S.state().prefs.theme === 'gold' && S.state().prefs.present === 'automated' && S.state().prefs.favorites.includes('gamenight') && S.state().prefs.lobbiviewWs === 'All-in-One View', 'prefs hold theme, presentation, favorites and the LobbiView workspace for other pages')
+ok(S.state().prefs.theme === 'gold' && S.state().prefs.present === 'automated' && S.state().prefs.favorites.includes('trivia') && S.state().prefs.lobbiviewWs === 'All-in-One View', 'prefs hold theme, presentation, favorites and the LobbiView workspace for other pages')
 ok(S.state().status['flow.gift-next'].ok === false && S.state().status['flow.gift-wheel'].ok === true && S.state().status.theme.ok === true, 'the state says what really happened to each item (done, or not and why)')
 // running setup again does not double anything (the ledger): unchanged items are left alone, a changed one is replaced
 const before = [...W.flows.keys()].join()

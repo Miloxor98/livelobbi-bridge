@@ -668,5 +668,8 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // setting falls back until the permission is back and the creator picks it again.
   const capOff = () => { const was = C.src === 'tiktok'; stop(); try { clean() } catch {} if (was) { C.src = 'obs'; C.exp = false; save(); send({ type: 'momentsState', on: false, error: 'The experimental playback recording is off for this account. Pick another source.' }) } return was }
   const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
-  return { suspend, resume, capOff, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  // the clip settings Guided Setup may set (never on/off, the source or the folder: those need the creator's own OBS and folder)
+  const clipCfg = () => ({ pre: C.pre, post: C.post, sec: C.sec, mvp: !!C.mvp, win: !!C.win })
+  function clipSet(j) { for (const k of ['pre', 'post']) if (k in j) C[k] = Math.max(5, Math.min(60, +j[k] || 15)); if ('sec' in j) C.sec = Math.max(10, Math.min(120, +j.sec || 30)); for (const k of ['mvp', 'win']) if (k in j) C[k] = !!j[k]; save(); return clipCfg() }
+  return { clipCfg, clipSet, suspend, resume, capOff, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }

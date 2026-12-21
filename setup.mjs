@@ -90,7 +90,8 @@ export const PRIORITY = { winner: 5, battle: 4, alert: 3, rules: 2, leaderboard:
 export const presentFor = mode => PRESENT[mode === 'immersive' ? 'automated' : mode] || PRESENT.regular
 
 // ---------- the three profiles: what each brings ----------
-const GAMES = { battle: ['battle', 'scoreboard', 'wheel'], gamenight: ['gamenight', 'trivia', 'hangon', 'wordrace', 'scramble', 'feud'], social: ['essentials', 'wheel', 'hottakes', 'likely', 'overlays'] }
+// the Control Center's own game ids (its LobbiPlay Favorites shows only audience games)
+const GAMES = { battle: ['wheel', 'tug', 'trivia'], gamenight: ['trivia', 'hangon', 'wordrace', 'scramble', 'feud'], social: ['wheel', 'hottakes', 'draw', 'nameit'] }
 export const AREAS = ['screen', 'theme', 'layout', 'games', 'sets', 'flows', 'voice', 'lobbiview', 'recording', 'demo']
 export function makePlan(raw) {
   const a = cleanAnswers(raw), items = []
@@ -133,7 +134,9 @@ export function makePlan(raw) {
   // LobbiView: the workspace it opens with
   add('lobbiview', 'lobbiview', 'LobbiView: ' + LV_TEMPLATES[a.lobbiview][0], a.lobbiview === 'scratch' ? 'LobbiView opens plain; arrange it yourself.' : 'LobbiView opens in its "' + LV_TEMPLATES[a.lobbiview][1] + '" workspace. Change it there any time.', 'prefs', { lobbiview: a.lobbiview, lobbiviewWs: LV_TEMPLATES[a.lobbiview][1] })
   // recording
-  add('recording', 'record', 'Moments: ' + { off: 'off', highlights: 'big moments only', lots: 'every highlight' }[a.record], a.record === 'off' ? 'Nothing is saved by itself.' : 'Clips stay on this computer.', 'prefs', { record: a.record })
+  // Moments: only the clip lengths and what is clipped by itself. Recording is never switched on here (that needs the creator's own OBS or folder).
+  const CLIP = { highlights: { pre: 15, post: 15, sec: 30, mvp: true, win: true }, lots: { pre: 20, post: 20, sec: 45, mvp: true, win: true } }
+  add('recording', 'record', 'Moments: ' + { off: 'off', highlights: 'big moments only', lots: 'every highlight' }[a.record], a.record === 'off' ? 'Nothing is saved by itself.' : 'Clips of ' + CLIP[a.record].sec + ' seconds, and your MVP and win moments. Clips stay on this computer. Recording itself you switch on in Moments.', a.record === 'off' ? 'prefs' : 'moments', a.record === 'off' ? { record: a.record } : { record: a.record, clip: CLIP[a.record] })
   // the demo: Test mode at a level that fits
   add('demo', 'test.level', 'Practice LIVE: ' + (lots ? 'busy' : 'normal'), 'The practice LIVE uses this level. Nothing reaches TikTok.', 'test', { level: lots ? 'busy' : 'normal' })
   const prefs = { theme: a.theme, shade: a.shade, present: mode, favorites: fav.slice(0, 8), recommended: fav.slice(0, 4), kinds: a.kinds }
@@ -143,7 +146,7 @@ export function makePlan(raw) {
 // ---------- apply, the ledger, restore points, undo ----------
 // deps: { flow: { fromTemplate(template, answers) -> { id }, remove(id), fp?(id) }, voice: { add(cmd) -> { id }, del(id), fp?(id) } | null,
 //         layout: { get(), set(p) } | null, sets: { save(j) -> { id }, del(id), fp?(id) } | null,
-//         test: { config(), configure(j), on?(), set?(on, level), live?() }, send(ev) }.
+//         moments: { get(), set(p) } | null (clip lengths only), test: { config(), configure(j), on?(), set?(on, level), live?() }, send(ev) }.
 // Each dep is looked at when it is used (a getter may answer null while its feature is off), never once at start.
 // Any missing system: its items are skipped and reported, never faked.
 //   fp(id) is a fingerprint of what the owner holds for that id. Setup stores it when it adds something. At Undo (or when setup
@@ -165,7 +168,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const dep = k => { try { return deps[k] || null } catch { return null } }
   const guideOut = g => { try { deps.send && deps.send({ type: 'llguide', rects: g.rects || [], regions: g.regions || {}, at: g.at || now(), sim: true }) } catch {} }
-  const themeOut = t => { try { deps.send && deps.send({ type: 'livesrc', cmd: 'theme', theme: t.theme, look: t.shade === 'light' ? 'light' : 'dark' }) } catch {} }
+  const themeOut = t => { try { deps.send && deps.send({ type: 'livesrc', cmd: 'theme', theme: t.theme, look: t.shade === 'light' ? 'light' : 'dark', setupAt: D.prefs.themeAt }) } catch {} }
   // one operation at a time: apply, Undo and recovery queue behind each other
   let chain = Promise.resolve(), busy = false
   const lock = fn => { const run = chain.then(async () => { busy = true; try { return await fn() } finally { busy = false } }); chain = run.catch(() => {}); return run }
@@ -194,10 +197,12 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     if (it.op === 'prefs') { const was = {}; for (const k of Object.keys(A)) was[k] = copy(D.prefs[k]) ?? null; return { u: { op: 'prefs', was }, run: () => { Object.assign(D.prefs, copy(A)) } } }
     // the theme of every tool: the one LiveLobbi source applies it (the same message the Control Center's theme picker sends).
     // The source does not report its theme, so Undo can only go back to a theme setup itself set before.
-    if (it.op === 'theme') { const was = D.prefs.theme ? { theme: D.prefs.theme, shade: D.prefs.shade || 'dark' } : null; return { u: { op: 'theme', was }, run: () => { D.prefs.theme = A.theme; D.prefs.shade = A.shade; themeOut(A) } } }
+    if (it.op === 'theme') { const was = D.prefs.theme ? { theme: D.prefs.theme, shade: D.prefs.shade || 'dark' } : null; return { u: { op: 'theme', was }, run: () => { D.prefs.theme = A.theme; D.prefs.shade = A.shade; D.prefs.themeAt = now(); themeOut(A) } } }
     if (it.op === 'layout') { const L = dep('layout') && dep('layout').get(); if (!L) throw new Error('Layouts are not on for this account'); return { u: { op: 'layout', mode: L.mode, wrote: A.mode }, run: () => dep('layout').set({ mode: A.mode }) } }
     if (it.op === 'zones') { const L = dep('layout') && dep('layout').get(); if (!L) throw new Error('Layouts are not on for this account'); const was = {}; for (const k of Object.keys(A.profiles)) was[k] = copy(L.profiles[k]) ?? null
       return { u: { op: 'zones', profiles: was, wrote: copy(A.profiles) }, run: () => dep('layout').set({ profiles: A.profiles }) } }
+    if (it.op === 'moments') { const M = dep('moments'); if (!M) throw new Error('Moments is not on for this account yet, so clip settings were left as they are'); const was = copy(M.get()), rec = copy(D.prefs.record) ?? null
+      return { u: { op: 'moments', was, rec, wrote: copy(A.clip) }, run: () => { M.set(A.clip); D.prefs.record = A.record } } }
     if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; return { u: { op: 'guide', was }, run: () => { D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide) } } }
     if (it.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available'); const was = copy(T.config()); return { u: { op: 'test', cfg: was, wrote: A.level }, run: () => T.configure({ ...was, level: A.level }) } }
     throw new Error('unknown step')
@@ -205,13 +210,16 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
   // put one value back, unless the creator changed it after setup (then it is kept and listed)
   async function unsetValue(u, kept) {
     if (u.op === 'prefs') { for (const k of Object.keys(u.was)) { if (u.was[k] === null) delete D.prefs[k]; else D.prefs[k] = u.was[k] } return }
-    if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade } return }
+    if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; D.prefs.themeAt = now(); themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade; delete D.prefs.themeAt } return }
     if (u.op === 'guide') { D.prefs.guide = u.was ? Object.assign({}, u.was, { at: now() }) : { rects: [], regions: {}, at: now() }; guideOut(D.prefs.guide); return }   // empty and dated, so pages holding an older guide take this over
     if (u.op === 'layout') { const L = dep('layout'), cur = L && L.get(); if (!cur) throw new Error('Layouts are not on for this account')
       if (u.mode && u.wrote !== undefined && cur.mode !== u.wrote) kept.push({ id: 'layout', why: 'You changed the layout mode after setup, so it stays as you set it.' }); else if (u.mode) L.set({ mode: u.mode }); return }
     if (u.op === 'zones') { const L = dep('layout'), cur = L && L.get(); if (!cur) throw new Error('Layouts are not on for this account'); const back = {}
       for (const k of Object.keys(u.wrote || u.profiles)) { if (u.wrote && !same(cur.profiles[k], u.wrote[k])) kept.push({ id: 'zones.' + k, why: 'You moved your ' + k + ' screen areas after setup, so they stay as you set them.' }); else back[k] = u.profiles[k] }
       if (Object.keys(back).length) L.set({ profiles: back }); return }
+    if (u.op === 'moments') { const M = dep('moments'); if (!M) throw new Error('Moments is not on for this account'); const cur = M.get() || {}, back = {}
+      for (const k of Object.keys(u.wrote || {})) { if (cur[k] !== u.wrote[k]) kept.push({ id: 'moments.' + k, why: 'You changed the Moments ' + k + ' setting after setup, so it stays as you set it.' }); else back[k] = u.was[k] }
+      if (Object.keys(back).length) M.set(back); if (u.rec === null) delete D.prefs.record; else D.prefs.record = u.rec; return }
     if (u.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available')
       if (u.wrote !== undefined && (T.config() || {}).level !== u.wrote) kept.push({ id: 'test', why: 'You changed the Test mode level after setup, so it stays as you set it.' }); else T.configure(u.cfg); return }
   }
@@ -244,8 +252,10 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     // status[item id] = { ok, why?, at }: what really happened the last time that item was applied (the review shows this,
     // so nothing is called ready because a preference was saved)
     state: () => ({ answers: D.answers, prefs: D.prefs, status: D.status, owned: Object.keys(D.owned), calibrated: ctx().calibrated, interrupted: interrupted(), practice: !!PR,
-      available: { flow: !!dep('flow'), voice: !!dep('voice'), sets: !!dep('sets'), layout: !!dep('layout'), test: !!dep('test') },
+      available: { flow: !!dep('flow'), voice: !!dep('voice'), sets: !!dep('sets'), layout: !!dep('layout'), test: !!dep('test'), moments: !!dep('moments') },
       points: D.points.map(p => ({ id: p.id, at: p.at, areas: p.areas || null, done: p.done.length, skipped: p.skipped.length, undone: !!p.undone, pending: !!p.pending })), questions: QUESTIONS.map(({ show, ...q }) => q), lobbiview: LV_TEMPLATES, areas: AREAS }),
+    // a stream source that opens later gets the theme setup chose, marked with when it was chosen, so it never replaces a theme picked after that
+    themeReplay: () => D.prefs.theme && D.prefs.themeAt ? { type: 'livesrc', cmd: 'theme', theme: D.prefs.theme, look: D.prefs.shade === 'light' ? 'light' : 'dark', setupAt: D.prefs.themeAt } : null,
     questions: (raw, c) => questionsFor(raw, c || ctx()),
     plan: raw => makePlan(raw),
     // only=[item ids] (else every item not in answers.off); areas=[area ids] limits the whole apply to those sections

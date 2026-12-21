@@ -627,6 +627,7 @@ wss.on('connection', (ws, req) => {
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
   ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
+  try { const tr = SETUP && FEAT.can('setup') && SETUP.themeReplay(); if (tr) ws.send(JSON.stringify(tr)) } catch {}   // Guided Setup's theme, for a source opened after it was chosen (never over a newer pick: the page compares setupAt)
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
@@ -926,6 +927,7 @@ SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
   get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
   get voice() { return VOICE && FEAT.can('voice') ? { add: c => VOICE.command({ op: 'add', cmd: c }), del: id => VOICE.command({ op: 'del', id }), fp: id => { const c = ((VOICE.state() || {}).commands || []).find(x => x.id === id); return c ? JSON.stringify({ name: c.name, phrases: c.phrases, action: c.action }) : undefined } } : null },
   get layout() { return FEAT.can('layouts') ? { get: () => LAYOUT.get(), set: p => LAYOUT.set(p) } : null },
+  get moments() { return FEAT.can('moments') ? { get: () => MOMENTS.clipCfg(), set: p => MOMENTS.clipSet(p) } : null },
   get sets() { return { save: j => LIVE.sets.save(j, { keep: true }), del: id => LIVE.sets.del(id), fp: id => { const s = LIVE.sets.get(id); return s ? JSON.stringify(s) : undefined } } },
   test: { config: () => TM.config(), configure: j => TM.configure(j), on: () => TM.on(), set: (on, level) => TM.set(on, level), live: () => state === 'live' },
   send: ev => send(ev) } })
