@@ -1,6 +1,7 @@
 // LobbiSchool progress on this computer: which lessons the creator finished, so every LiveLobbi screen agrees.
 // Small JSON only: lesson ids with a version number or a time.
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 export function makeSchool({ HOME }) {
   const F = path.join(HOME, 'school.json')
@@ -17,7 +18,7 @@ export function makeSchool({ HOME }) {
       const d = clean(j.done), s = clean(j.seen)
       for (const k in d) S.done[k] = Math.max(S.done[k] || 0, d[k])
       for (const k in s) S.seen[k] = Math.max(S.seen[k] || 0, s[k])
-      try { fs.writeFileSync(F, JSON.stringify(S)) } catch {}
+      try { writeAtomic(F, JSON.stringify(S)) } catch {}
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(S))
     })
     return true

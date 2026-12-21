@@ -2,6 +2,7 @@
 // The Bridge shrinks big ProRes/MOV files into small see-through WebM videos, keeps a library with the
 // rules for each one, serves the files to the player overlay, and records battle messages in learning mode.
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
@@ -31,7 +32,7 @@ export function makeFx({ HOME, send, getUser, allowed = () => false, act = null 
   // an MVP person's whole set, now, whatever their links say they wait for (a tap, LobbiVoice, a hotkey or Stream Deck)
   const findPerson = k => { k = String(k || '').replace(/^@/, '').trim().toLowerCase(); return (lib.people || []).find(p => p.id === k || p.who === k) }
   const playSet = k => { const p = findPerson(k); if (!p || !(p.links || []).some(l => l.id || l.sound)) return false; send({ type: 'fx', cmd: 'set', who: p.who, manual: true }); return true }
-  const save = () => { try { fs.writeFileSync(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send(libMsg()); syncKeys(); syncSound() }
+  const save = () => { try { writeAtomic(LIB, JSON.stringify(lib, null, 1)) } catch {} ; send(libMsg()); syncKeys(); syncSound() }
   const isDev = () => { try { return !!allowed() } catch { return false } }
 
   // ---------- learning mode: every battle-related message goes to a file on the Desktop ----------

@@ -2,6 +2,7 @@
 // Each streamer connects their own free Spotify developer app (Spotify only lets small apps have 5 users),
 // so the login stays on this computer: ~/.livelobbi/songs.json. LiveLobbi never sees it.
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 import crypto from 'crypto'
 
@@ -30,7 +31,7 @@ export function makeSongs({ HOME, send, live, provider = 'spotify' }) {
   S.list = Array.isArray(S.list) ? S.list : []; S.credits = S.credits || {}
   // songs handed over by an older Bridge have no hand-over time: stamp them now, so they can be forgotten and cleaned up
   S.list.forEach(r => { if (r.sent && !r.sentAt) r.sentAt = Date.now() })
-  const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(S), { mode: 0o600 }) } catch {} }
+  const save = () => { try { writeAtomic(FILE, JSON.stringify(S), { mode: 0o600 }) } catch {} }
   let token = '', tokenUntil = 0, pkce = null, me = '', err = '', player = null, playerAt = 0, sentFor = '', now = null, votes = new Set(), votesFor = '', lastPush = ''
 
   // ---------- login (PKCE: no secret needed) ----------

@@ -1,6 +1,7 @@
 // This LIVE: one shared count for every tool (coins each viewer sent, likes, follows, songs played, game winners,
 // battles), the LIVE recap, saved layout sets across tools, and hotkeys (keyboard, Stream Deck, global).
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 import crypto from 'crypto'
 
@@ -15,7 +16,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
   let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
   function archive() {
-    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); fs.writeFileSync(FH, JSON.stringify(H)) } catch {}
+    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); writeAtomic(FH, JSON.stringify(H)) } catch {}
   }
   const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, likeN: 0, viewN: 0, viewSum: 0, songs: [], wins: [], battles: [] })
   let S = fresh(); try { const raw = JSON.parse(fs.readFileSync(F, 'utf8')); S = Object.assign(fresh(), raw); if (!('likeN' in raw)) { delete S.likeN; delete S.viewN } } catch {}
@@ -23,8 +24,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   if (!SETS.token) { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets() }
   SETS.keys = Object.assign({}, KEYS_DEF, SETS.keys || {})
   let saveT = 0
-  function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { fs.writeFileSync(F, JSON.stringify(S)) } catch {} }, 800) }
-  function saveSets() { try { fs.writeFileSync(FS, JSON.stringify(SETS)) } catch {} }
+  function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { writeAtomic(F, JSON.stringify(S)) } catch {} }, 800) }
+  function saveSets() { try { writeAtomic(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
   function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }

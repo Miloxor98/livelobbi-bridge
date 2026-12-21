@@ -1,6 +1,7 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
 import { viewersOf } from './tkmap.mjs'
+import { writeAtomic } from './safefile.mjs'
 import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
 import { makeGiftCombos } from './gifts.mjs'
 import http from 'http'
@@ -121,7 +122,7 @@ registerMain(ACT, ev => send(ev), { onAir: () => ONAIR })   // each tool's main 
 // LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
 const FLOW_FILE = path.join(HOME, 'flow.json')
 const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
-  load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { fs.writeFileSync(FLOW_FILE, JSON.stringify(d)) } catch {} } })
+  load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { writeAtomic(FLOW_FILE, JSON.stringify(d)) } catch {} } })
 try { FLOW.restore() } catch {}
 // the LobbiFlow catalog (dev only, its own feature 'flow'): ready-made flows set up by answering a few questions
 const FLOWCAT = makeCatalog({ actions: ACT, flow: FLOW, can: () => FEAT.can('flow') })
@@ -135,7 +136,7 @@ let VOICE = null   // LobbiVoice, set up below once the desktop app hooks are kn
 const CFG_FILE = path.join(HOME, 'bridge.json')
 let cfg = {}
 try { cfg = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
-const saveCfg = () => { try { fs.writeFileSync(CFG_FILE, JSON.stringify(cfg)) } catch {} }
+const saveCfg = () => { try { writeAtomic(CFG_FILE, JSON.stringify(cfg)) } catch {} }
 const clean = s => String(s || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '').toLowerCase().slice(0, 24)
 
 let username = clean(cfg.username)
@@ -248,7 +249,7 @@ const server = http.createServer((req, res) => {
         try {
           const items = JSON.parse(body).items || {}
           for (const k in items) { const it = items[k]; if (!k.startsWith('ll') || typeof it?.v !== 'string' || it.v.length > 500000) continue; if (!all[k] || (+it.at || 0) > (+all[k].at || 0)) all[k] = { v: it.v, at: +it.at || Date.now() } }
-          fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(all))
+          writeAtomic(f, JSON.stringify(all))
         } catch {}
         res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end('{"ok":true}')
       })
@@ -549,7 +550,7 @@ const askServer = async () => {
   if (g !== accGen) return askServer()
   if (v && v.error === 'slow') { reached = false; accWait = Date.now() + Math.max(5000, ACC_TTL * 0.2) }
   if (reached) {
-    if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { fs.writeFileSync(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
+    if (v && v.ok) { accKept = { t: Date.now(), owner, v }; try { writeAtomic(ACC_FILE, JSON.stringify(accKept), { mode: 0o600 }) } catch {} } else if (owner || !TRACK || !TRACK.status().linked) forgetAccess()
     ACCESS = { at: Date.now(), v: v && v.ok ? v : { ok: false } }
     teamSeen = v && v.ok ? { at: Date.now(), v } : null   // what the server itself last said, this run only
   } else if (accKept && accKept.owner === owner && Date.now() - accKept.t < ACC_GRACE) ACCESS = { at: Date.now() - ACC_TTL * 0.8, v: { ...accKept.v, cached: true } }   // try LiveLobbi again in a minute
@@ -744,7 +745,7 @@ async function loadGifts(c) {
     for (const g of raw) { const name = String(g?.name || '').trim(), coins = Number(g?.diamond_count ?? g?.diamondCount ?? 0), img = (g?.image?.url_list || g?.image?.urlList || [])[0] || (g?.icon?.url_list || [])[0] || ''
       if (!name || seen.has(name.toLowerCase())) continue; seen.add(name.toLowerCase()); out.push({ name, coins, img }) }
     out.sort((a, b) => a.coins - b.coins || a.name.localeCompare(b.name)); GIFTS = out
-    try { fs.writeFileSync(GIFT_FILE, JSON.stringify(out)) } catch {}
+    try { writeAtomic(GIFT_FILE, JSON.stringify(out)) } catch {}
   } catch {}
 }
 function startLive() {

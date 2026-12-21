@@ -17,6 +17,7 @@
 //   tiktok  the direct playback recording: experimental, team only.
 // Whatever the source, every window is written to the session log, so a moment is never lost because video was missing.
 import fs from 'fs'
+import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 import { spawn } from 'child_process'
 import { createRequire } from 'module'
@@ -43,13 +44,13 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // permission for it is confirmed (see the PR). pre and post: seconds kept before the first and after the last qualifying gift.
   let C = { on: false, exp: false, src: 'obs', folder: '', obsLen: 0, sec: 30, big: 1000, mvp: true, win: true, keep: 200, maxMb: 0, pre: 15, post: 15, max: 300 }, items = []
   try { const j = JSON.parse(fs.readFileSync(CFG, 'utf8')); Object.assign(C, j.cfg || {}); if (j.cfg && !j.cfg.src && j.cfg.exp) C.src = 'tiktok'; items = (j.items || []).filter(i => fs.existsSync(path.join(DIR, i.file))) } catch {}
-  const save = () => { try { fs.writeFileSync(CFG, JSON.stringify({ cfg: C, items })) } catch {} }
+  const save = () => { try { writeAtomic(CFG, JSON.stringify({ cfg: C, items })) } catch {} }
   let proc = null, input = null, startedAt = 0, lastClip = 0
   // OBS: the address and password stay in their own file on this computer (never synced, never sent to a page)
   const OBSF = path.join(DIR, 'obs.json')
   const OBS = makeObsReplay({ onState: st => send({ type: 'momentsState', on: st.state === 'ready', obs: st }) })
   try { OBS.configure(JSON.parse(fs.readFileSync(OBSF, 'utf8'))) } catch {}
-  const saveObs = o => { try { let cur = {}; try { cur = JSON.parse(fs.readFileSync(OBSF, 'utf8')) } catch {} const nx = { ...cur, ...o }; fs.writeFileSync(OBSF, JSON.stringify(nx), { mode: 0o600 }); try { fs.chmodSync(OBSF, 0o600) } catch {} } catch {} }
+  const saveObs = o => { try { let cur = {}; try { cur = JSON.parse(fs.readFileSync(OBSF, 'utf8')) } catch {} const nx = { ...cur, ...o }; writeAtomic(OBSF, JSON.stringify(nx), { mode: 0o600 }); try { fs.chmodSync(OBSF, 0o600) } catch {} } catch {} }
   let held = false   // access to Moments was taken away while running: everything stops until it is given back
   const obsWanted = () => !held && C.on && C.src === 'obs'
   const syncObs = () => { if (obsWanted()) OBS.start(); else OBS.stop() }
@@ -150,7 +151,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // ---- the session log: every moment window of every LIVE, with or without video ----
   const SESF = path.join(DIR, 'sessions.json'); let SES = {}
   try { SES = JSON.parse(fs.readFileSync(SESF, 'utf8')) || {} } catch {}
-  const saveSes = () => { try { const cur = SES[sid]; if (cur) cur.top = topNow(); const ks = Object.keys(SES).sort(); while (ks.length > 40) delete SES[ks.shift()]; fs.writeFileSync(SESF, JSON.stringify(SES)) } catch {} }
+  const saveSes = () => { try { const cur = SES[sid]; if (cur) cur.top = topNow(); const ks = Object.keys(SES).sort(); while (ks.length > 40) delete SES[ks.shift()]; writeAtomic(SESF, JSON.stringify(SES)) } catch {} }
   let rsNow = ''
   const ses = () => SES[sid] || (SES[sid] = { sid, since: +sid, liveStart: 0, marks: [], top: [], recs: [], rs: rsNow || String(liveSid() || '') })
   let markN = 0
