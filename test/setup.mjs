@@ -58,7 +58,8 @@ ok(r.ok && r.done.length > 10 && r.skipped.length === 1 && r.skipped[0].id === '
 const nf = r.done.filter(d => d.startsWith('flow.')).length
 ok(W.flows.size === 1 + nf && W.flows.has('mine'), 'flows are added next to the creator\'s own, which stays')
 ok(W.voice.has('c0') && W.sets.has('s0') && W.sets.size === 3 && W.layout.mode === 'automated' && W.test.level === 'busy' && W.test.every === 9, 'own commands and sets stay; layout mode and Test level set; other Test settings kept')
-ok(W.layout.profiles.regular.length === 2 && W.layout.profiles.regular[1].id === 'input' && W.sent.length === 1 && W.sent[0].type === 'llguide' && W.sent[0].regions.game.w === 800 && S.state().prefs.guide.rects.length === 1, 'the marked zones go to Layouts, and the guide is kept and told to every tool')
+ok(W.sent.some(e => e.type === 'livesrc' && e.cmd === 'theme' && e.theme === 'gold' && e.look === 'dark'), 'the theme is sent to the one LiveLobbi source, which themes every tool')
+ok(W.layout.profiles.regular.length === 2 && W.layout.profiles.regular[1].id === 'input' && W.sent.filter(e => e.type === 'llguide').length === 1 && W.sent.find(e => e.type === 'llguide').regions.game.w === 800 && S.state().prefs.guide.rects.length === 1, 'the marked zones go to Layouts, and the guide is kept and told to every tool')
 ok(S.state().prefs.theme === 'gold' && S.state().prefs.present === 'automated' && S.state().prefs.favorites.includes('gamenight') && S.state().prefs.lobbiviewWs === 'All-in-One View', 'prefs hold theme, presentation, favorites and the LobbiView workspace for other pages')
 ok(S.state().status['flow.gift-next'].ok === false && S.state().status['flow.gift-wheel'].ok === true && S.state().status.theme.ok === true, 'the state says what really happened to each item (done, or not and why)')
 // running setup again does not double anything (the ledger): unchanged items are left alone, a changed one is replaced
@@ -80,7 +81,7 @@ S = makeSetup({ HOME, deps })
 ok(S.state().points.filter(p => !p.undone).length === 2 && S.state().owned.length >= nf, 'restore points and the ledger survive a restart')
 await S.undo(); const u = await S.undo()
 ok(u.ok && !u.errors.length && W.flows.size === 1 && W.flows.has('mine') && W.voice.size === 1 && W.sets.size === 1 && W.layout.mode === 'regular' && W.test.level === 'calm' && W.layout.profiles.regular.length === 1 && W.layout.profiles.regular[0].w === 100, 'Undo of everything: what setup added is gone, values and the marked zones are back, the creator\'s own things stay', [W.flows.size, W.voice.size, W.sets.size, W.layout.mode])
-ok(!S.state().prefs.theme && !S.state().prefs.guide && W.sent[W.sent.length - 1].rects.length === 0 && S.state().answers === null && (await S.undo()).ok === false, 'prefs and the guide are back too (every tool is told), and another Undo has nothing to undo')
+ok(!S.state().prefs.theme && !S.state().prefs.guide && W.sent.filter(e => e.type === 'llguide').pop().rects.length === 0 && S.state().answers === null && (await S.undo()).ok === false, 'prefs and the guide are back too (every tool is told), and another Undo has nothing to undo')
 // the creator deleted one of setup's flows by hand before Undo: Undo still finishes
 await S.apply({ kinds: ['battle'], extras: ['alerts'] }); const mine = [...W.flows.keys()].find(k => k !== 'mine'); W.flows.delete(mine)
 ok((await S.undo()).ok && W.flows.size === 1, 'something already removed by hand does not stop Undo')

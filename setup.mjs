@@ -106,7 +106,7 @@ export function makePlan(raw) {
     { regular: 'Full-size boards, placed around your face and TikTok\'s buttons.', compact: 'Smaller cards in the corners, so you stay the star.', automated: 'Full size while something happens, small while the game waits.' }[mode], 'layout', { mode })
   // theme, favorites, recommended games
   const fav = [...new Set([].concat(battle ? GAMES.battle : [], gn ? GAMES.gamenight : [], social ? GAMES.social : []))]
-  add('theme', 'theme', 'Theme', 'New overlays you add start in this theme' + (a.shade === 'light' ? ', Light look' : '') + '. You can still switch any game.', 'prefs', { theme: a.theme, shade: a.shade })
+  add('theme', 'theme', 'Theme on every tool', 'Every game and tool on your stream switches to this theme' + (a.shade === 'light' ? ', Light look' : '') + '. You can still switch any single game. A Premium theme shows once the account has Premium.', 'theme', { theme: a.theme, shade: a.shade })
   add('games', 'favorites', 'Favorites', 'Suggested in the Control Center: ' + fav.slice(0, 6).join(', ') + '.', 'prefs', { favorites: fav.slice(0, 8), recommended: fav.slice(0, 4) })
   // the screen to start with: one layout set per kind (the Control Center's "Layout sets", switched with a hotkey or chat)
   if (battle) add('sets', 'set.battle', 'Layout set: Battle', 'Battle Scoreboard on stream with Battle Tools (MVP, punishment wheel) as a layer.', 'set', { name: 'Battle', onAir: 'scoreboard', extra: ['battle'].concat(alerts ? ['essentials'] : []) })
@@ -152,6 +152,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
   const save = () => { try { writeAtomic(FILE, JSON.stringify(D)) } catch {} }
   const copy = o => o === undefined ? undefined : JSON.parse(JSON.stringify(o))
   const guideOut = g => { try { deps.send && deps.send({ type: 'llguide', rects: g.rects || [], regions: g.regions || {}, at: g.at || now(), sim: true }) } catch {} }
+  const themeOut = t => { try { deps.send && deps.send({ type: 'livesrc', cmd: 'theme', theme: t.theme, look: t.shade === 'light' ? 'light' : 'dark' }) } catch {} }
   // an owned thing: add it through its owner, get the inverse back
   async function addOwned(it) {
     const A = it.args
@@ -170,6 +171,9 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     const A = it.args
     if (it.op === 'note') return null
     if (it.op === 'prefs') { const was = {}; for (const k of Object.keys(A)) was[k] = copy(D.prefs[k]) ?? null; Object.assign(D.prefs, copy(A)); return { op: 'prefs', was } }
+    // the theme of every tool: the one LiveLobbi source applies it (the same message the Control Center's theme picker sends).
+    // The source does not report its theme, so Undo can only go back to a theme setup itself set before.
+    if (it.op === 'theme') { const was = D.prefs.theme ? { theme: D.prefs.theme, shade: D.prefs.shade || 'dark' } : null; D.prefs.theme = A.theme; D.prefs.shade = A.shade; themeOut(A); return { op: 'theme', was } }
     if (it.op === 'layout') { const L = deps.layout && deps.layout.get(); if (!L) throw new Error('Layouts are not on for this account'); deps.layout.set({ mode: A.mode }); return { op: 'layout', mode: L.mode } }
     if (it.op === 'zones') { const L = deps.layout && deps.layout.get(); if (!L) throw new Error('Layouts are not on for this account'); const was = {}; for (const k of Object.keys(A.profiles)) was[k] = copy(L.profiles[k]); deps.layout.set({ profiles: A.profiles }); return { op: 'zones', profiles: was } }
     if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide); return { op: 'guide', was } }
@@ -178,6 +182,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
   }
   async function unsetValue(u) {
     if (u.op === 'prefs') for (const k of Object.keys(u.was)) { if (u.was[k] === null) delete D.prefs[k]; else D.prefs[k] = u.was[k] }
+    else if (u.op === 'theme') { if (u.was) { D.prefs.theme = u.was.theme; D.prefs.shade = u.was.shade; themeOut(u.was) } else { delete D.prefs.theme; delete D.prefs.shade } }
     else if (u.op === 'layout' && deps.layout && u.mode) deps.layout.set({ mode: u.mode })
     else if (u.op === 'zones' && deps.layout) deps.layout.set({ profiles: u.profiles })
     else if (u.op === 'guide') { if (u.was) { D.prefs.guide = Object.assign({}, u.was, { at: now() }); guideOut(D.prefs.guide) } else { delete D.prefs.guide; guideOut({ rects: [], regions: {}, at: now() }) } }
