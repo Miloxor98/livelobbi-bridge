@@ -24,6 +24,7 @@ export const FEATURES = {
   arcade: 'dev',       // LobbiArcade (was unlocked by the typed @ before)
   immersive: 'dev',    // Immersive mode: camera, game and panel on one canvas (site /immersive/)
   flow: 'dev',         // LobbiFlow catalog and its Control Center page (site /play/flow/control.html)
+  setup: 'dev',        // Guided Setup: a few questions configure flows, voice, layout sets, layout mode and Test mode together (setup.mjs, site /play/setup/)
   layouts: 'dev',      // Layouts: the creator's own safe zones (face, TikTok's parts), games placed around them (layout.mjs, site /play/layout/)
   diag: 'dev'          // developer diagnostics (the like check): never for ordinary accounts
 }

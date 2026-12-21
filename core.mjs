@@ -39,6 +39,7 @@ import { makeCatalog } from './flowcat.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeLayout } from './layout.mjs'
+import { makeSetup } from './setup.mjs'
 import { makeTestMode } from './testmode.mjs'
 import { makeCapture, PAGE as CAPTURE_PAGE } from './capture.mjs'
 const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
@@ -68,6 +69,7 @@ if (STAGING) {
 // LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
+let SETUP = null
 const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
@@ -365,6 +367,7 @@ const server = http.createServer((req, res) => {
   if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (FLOWCAT.route(url, req, res, cors)) return
+  if (SETUP && SETUP.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) })) return   // Guided Setup (dev only, gated inside)
   if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '', ops: FLOWCAT.ops })) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
@@ -917,6 +920,13 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 
 // ---------- test mode: pretend viewers, contestants, recognition and battles (testmode.mjs) ----------
 const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
+// Guided Setup (setup.mjs): changes each system through its own owner, and keeps restore points for Undo
+SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
+  flow: { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id) },
+  voice: { add: c => VOICE && FEAT.can('voice') ? VOICE.command({ op: 'add', cmd: c }) : { error: 'LobbiVoice is not on for this account' }, del: id => VOICE && VOICE.command({ op: 'del', id }) },
+  layout: { get: () => FEAT.can('layouts') ? LAYOUT.get() : null, set: p => { if (!FEAT.can('layouts')) throw new Error('Layouts are not on for this account'); return LAYOUT.set(p) } },
+  sets: { save: j => LIVE.sets.save(j), del: id => LIVE.sets.del(id) },
+  test: { config: () => TM.config(), configure: j => TM.configure(j) } } })
 let testLevel = TM.level()
 const setTest = (on, level) => TM.set(on, level)
 
