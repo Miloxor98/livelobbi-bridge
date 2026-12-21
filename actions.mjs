@@ -80,7 +80,13 @@ export const GAMES = new Set(['king', 'passbomb', 'dontmove', 'minority', 'capfa
 // registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
 // keeps a double press, or a phrase heard twice, from skipping two questions.
 export function registerMain(A, emit, { onAir = () => null, now = () => Date.now(), later = setTimeout } = {}) {
-  for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => { emit({ type, cmd }) })
+  for (const [id, [type, cmd, name]] of Object.entries(MAIN)) A.register('tool.' + id, { name, group: 'Games and tools', cooldown: 1200 }, () => {
+    // the punishment wheel lives in Battle Tools: when the one LiveLobbi source says Battle Tools is not on stream, it is put
+    // on as a layer first and the wheel spins once it has loaded ("spin the punishment wheel" used to do nothing then, A02-10g).
+    // What is already on stays on. If the source never reported what is on, the press is sent as before.
+    if (id === 'battle') { const o = onAir(); if (o && typeof o.game === 'string' && o.game !== 'battle' && !(o.extra || []).includes('battle')) {
+      emit({ type: 'livesrc', cmd: 'layers', extra: (o.extra || []).concat('battle').slice(-8) }); later(() => emit({ type, cmd }), 2500); return } }
+    emit({ type, cmd }) })
   // Game Night: straight to the next game in the plan (the game on now is scored; the standings card is skipped)
   A.register('gn.nextgame', { name: 'Next game in Game Night', group: 'Game Night', cooldown: 1500 }, () => { emit({ type: 'gn', cmd: 'nextGame' }) })
   // a compound command (Assignment 02 task 10): put a game on stream in the one LiveLobbi source, then press its main button

@@ -72,6 +72,22 @@ ok(A.list().some(a => a.id === 'data.reset' && a.sensitive), 'the list says whic
   ok((await call({ id: 'acct.wipe', k: 'WRONG' }, false)).code === 403, 'a wrong key is refused')
   ok((await call({ id: 'acct.wipe' }, true)).body.ok && c === 1, 'a button pressed in a LiveLobbi page can still run it')
 }
+// the punishment wheel puts Battle Tools on stream first when it is not there (A02-10g)
+{
+  const { registerMain } = await import('../actions.mjs')
+  let t5 = 100, air = { game: 'trivia', extra: ['sounds'] }; const out = [], late = []
+  const E = makeActions({ send: () => {}, now: () => t5 }); registerMain(E, e => out.push(e), { onAir: () => air, now: () => t5, later: (fn, ms) => late.push([fn, ms]) })
+  ok(E.run('tool.battle', {}, { src: 'voice' }).ok && out.length === 1 && out[0].type === 'livesrc' && out[0].cmd === 'layers' && out[0].extra.join() === 'sounds,battle' && late.length === 1 && late[0][1] === 2500, 'Battle Tools is not on stream: it is added as a layer first, keeping what is on')
+  late.shift()[0](); ok(out.length === 2 && out[1].type === 'bt' && out[1].cmd === 'spinWheel', 'then the wheel spins once it has loaded')
+  out.length = 0; t5 += 5000; air = { game: 'trivia', extra: ['sounds', 'battle'] }
+  ok(E.run('tool.battle', {}, { src: 'voice' }).ok && out.length === 1 && out[0].type === 'bt' && !late.length, 'Battle Tools already on as a layer: the wheel spins at once')
+  out.length = 0; t5 += 5000; air = { game: 'battle', extra: [] }
+  ok(E.run('tool.battle', {}, { src: 'voice' }).ok && out.length === 1 && out[0].type === 'bt', 'Battle Tools on as the game: the wheel spins at once')
+  out.length = 0; t5 += 5000; air = null
+  ok(E.run('tool.battle', {}, { src: 'voice' }).ok && out.length === 1 && out[0].type === 'bt', 'the source never reported what is on: the press is sent as before')
+  out.length = 0; t5 += 5000; air = { game: 'trivia', extra: [] }
+  ok(E.run('tool.trivia', {}, { src: 'voice' }).ok && out.length === 1 && out[0].type === 'tq', 'other tools are pressed as before')
+}
 // game.back: what was on before the last game.play comes back, once (FLOW-BACK-1, A02-10A)
 {
   const { registerMain } = await import('../actions.mjs')
