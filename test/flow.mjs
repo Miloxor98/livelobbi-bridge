@@ -246,4 +246,24 @@ F.route({ pathname: '/api/flow' }, { method: 'POST', headers: {}, on(ev, fn) { i
   a = await post({ op: 'shut' }, { okOrigin: () => true, ops }); ok(a.code === 403 && a.body.why === 'off', 'an extra op error keeps its code')
   a = await post({ op: 'toString' }, { okOrigin: () => true, ops }); ok(a.code === 400, 'only the extra op names given count (not built-in object names)')
 }
+// ---- a battle result starts a rule (FLOW-BATTLE-1) ----
+{
+  const out2 = [], A2 = makeActions({ send: () => {}, now: () => t }); for (const n of ['won', 'lost', 'any']) A2.register('y.' + n, { name: n, cooldown: 0 }, () => { out2.push(n) })
+  const F2 = makeFlow({ actions: A2, now: () => t, later, clear }), take2 = () => out2.splice(0).join(',')
+  ok(F2.set({ id: 'bw', trigger: { type: 'battle', result: 'win' }, steps: [{ action: 'y.won' }] }).trigger.result === 'win', 'a rule can start when a battle is won')
+  ok(F2.set({ id: 'bl', trigger: { type: 'battle', result: 'lose' }, steps: [{ action: 'y.lost' }] }).trigger.result === 'lose' && F2.set({ id: 'ba', trigger: { type: 'battle', result: 'any' }, steps: [{ action: 'y.any' }] }).trigger.result === 'any', 'or lost, or however it ends')
+  ok(F2.set({ id: 'bx', trigger: { type: 'battle', result: 'banana' }, steps: [{ action: 'y.won' }] }).trigger.result === 'win', 'an unknown result is saved as "win"'); F2.remove('bx')
+  const end = (id, mine, theirs, me = true) => F2.tap({ type: 'battleEnd', battleId: id, results: [{ userId: '1', handle: 'milo', me, result: mine, score: 10 }, { userId: '2', handle: 'rival', me: false, result: theirs, score: 5 }] })
+  ok(end('b1', 'win', 'lose').ran.sort().join() === 'ba,bw' && take2() === 'won,any', 'the creator wins: the win rule and the any rule run, not the lose rule')
+  ok(end('b1', 'win', 'lose').duplicate === true && take2() === '', 'the same battle reported twice runs once')
+  ok(end('b2', 'lose', 'win').ran.sort().join() === 'ba,bl' && take2() === 'lost,any', 'the creator loses: the lose rule runs')
+  ok(end('b3', 'draw', 'draw').ran.join() === 'ba' && take2() === 'any', 'a draw: only the any rule')
+  ok(end('b4', 'win', 'lose', false) === null && take2() === '', 'if the Bridge could not tell which side is the creator, nothing runs (no guessing)')
+  ok(end('b5', 'unknown', 'unknown') === null && take2() === '', 'an unknown result runs nothing')
+  ok(F2.tap({ type: 'battle', result: 'win' }) === null && take2() === '', 'an overlay cannot fake a battle result by sending the trigger\'s own name')
+  // viewer conditions do not block a battle rule
+  F2.set({ id: 'bw', trigger: { type: 'battle', result: 'win' }, when: { role: 'mod', users: ['someone'] }, steps: [{ action: 'y.won' }] }); F2.remove('ba'); F2.remove('bl')
+  ok(end('b6', 'win', 'lose').ran.join() === 'bw' && take2() === 'won', 'a battle rule is not held back by "who can set it off"')
+  F2.stopAll()
+}
 T.done && T.done()

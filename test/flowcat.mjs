@@ -69,6 +69,8 @@ for (const want of ['gift-wheel', 'battle-punish', 'gift-moment', 'follow-thanks
   const i = K.build('intermission', { how: 'press', secs: 600 }); ok(i.rule.trigger.type === 'manual' && i.rule.temp.ms === 600000 && i.rule.temp.undo[0].action === 'es.intermission' && i.rule.temp.undo[0].args.on === false, 'intermission on command: by a press, and it goes off by itself after the break')
   ok(/^You press it -> stop what is on -> intermission on -> after 600 s: intermission off/.test(i.summary), 'its summary', i.summary)
   const im = K.build('intermission', { how: 'mod', word: '!BRB' }); ok(im.rule.trigger.type === 'chat' && im.rule.trigger.word === '!brb' && im.rule.when.role === 'mod', 'or a moderator\'s word')
+  { const au = K.build('battle-win', { how: 'auto', text: 'GG', effect: 'none' })
+    ok(au.rule.trigger.type === 'battle' && au.rule.trigger.result === 'win' && /^You win a battle -> /.test(au.summary), 'battle win, "by itself": the rule starts when the creator wins a battle (FLOW-BATTLE-1)', au.summary) }
   const w = K.build('battle-win', { text: 'GG', effect: 'random' }); ok(w.rule.trigger.type === 'manual' && w.rule.steps.map(s => s.action).join() === 'es.flash,fx.random', 'battle win: a press flashes the words, then an effect')
   const p = K.build('battle-punish', { gift: 'Lion' }); ok(p.rule.steps[0].action === 'tool.battle' && /spin the punishment wheel \(Battle Tools\)/.test(p.summary), 'punishment wheel: the Battle Tools wheel', p.summary)
   const nx = K.build('gift-next', { gift: 'Rose', tool: 'trivia' }); ok(nx.rule.steps[0].action === 'tool.trivia' && /next question \(Trivia Rush\)/.test(nx.summary), 'a gift moves the game on', nx.summary)

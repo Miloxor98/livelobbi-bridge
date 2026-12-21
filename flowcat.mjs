@@ -74,9 +74,9 @@ export const TEMPLATES = [
   { id: 'battle-punish', cat: 'battles', name: 'A gift spins the Punishment Wheel', about: 'In a battle, a gift you pick spins the Punishment Wheel in Battle Tools.',
     needs: ['tool.battle'], ask: () => [Q.gift(), Q.busy('wait'), Q.secs(15, 'How long does a spin take?')],
     make: a => Object.assign({ name: a.gift + ' spins the Punishment Wheel' }, giftTrigger(a), { busy: a.busy, steps: [{ action: 'tool.battle' }], temp: { ms: a.secs * 1000, undo: [] } }) },
-  { id: 'battle-win', cat: 'battles', name: 'Battle win celebration', about: 'One press when you win a battle: big words and an effect. Press it from this page, a hotkey, Stream Deck or a voice command.',
-    needs: ['es.flash'], ask: ctx => [Q.text('WE WON!'), Q.effect(ctx)],
-    make: a => ({ name: 'Battle win: ' + a.text, trigger: { type: 'manual' }, busy: 'interrupt', steps: [{ action: 'es.flash', args: { text: a.text, style: 'celebrate', sec: 6 } }].concat(fx(a)) }) },
+  { id: 'battle-win', cat: 'battles', name: 'Battle win celebration', about: 'When you win a battle: big words and an effect. Start it with a press (this page, a hotkey, Stream Deck or voice), or let it start by itself.',
+    needs: ['es.flash'], ask: ctx => [{ key: 'how', label: 'How does it start?', type: 'select', def: 'press', help: 'By itself is new and has not been checked on a real battle yet. Try it in Test mode first.', options: [{ v: 'press', label: 'I press it (this page, a hotkey, Stream Deck or voice)' }, { v: 'auto', label: 'By itself, when I win a battle' }] }, Q.text('WE WON!'), Q.effect(ctx)],
+    make: a => ({ name: 'Battle win: ' + a.text, trigger: a.how === 'auto' ? { type: 'battle', result: 'win' } : { type: 'manual' }, busy: 'interrupt', steps: [{ action: 'es.flash', args: { text: a.text, style: 'celebrate', sec: 6 } }].concat(fx(a)) }) },
   { id: 'chat-game', cat: 'games', name: 'A chat word starts a game', about: 'Someone types a word in chat and the game you pick goes on stream and starts.',
     needs: ['game.play'], ask: ctx => [Q.word('!play'), Q.who('mod'), Q.game(ctx), Q.busy('skip'), Q.secs(120, 'How long does the game stay on?'), Q.back(ctx), Q.every(60)],
     make: a => ({ name: '"' + a.word + '" starts ' + gname(a.game), trigger: { type: 'chat', word: a.word }, when: { role: a.who }, cooldown: a.every, ...takeover(a, [{ action: 'game.play', args: { id: a.game } }]) }) },
@@ -124,7 +124,8 @@ export function describe(r, names = {}) {
   const when = {
     gift: () => (t.gift || 'Any gift') + (w.minCoins && !t.gift ? ' worth ' + w.minCoins + '+ coins' : w.minCoins > 1 ? ' (' + w.minCoins + '+ coins in all)' : '') + (w.minCount > 1 ? ', ' + w.minCount + ' or more at once' : '') + ' received',
     chat: () => 'Chat says "' + (t.word || '') + '"', follow: () => 'Someone follows', share: () => 'Someone shares the LIVE', join: () => 'Someone joins',
-    like: () => (t.likes ? t.likes + ' likes at once' : 'Likes come in'), sub: () => 'Someone subscribes', manual: () => 'You press it'
+    like: () => (t.likes ? t.likes + ' likes at once' : 'Likes come in'), sub: () => 'Someone subscribes', manual: () => 'You press it',
+    battle: () => ({ win: 'You win a battle', lose: 'You lose a battle', draw: 'A battle ends in a draw' }[t.result || 'win'] || 'A battle ends')
   }[t.type]
   parts.push((when ? when() : 'Something happens') + who + from)
   if (r.cooldown) parts[0] += ' (at most once every ' + r.cooldown + ' s)'
