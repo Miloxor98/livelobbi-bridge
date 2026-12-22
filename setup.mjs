@@ -130,7 +130,7 @@ export function makePlan(raw) {
   const flow = (id, title, detail, template, answers, tryIt) => add('flows', id, title, detail, 'flow', { template, answers: Object.assign({}, answers, a.custom[id] || {}) }, { template, try: tryIt })
   if (autoOn && battle) flow('flow.battle-win', 'When you win a battle', 'Big WE WON! words and an effect, by itself.', 'battle-win', { how: 'auto', text: 'WE WON!', effect: 'random' }, { battle: 'win' })
   if (autoOn && alerts) { flow('flow.follow-thanks', 'A follow says thanks', 'A short thank-you on screen.', 'follow-thanks', {}, { kind: 'follow' }); if (social) flow('flow.share-thanks', 'A share says thanks', 'A short thank-you on screen.', 'share-thanks', {}, { kind: 'share' }) }
-  if (autoOn && social) flow('flow.sub-celebrate', 'New subscriber celebration', 'Big words and an effect when someone subscribes.', 'sub-celebrate', { effect: 'random' }, { kind: 'sub' })
+  if (autoOn && social) flow('flow.sub-celebrate', 'New subscriber celebration', 'Big words when someone subscribes.', 'sub-celebrate', {}, { kind: 'sub' })
   // each gift does one thing: the defaults never share a gift, and conflicts() below catches a pick that would (REL-3)
   const giftOf = (id, def) => String((a.custom[id] || {}).gift || def), nextGift = gifts && battle ? 'Money Gun' : 'Galaxy'
   const punishAny = (a.custom['flow.battle-punish'] || {}).during === 'any'
