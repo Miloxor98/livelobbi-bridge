@@ -130,10 +130,13 @@ export function makePlan(raw) {
   const flow = (id, title, detail, template, answers, tryIt) => add('flows', id, title, detail, 'flow', { template, answers: Object.assign({}, answers, a.custom[id] || {}) }, { template, try: tryIt })
   if (autoOn && battle) flow('flow.battle-win', 'When you win a battle', 'Big WE WON! words and an effect, by itself.', 'battle-win', { how: 'auto', text: 'WE WON!', effect: 'random' }, { battle: 'win' })
   if (autoOn && alerts) { flow('flow.follow-thanks', 'A follow says thanks', 'A short thank-you on screen.', 'follow-thanks', {}, { kind: 'follow' }); if (social) flow('flow.share-thanks', 'A share says thanks', 'A short thank-you on screen.', 'share-thanks', {}, { kind: 'share' }) }
-  if (autoOn && social) flow('flow.sub-celebrate', 'New subscriber celebration', 'A celebration with their name.', 'sub-celebrate', {}, { kind: 'sub' })
-  if (gifts && battle) flow('flow.battle-punish', 'A gift spins the punishment wheel', 'A Galaxy spins the punishment wheel.', 'battle-punish', { gift: 'Galaxy' }, { kind: 'gift', gift: 'Galaxy' })
-  if (gifts && social) flow('flow.gift-wheel', 'A gift spins the wheel', 'Puts Spin the Wheel on, spins it, then puts back what was on.', 'gift-wheel', { gift: 'Doughnut', back: 'before' }, { kind: 'gift', gift: 'Doughnut' })
-  if (gifts && gn && lots) flow('flow.gift-next', 'A gift moves Game Night on', 'Skips to the next game in the plan.', 'gift-next', { gift: 'Galaxy' }, { kind: 'gift', gift: 'Galaxy' })
+  if (autoOn && social) flow('flow.sub-celebrate', 'New subscriber celebration', 'Big words and an effect when someone subscribes.', 'sub-celebrate', { effect: 'random' }, { kind: 'sub' })
+  // each gift does one thing: the defaults never share a gift, and conflicts() below catches a pick that would (REL-3)
+  const giftOf = (id, def) => String((a.custom[id] || {}).gift || def), nextGift = gifts && battle ? 'Money Gun' : 'Galaxy'
+  const punishAny = (a.custom['flow.battle-punish'] || {}).during === 'any'
+  if (gifts && battle) flow('flow.battle-punish', 'A gift spins the punishment wheel', giftOf('flow.battle-punish', 'Galaxy') + ' spins the punishment wheel' + (punishAny ? '.' : ', only during a battle and for 3 minutes after.'), 'battle-punish', { gift: 'Galaxy', during: 'battle' }, { kind: 'gift', gift: 'Galaxy', ...(punishAny ? {} : { during: 'battle' }) })
+  if (gifts && social) flow('flow.gift-wheel', 'A gift spins the wheel', giftOf('flow.gift-wheel', 'Doughnut') + ' puts Spin the Wheel on, spins it, then puts back what was on.', 'gift-wheel', { gift: 'Doughnut', back: 'before' }, { kind: 'gift', gift: 'Doughnut' })
+  if (gifts && gn && lots) flow('flow.gift-next', 'A gift moves Game Night on', giftOf('flow.gift-next', nextGift) + ' skips to the next game in your Game Night plan, only while Game Night is on.', 'gift-next', { gift: nextGift, tool: 'gamenight-nextgame' }, { kind: 'gift', gift: nextGift, moves: 'gamenight' })
   if (lots && gn) flow('flow.chat-game', 'Chat starts a game', 'Anyone typing the word starts a round when nothing is on.', 'chat-game', { word: '!trivia', game: 'trivia' }, { kind: 'chat', text: '!trivia' })
   if (lots && alerts) flow('flow.gift-effect', 'A big gift plays an effect', 'A Lion or bigger plays an Overlay FX effect.', 'gift-effect', { minCoins: 29999 }, { kind: 'gift', gift: 'Lion' })
   if (a.record !== 'off') flow('flow.gift-moment', 'A big gift saves a Moment', 'Saves the last seconds as a clip when a big gift lands.', 'gift-moment', { minCoins: a.record === 'lots' ? 1000 : 29999 }, { kind: 'gift', gift: a.record === 'lots' ? 'Galaxy' : 'Lion' })
@@ -153,13 +156,27 @@ export function makePlan(raw) {
   // the demo: Test mode at a level that fits
   add('demo', 'test.level', 'Practice LIVE: ' + (lots ? 'busy' : 'normal'), 'The practice LIVE uses this level. Nothing reaches TikTok.', 'test', { level: lots ? 'busy' : 'normal' })
   const prefs = { theme: a.theme, shade: a.shade, present: mode, favorites: fav.slice(0, 8), recommended: fav.slice(0, 4), kinds: a.kinds }
-  return { answers: a, items, prefs, mode }
+  return { answers: a, items, prefs, mode, conflicts: conflictsOf(items.filter(i => i.on)) }
+}
+// two automations that wait for the same gift: both would start from one gift, so only the first may have it. own: the flows
+// the creator made themselves ([{ name, gift, on }]); those come first. Flows that only watch the size of a gift (save a
+// Moment, play an effect) share a gift with anything.
+export function conflictsOf(items, own = []) {
+  const taken = new Map(), out = [], k = g => String(g || '').trim().toLowerCase()
+  for (const r of own) if (r && r.on !== false && k(r.gift) && !taken.has(k(r.gift))) taken.set(k(r.gift), { id: '', title: r.name, own: true })
+  for (const it of items) { if (it.op !== 'flow') continue
+    const g = it.args && it.args.answers && it.args.answers.gift; if (!k(g)) continue
+    const first = taken.get(k(g)); if (!first) { taken.set(k(g), { id: it.id, title: it.title }); continue }
+    out.push({ id: it.id, title: it.title, gift: String(g), with: first.id, withTitle: first.title, own: !!first.own, why: g + ' already sets off ' + (first.own ? 'your own flow "' + first.title + '"' : '"' + first.title + '"') + '. Pick a different gift for this one.' }) }
+  return out
 }
 
 // ---------- apply, the ledger, restore points, undo ----------
 // deps: { flow: { fromTemplate(template, answers) -> { id }, remove(id), fp?(id) }, voice: { add(cmd) -> { id }, del(id), fp?(id) } | null,
 //         layout: { get(), set(p) } | null, sets: { save(j) -> { id }, del(id), fp?(id) } | null,
 //         moments: { get(), set(p) } | null (clip lengths only), test: { config(), configure(j), on?(), set?(on, level), live?() }, send(ev) }.
+//         flow may also have list() -> [{ id, name, on, gift }] (the creator's own flows, for conflicts) and settle() (end what a practice started);
+//         stream: { get() -> { game, extra, always, cleared } | null } what the one stream source last reported.
 // Each dep is looked at when it is used (a getter may answer null while its feature is off), never once at start.
 // Any missing system: its items are skipped and reported, never faked.
 //   fp(id) is a fingerprint of what the owner holds for that id. Setup stores it when it adds something. At Undo (or when setup
@@ -218,7 +235,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
       return { u: { op: 'moments', was, rec, wrote: copy(A.clip) }, run: () => { M.set(A.clip); D.prefs.record = A.record } } }
     if (it.op === 'guide') { const was = copy(D.prefs.guide) ?? null; return { u: { op: 'guide', was }, run: () => { D.prefs.guide = { rects: copy(A.rects), regions: copy(A.regions), at: now() }; guideOut(D.prefs.guide) } } }
     if (it.op === 'battle') { const B = dep('battle'); if (!B) throw new Error('Battle Tools settings are not available'); const box = {}
-      return { u: box, run: () => { const r = B.set(A.patch); if (!r || r.ok === false) throw new Error(r && r.error || 'could not save'); Object.assign(box, { op: 'battle', wrote: r.wrote, kept: r.kept || [], pending: !!r.pending }) } } }
+      return { u: box, run: () => { const mine = copy(D.btWrote) || {}, r = B.set(A.patch, { mine }); if (!r || r.ok === false) throw new Error(r && r.error || 'could not save'); Object.assign(box, { op: 'battle', wrote: r.wrote, kept: r.kept || [], pending: !!r.pending, mine }); D.btWrote = Object.assign({}, mine, Object.fromEntries(Object.entries(r.wrote || {}).map(([f, w]) => [f, w[1]]))) } } }
     if (it.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available'); const was = copy(T.config()); return { u: { op: 'test', cfg: was, wrote: A.level }, run: () => T.configure({ ...was, level: A.level }) } }
     throw new Error('unknown step')
   }
@@ -235,11 +252,13 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     if (u.op === 'moments') { const M = dep('moments'); if (!M) throw new Error('Moments is not on for this account'); const cur = M.get() || {}, back = {}
       for (const k of Object.keys(u.wrote || {})) { if (cur[k] !== u.wrote[k]) kept.push({ id: 'moments.' + k, why: 'You changed the Moments ' + k + ' setting after setup, so it stays as you set it.' }); else back[k] = u.was[k] }
       if (Object.keys(back).length) M.set(back); if (u.rec === null) delete D.prefs.record; else D.prefs.record = u.rec; return }
-    if (u.op === 'battle') { const B = dep('battle'); if (!B) throw new Error('Battle Tools settings are not available'); const r = B.restore(u.wrote || {}); if (!r || r.ok === false) throw new Error(r && r.error || 'could not put back'); for (const k of r.kept || []) kept.push({ id: 'battle.' + k.field, why: k.why }); return }
+    if (u.op === 'battle') { const B = dep('battle'); if (!B) throw new Error('Battle Tools settings are not available'); const r = B.restore(u.wrote || {}); if (!r || r.ok === false) throw new Error(r && r.error || 'could not put back'); if (u.mine) D.btWrote = u.mine; for (const k of r.kept || []) kept.push({ id: 'battle.' + k.field, why: k.why }); return }
     if (u.op === 'test') { const T = dep('test'); if (!T) throw new Error('Test mode is not available')
       if (u.wrote !== undefined && (T.config() || {}).level !== u.wrote) kept.push({ id: 'test', why: 'You changed the Test mode level after setup, so it stays as you set it.' }); else T.configure(u.cfg); return }
   }
   const ctx = () => ({ calibrated: !!(dep('layout') && (dep('layout').get() || {}).calibrated) })
+  // the creator's own flows (not the ones setup added), so setup never gives one of their gifts a second job
+  const ownFlows = () => { const F = dep('flow'); if (!F || !F.list) return []; try { const mine = new Set(Object.values(D.owned).filter(o => o.inv && o.inv.op === 'flow').map(o => o.inv.id)); return F.list().filter(r => !mine.has(r.id)) } catch { return [] } }
   const interrupted = () => { const p = D.points.find(x => x.pending && !x.undone); return p && !busy ? { id: p.id, at: p.at } : null }
 
   // undo one restore point. What worked is taken off the point as it goes, so a partial Undo can be tried again.
@@ -274,7 +293,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     // a stream source that opens later gets the theme setup chose, marked with when it was chosen, so it never replaces a theme picked after that
     themeReplay: () => D.prefs.theme && D.prefs.themeAt ? { type: 'livesrc', cmd: 'theme', theme: D.prefs.theme, look: D.prefs.shade === 'light' ? 'light' : 'dark', setupAt: D.prefs.themeAt } : null,
     questions: (raw, c) => questionsFor(raw, c || ctx()),
-    plan: raw => makePlan(raw),
+    plan: raw => { const P = makePlan(raw); P.conflicts = conflictsOf(P.items.filter(i => i.on), ownFlows()); return P },
     // only=[item ids] (else every item not in answers.off); areas=[area ids] limits the whole apply to those sections
     apply: (raw, only, opts) => lock(() => applyNow(raw, only, opts || {})),
     // undo the newest restore point not yet undone (or the one named); a partial Undo is finished by calling it again
@@ -299,14 +318,17 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     try { persist() } catch { D.points.pop(); return { ok: false, persist: false, error: 'Could not save the restore point, so nothing was changed. Check that this computer has free space and try again.' } }
     const kept = [], mark = (id, ok, why) => { D.status[id] = Object.assign({ ok, at: now() }, why ? { why } : {}) }
     const skip = (id, why) => { pt.skipped.push({ id, why }); mark(id, false, why) }
+    // an automation whose gift already does something else is left out, and its earlier version goes away with step 1
+    const clash = conflictsOf(P.items.filter(i => want.has(i.id)), ownFlows()); for (const c of clash) want.delete(c.id)
     // 1. owned things in scope that are no longer wanted go away (the ones that cannot be removed stay, and are reported)
     for (const id of Object.keys(D.owned)) { const o = D.owned[id]; if (want.has(id) || (scope && !scope.has(o.item.area))) continue
       pt.before[id] = copy(o); jr()
       try { const r = await dropOwned(o.inv); delete D.owned[id]; delete D.status[id]; if (r === 'edited') { kept.push({ id, why: 'You edited it after setup, so setup left it alone.' }); delete pt.before[id] } jr() }
       catch (e) { delete pt.before[id]; skip(id, 'Could not remove it: ' + msg(e)); jr() } }
+    for (const c of clash) { skip(c.id, c.why); jr() }
     // 2. every wanted item, through its owner; an owned one replaces setup's earlier version of itself
     for (const it of P.items) {
-      if (!want.has(it.id)) { if (inScope(it) && !OWNED.includes(it.op) && !D.owned[it.id]) delete D.status[it.id]; continue }
+      if (!want.has(it.id)) { if (inScope(it) && !OWNED.includes(it.op) && !clash.some(c => c.id === it.id) && !D.owned[it.id]) delete D.status[it.id]; continue }
       try {
         if (OWNED.includes(it.op)) {
           const old = D.owned[it.id]
@@ -339,24 +361,53 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
   // The page asks for it, keeps checking in, and the Bridge turns Test mode off by itself when the page goes quiet, when a real LIVE
   // starts, or when someone else turned Test mode off. It never starts during a real LIVE and never takes over Test mode that
   // someone else started.
-  let PR = null
+  // What was on stream (the game, the layers, whether the screen was cleared) and the layout mode are remembered at the start
+  // and put back at the end, then compared with what the stream source reports (REL-9). Not when a real LIVE connects: from
+  // then on the stream is the creator's, so only what the practice itself started is ended.
+  let PR = null, restoring = null
+  const sleep = ms => new Promise(r => setTimeout(r, ms))
+  const streamNow = () => { const s = dep('stream'); try { const o = s && s.get(); return o && typeof o.game === 'string' ? { game: o.game, extra: [...(o.extra || [])], always: { ...(o.always || {}) }, cleared: !!o.cleared } : null } catch { return null } }
+  const modeNow = () => { try { const L = dep('layout') && dep('layout').get(); return L ? L.mode : null } catch { return null } }
+  const diffs = (was, cur) => { const out = []; if (!was || !cur) return out
+    if (was.game !== cur.game) out.push('the game on stream'); if ([...was.extra].sort().join() !== [...cur.extra].sort().join()) out.push('the layers on stream')
+    if (Object.keys(was.always).some(k => !!was.always[k] !== !!cur.always[k])) out.push('the tools that are always on'); if (was.cleared !== cur.cleared) out.push('the cleared screen'); return out }
+  async function putBack(P0) {
+    const F = dep('flow'); try { if (F && F.settle) F.settle() } catch {}
+    const was = P0.stream, lay = () => P0.mode !== null && modeNow() !== null && modeNow() !== P0.mode ? ['the layout mode'] : []
+    if (!was) return { stream: 'unknown', left: lay() }
+    await sleep(P0.settleMs)                       // the source reports a moment after each change
+    let d = diffs(was, streamNow()); const changed = d.length > 0
+    for (let n = 0; n < 2 && d.length; n++) {
+      for (const m of [{ cmd: 'layers', extra: was.extra, always: was.always }, { cmd: 'game', game: was.game }, { cmd: 'clear', on: was.cleared }]) try { deps.send && deps.send({ type: 'livesrc', ...m }) } catch {}
+      for (let i = 0; i < 8 && d.length; i++) { await sleep(P0.settleMs / 2); d = diffs(was, streamNow()) }
+    }
+    return { stream: d.length ? 'different' : changed ? 'restored' : 'same', left: d.concat(lay()) }
+  }
   const T = () => dep('test')
   const practice = {
-    async start({ level } = {}) {
+    async start({ level, settleMs = 1500 } = {}) {
+      if (restoring) await restoring
       const t = T(); if (!t || !t.set) return { ok: false, why: 'unavailable', error: 'Test mode is not available.' }
       if (PR) { PR.last = now(); return { ok: true, again: true } }
       if (t.live && t.live()) return { ok: false, why: 'live', error: 'You are LIVE right now, so Practice LIVE stays off.' }
       if (t.on && t.on()) return { ok: false, why: 'test-on', error: 'Test mode is already on, so Practice LIVE did not take it over.' }
       const was = level && t.config ? (t.config() || {}).level : undefined
-      t.set(true, level); PR = { since: now(), last: now(), level: was }
+      const before = streamNow()
+      t.set(true, level); PR = { since: now(), last: now(), level: was, stream: before, mode: modeNow(), settleMs }
       return { ok: true }
     },
     ping() { if (PR) PR.last = now(); return { ok: !!PR } },
-    async stop() { if (!PR) return { ok: true, idle: true }; const t = T(), lvl = PR.level; PR = null; try { if (t && t.set) t.set(false, lvl) } catch {} return { ok: true } },
+    async stop({ live = false } = {}) {
+      if (!PR) { if (restoring) return restoring; return { ok: true, idle: true } }
+      const t = T(), P0 = PR; PR = null; try { if (t && t.set) t.set(false, P0.level) } catch {}
+      if (live) { const F = dep('flow'); try { if (F && F.settle) F.settle() } catch {} return { ok: true } }
+      restoring = putBack(P0).then(r => ({ ok: true, ...r })).catch(() => ({ ok: true, stream: 'unknown', left: [] })).finally(() => { restoring = null })
+      return restoring
+    },
     check() {
       if (!PR) return
       const t = T(); if (!t) { PR = null; return }
-      if (t.live && t.live()) { practice.stop(); return }
+      if (t.live && t.live()) { practice.stop({ live: true }); return }
       if (t.on && !t.on()) { PR = null; return }   // someone else turned it off: let go
       if (now() - PR.last > LEASE_MS) practice.stop()
     }
@@ -378,7 +429,7 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
         if (j.op === 'apply') return json(await api.apply(j.answers, j.only, { areas: j.areas }))
         if (j.op === 'undo') return json(await api.undo(j.id))
         if (j.op === 'recover') return json(await api.recover())
-        if (j.op === 'practice') return json(j.cmd === 'start' ? await practice.start({ level: j.level }) : j.cmd === 'ping' ? practice.ping() : await practice.stop())
+        if (j.op === 'practice') return json(j.cmd === 'start' ? await practice.start({ level: j.level }) : j.cmd === 'ping' ? practice.ping() : j.cmd === 'finish' ? await practice.stop() : (practice.stop(), { ok: true }))   // 'stop' answers at once and puts the stream back behind it; 'finish' waits and says how that went
         json({ error: 'unknown op' }, 400)
       } catch (e) { json({ ok: false, error: String(e && e.message || e).slice(0, 160) }, 500) } })
     return true

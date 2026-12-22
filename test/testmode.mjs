@@ -26,7 +26,8 @@ ok(TM.fire('chat', { name: 'Typed Name', text: '  B  ' }) && last('chat').text =
 ok(!TM.fire('chat', { text: '   ' }), 'an empty line is not sent')
 TM.fire('gift', { name: 'g1', gift: 'Lion', count: 2 }); let g = last('gift')
 ok(g.gift === 'Lion' && g.coinsEach === 29999 && g.count === 2 && g.coins === 59998 && g.test, 'a chosen gift has its real coin value and count')
-TM.fire('gift', { gift: 'Not a gift' }); ok(last('gift').gift === 'Rose', 'an unknown gift becomes a Rose')
+TM.fire('gift', { gift: 'Not a gift' }); ok(last('gift').gift === 'Not a gift' && last('gift').coins === 1, 'a gift that is not in the list goes out under its own name, so a flow set to it can be tried (REL-10)')
+TM.fire('gift', { gift: 'galaxy' }); ok(last('gift').gift === 'Galaxy' && last('gift').coins === 1000, 'capitals do not matter'); TM.fire('gift', {}); ok(last('gift').gift === 'Rose', 'no gift named: a Rose')
 TM.fire('tap', { count: 40 }); ok(last('like').count === 40 && last('like').total === 1040 && last('like').test, 'taps add to a pretend total, never the real one')
 for (const k of ['follow', 'share', 'join']) { TM.fire(k, { name: 'x' }); ok(last(k) && last(k).test && last(k).user.handle === 'x', k + ' goes out as that viewer') }
 TM.fire('gradeEnter', { name: 'w', level: 33 }); ok(last('banner').kind === 'gradeEnter' && last('banner').level === 33 && last('banner').test, 'a gifter walk-in carries its level, like TikTok\'s entrance notice')

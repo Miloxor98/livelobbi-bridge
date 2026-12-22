@@ -14,17 +14,45 @@
 //   'interrupt' (the default, and what every older rule does): go ahead; a temporary one first ends the running one
 //   'wait'      join the wait list and start when everything before it has finished (gifts sent together take turns)
 //   'skip'      do nothing this time (written in the history)
+// when.during: when the rule is allowed at all ('any', the default and what every older rule does)
+//   'battle'     only while a battle is on, and for 3 minutes after it ends (that is when a punishment is given)
+//   'gamenight'  only while Game Night is on stream
+// context() says what is going on: { battle: true | false, gamenight: true | false | null }. null means nobody knows (the
+// stream source has not reported yet): the rule is allowed. A rule started by hand is never held back by this.
 export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000, queue: 20, waitMs: 600000 }
 const BUSY = ['interrupt', 'wait', 'skip']
 const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'battle', 'manual']
 const RESULTS = ['win', 'lose', 'draw', 'any']   // a battle trigger: which result of the creator's own side starts the rule
+const DURING = ['any', 'battle', 'gamenight'], NOTNOW = { battle: 'skipped: no battle right now', gamenight: 'skipped: Game Night is not on stream' }
 const ROLES = ['any', 'follower', 'sub', 'mod']
 const num = (v, lo, hi, d = 0) => { v = +v; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d }
 const str = (v, n = 80) => String(v == null ? '' : v).slice(0, n)
 
-export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, clear = clearTimeout, can = () => true, load = () => null, save = () => {} } = {}) {
+// what is going on, from the Bridge's own events: see(ev) every event, now() -> the context makeFlow asks for
+export function makeMoment({ onAir = () => null, now = () => Date.now(), afterMs = 180000, quietMs = 90000 } = {}) {
+  let live = null, after = 0   // live: { id, end, seen } the battle on now; after: until when its punishments still count
+  const ended = new Set()
+  return {
+    see(ev) {
+      if (!ev || !ev.type) return
+      const id = String(ev.battleId || '')
+      if (ev.type === 'battleStart' || ev.type === 'battleScore') { if (id && ended.has(id)) return; live = { id, end: Number(ev.end) || (live && live.id === id ? live.end : 0), seen: now() } }
+      else if (ev.type === 'battleEnd') { if (id) { if (ended.has(id)) return; ended.add(id); if (ended.size > 200) ended.delete(ended.values().next().value) } live = null; after = now() + afterMs }
+      else if (ev.type === 'streamEnd' || ev.type === 'liveReset') { live = null; after = 0 }
+    },
+    now() {
+      // a battle whose end never reached us: over once its own clock has run out and no score has come in for a while
+      if (live && now() - live.seen > quietMs && now() > (live.end || live.seen + 360000)) { after = Math.max(after, (live.end || live.seen) + afterMs); live = null }
+      const o = onAir()
+      return { battle: !!live || now() < after, gamenight: o && typeof o.game === 'string' ? o.game === 'gamenight' || (o.extra || []).includes('gamenight') : null }
+    }
+  }
+}
+
+export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, clear = clearTimeout, can = () => true, load = () => null, save = () => {}, context = () => ({}) } = {}) {
   if (!actions) throw new Error('LobbiFlow needs the action system')
   const rules = new Map(), lastRun = new Map(), userRun = new Map(), seen = new Set(), seenOrder = [], hist = []
+  const subs = new Map()                               // viewer -> when their subscription was last seen
   const timers = new Set(), busy = new Map()          // busy: rule id -> run id while its steps are still going
   let temp = null                                      // { rule, runId, timer, undo }
   const queue = []                                     // the wait list: { id, ev, key, manual, at }, oldest first
@@ -51,7 +79,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     const out = {
       id, name: str(r.name || id, 60), on: r.on !== false,
       trigger: Object.assign({ type: t.type, gift: str(t.gift, 60), word: str(t.word, 60).toLowerCase(), likes: num(t.likes, 0, 100000) }, t.type === 'battle' ? { result: RESULTS.includes(t.result) ? t.result : 'win' } : {}),
-      when: { minCoins: num(w.minCoins, 0, 10000000), minCount: num(w.minCount, 0, 100000), role: ROLES.includes(w.role) ? w.role : 'any', users: (Array.isArray(w.users) ? w.users : []).slice(0, 50).map(u => str(u, 40).toLowerCase().replace(/^@/, '')) },
+      when: { minCoins: num(w.minCoins, 0, 10000000), minCount: num(w.minCount, 0, 100000), role: ROLES.includes(w.role) ? w.role : 'any', users: (Array.isArray(w.users) ? w.users : []).slice(0, 50).map(u => str(u, 40).toLowerCase().replace(/^@/, '')), ...(DURING.includes(w.during) && w.during !== 'any' ? { during: w.during } : {}) },
       cooldown: num(r.cooldown, 0, LIMITS.cooldownSec), userCooldown: num(r.userCooldown, 0, LIMITS.cooldownSec),
       overlap: r.overlap === true, busy: BUSY.includes(r.busy) ? r.busy : 'interrupt', steps
     }
@@ -119,7 +147,16 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     const key = ev.id ? String(ev.id) : ''
     if (key) { if (seen.has(key)) return { ran: [], duplicate: true }; seen.add(key); seenOrder.push(key); while (seenOrder.length > LIMITS.seen) seen.delete(seenOrder.shift()) }
     const ran = []
-    for (const r of rules.values()) { if (r.on && matches(r, ev)) { const x = start(r, ev, key); if (x.ok) ran.push(r.id) } }
+    // a combo that went on after it was already counted: a rule starts for the whole combo once. It runs now only when the
+    // earlier part was not enough for it (5 needed: 3 came, then 4 more) and the whole combo is.
+    const before = ev.type === 'gift' ? num(ev.before, 0, 1e6) : 0, whole = before ? { ...ev, count: before + Math.max(1, num(ev.count, 1, 1e6, 1)) } : ev
+    let ctx = null
+    for (const r of rules.values()) {
+      if (!r.on || !matches(r, whole)) continue
+      if (before && matches(r, { ...ev, count: before })) { log(r.id, false, 'the same combo already counted', { user: str(ev.user, 40) }); continue }
+      if (r.when.during) { if (!ctx) { try { ctx = context() || {} } catch { ctx = {} } } if (ctx[r.when.during] === false) { log(r.id, false, NOTNOW[r.when.during], { user: str(ev.user, 40) }); continue } }
+      const x = start(r, whole, key); if (x.ok) ran.push(r.id)
+    }
     return { ran }
   }
   function fire(id, opts = {}) {
@@ -200,6 +237,8 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     if (!replacing) { if (at <= 0) drain(); else track(at, drain) }   // the next one starts once the layout is back
     return true
   }
+  // the end of a practice: what it started is ended now (its undo steps run) and nothing it queued starts later
+  function settle(why = 'the practice ended') { queue.length = 0; return cancel(why) }
   function stopAll() { for (const h of timers) clear(h); timers.clear(); byRun.clear(); busy.clear(); temp = null; queue.length = 0 }
   // the Bridge's own events -> a flow event. user is the who() object: handle, name, mod, sub, fol (follow status, 1 or more)
   function tap(ev) {
@@ -210,10 +249,17 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
       const mine = (Array.isArray(ev.results) ? ev.results : []).find(r => r && r.me), res = mine && ['win', 'lose', 'draw'].includes(mine.result) ? mine.result : ''
       return res ? handle({ id: ev.battleId ? 'battle-' + ev.battleId : '', type: 'battle', user: '', result: res }) : null
     }
+    // a new subscriber: TikTok tells it as a notice, as a banner and as a member message, in any order. The first one starts
+    // 'sub' rules; the same viewer again within 2 minutes is the same subscription (REL-11). Gifted subscriptions are not it.
+    if (ev && ((ev.type === 'banner' && ev.kind === 'sub') || (ev.type === 'join' && ev.act === 'subscribed'))) {
+      const u = ev.user || {}, k = String(u.id || u.handle || ''), last = subs.get(k)
+      if (k && !(last && now() - last < 120000)) { subs.set(k, now()); if (subs.size > 500) subs.delete(subs.keys().next().value); const r = handle({ id: '', type: 'sub', user: u.handle || u.name || k, role: u.mod ? 'mod' : 'sub' }); if (ev.type === 'banner') return r }
+      if (ev.type === 'banner') return null
+    }
     if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual' || ev.type === 'battle') return null
     const u = ev.user && typeof ev.user === 'object' ? ev.user : { handle: ev.user }
     const role = u.mod ? 'mod' : u.sub ? 'sub' : u.fol ? 'follower' : 'viewer'
-    return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, text: ev.text, role })
+    return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, before: ev.cont && ev.cont.before, text: ev.text, role })
   }
   // GET /api/flow (rules, status, history), POST /api/flow {op: set|remove|fire|cancel, rule|id}
   // ops: more POST ops from elsewhere (the catalog, flowcat.mjs), behind the same origin and key check. A handler gets the
@@ -241,5 +287,5 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
   }
   const status = () => ({ rules: rules.size, running: [...busy.keys()], temp: temp ? temp.rule : null, waiting: timers.size, queued: queue.map(w => w.id) })
   // check: the rule as it would be saved, or the reason it would be refused, without saving it (the editor's preview)
-  return { set, remove, restore, handle, tap, route, fire, cancel, stopAll, status, check: r => clean(r), list: () => [...rules.values()], history: () => hist.slice(), get: id => rules.get(id) }
+  return { set, remove, restore, handle, tap, route, fire, cancel, settle, stopAll, status, check: r => clean(r), list: () => [...rules.values()], history: () => hist.slice(), get: id => rules.get(id) }
 }

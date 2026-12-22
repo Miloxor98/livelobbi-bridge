@@ -20,7 +20,7 @@ export const LEVELS = {
   stress: { ms: 60, n: 3, gift: .2, big: .05, join: .3, like: .9, battle: true, burst: .02 }
 }
 const KINDS = ['chat', 'gift', 'tap', 'like', 'follow', 'share', 'join', 'recog']
-export const GIFTS = { Rose: [5655, 1], 'Finger Heart': [5487, 5], Doughnut: [5879, 30], Galaxy: [5600, 1000], Lion: [6369, 29999], 'TikTok Universe': [7934, 44999] }
+export const GIFTS = { Rose: [5655, 1], 'Finger Heart': [5487, 5], Doughnut: [5879, 30], 'Money Gun': [7168, 500], Galaxy: [5600, 1000], Lion: [6369, 29999], 'TikTok Universe': [7934, 44999] }
 const DEF = () => ({ level: 'normal', speed: 1, names: [], rates: Object.fromEntries(KINDS.map(k => [k, 1])), players: { on: true, n: 6, smart: 0.35 }, autoBattle: true })
 const clamp = (v, a, b, d) => { v = Number(v); return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d }
 const cleanName = s => String(s || '').replace(/[<>"'`\\\u0000-\u001f]/g, '').trim().slice(0, 32)
@@ -202,7 +202,8 @@ export function makeTestMode({ HOME, send, username = () => '', likeTotal = () =
     if (o.level) u.lvl = clamp(o.level, 1, 50, u.lvl)
     if (o.fan) u.fan = clamp(o.fan, 1, 50, u.fan)
     if (kind === 'chat') { const text = String(o.text || '').slice(0, 300).trim(); if (!text) return false; send({ type: 'chat', user: u, text, mid: 'test' + (++mid), test: true }); return true }
-    if (kind === 'gift') { const g = GIFTS[o.gift] ? o.gift : 'Rose'; const n = clamp(o.count, 1, 99, 1) | 0, [id, each] = GIFTS[g]; send({ type: 'gift', user: u, gift: g, giftId: id, coinsEach: each, count: n, coins: each * n, image: '', test: true }); return true }
+    if (kind === 'gift') { const own = typeof o.gift === 'string' ? cleanName(o.gift) : '', g = Object.keys(GIFTS).find(k => k.toLowerCase() === own.toLowerCase()) || own || 'Rose'   // a gift not in the list goes out under its own name, so a flow set to it can be tried
+      const n = clamp(o.count, 1, 99, 1) | 0, [id, each] = GIFTS[g] || [0, clamp(o.coins, 1, 44999, 1) | 0]; send({ type: 'gift', user: u, gift: g, giftId: id, coinsEach: each, count: n, coins: each * n, image: '', test: true }); return true }
     if (kind === 'tap') { const c = clamp(o.count, 1, 500, 15) | 0; likes += c; send({ type: 'like', user: u, count: c, total: likeTotal() + likes, test: true }); return true }
     if (kind === 'follow' || kind === 'share' || kind === 'join') { send({ type: kind, user: u, test: true }); return true }
     if (['gradeEnter', 'fanEnter', 'sub', 'subGift', 'levelup', 'rank'].includes(kind)) { const w = on; on = true; recog(u, kind); on = w; return true }

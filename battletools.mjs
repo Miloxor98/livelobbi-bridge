@@ -6,6 +6,8 @@
 //   get()                 what the settings are now (store value over the overlay's own defaults) and which ones the creator changed
 //   set(patch, opts)      change some of them. A setting the creator customized (differs from the default) is KEPT unless opts.force
 //                         or the patch is the same value; the result lists what was written and what was kept.
+//                         opts.mine: { field: value } the asker itself wrote earlier. A setting still at that value is the asker's own, not
+//                         the creator's, so it may be changed again (REL-7).
 //   pending               settings waiting for an overlay that has never saved to the Bridge (an older browser source keeps its own
 //                         settings in the browser until it first syncs). They are applied, under the same keep rule, the moment
 //                         that overlay saves, on top of ITS values, so nothing the older source held is lost.
@@ -61,7 +63,7 @@ export function makeBattleTools({ HOME, sync, who = () => '', now = () => Date.n
     if (!k) return { ok: false, error: 'Battle Tools has no creator to save for yet.' }
     for (const f of Object.keys(p)) {
       if (eq(cur[f], p[f])) continue
-      if (!o.force && !eq(cur[f], DEFAULTS[f])) { kept.push({ field: f, why: 'You changed it yourself, so it stays as it is.' }); continue }
+      if (!o.force && !eq(cur[f], DEFAULTS[f]) && !(o.mine && f in o.mine && eq(cur[f], o.mine[f]))) { kept.push({ field: f, why: 'You changed it yourself, so it stays as it is.' }); continue }
       wrote[f] = [cur[f], p[f]]
     }
     if (!Object.keys(wrote).length) return { ok: true, wrote, kept }

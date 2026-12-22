@@ -34,7 +34,7 @@ import { makeCatchup } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
-import { makeFlow } from './flow.mjs'
+import { makeFlow, makeMoment } from './flow.mjs'
 import { makeCatalog } from './flowcat.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
@@ -124,7 +124,8 @@ const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev), { onAir: () => ONAIR })   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 // LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
 const FLOW_FILE = path.join(HOME, 'flow.json')
-const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
+const MOMENT = makeMoment({ onAir: () => ONAIR })   // is a battle on, is Game Night on stream: when a flow is allowed
+const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'), context: () => MOMENT.now(),
   load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { writeAtomic(FLOW_FILE, JSON.stringify(d)) } catch {} } })
 try { FLOW.restore() } catch {}
 // the LobbiFlow catalog (dev only, its own feature 'flow'): ready-made flows set up by answering a few questions
@@ -452,7 +453,7 @@ const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
 const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
-const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} try { if (capOn()) CAP.out(ev) } catch {} try { LAYOUT.seen(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev); try { MOMENT.see(ev) } catch {} try { FLOW.tap(ev) } catch {} try { if (capOn()) CAP.out(ev) } catch {} try { LAYOUT.seen(ev) } catch {} }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
 // Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
@@ -585,7 +586,7 @@ function joinRoom() {
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
-    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
+    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), always: m.always && typeof m.always === 'object' ? m.always : {}, cleared: m.cleared === true, at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
     if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
@@ -647,7 +648,7 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'reconnect') startLive()
       // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
       if (m.type === 'oppWant') OPP.want(!!m.on)
-      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }
+      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), always: m.always && typeof m.always === 'object' ? m.always : {}, cleared: m.cleared === true, at: Date.now() }
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
@@ -863,7 +864,7 @@ function startLive() {
   on(WebcastEvent.MEMBER, d => { const ev = memberOf(d, who); if (CATCH.fresh(ev)) send(ev) })
   // Entrance and subscriber banners TikTok shows on the LIVE, new subscribers, and TikTok's own rank notices. Only what the
   // message carries is passed on (recog.mjs); a repeat within 30 seconds is dropped.
-  const recogSend = ev => { if (ev && FEAT.can('lobbiview') && CATCH.fresh(ev)) send(ev) }
+  const recogSend = ev => { if (!ev || !CATCH.fresh(ev)) return; if (FEAT.can('lobbiview')) send(ev); else try { FLOW.tap(ev) } catch {} }   // without LobbiView the notice still reaches LobbiFlow (a new subscriber)
   on(WebcastEvent.SUB_NOTIFY, d => recogSend(subNotifyOf(d, who)))
   on(WebcastEvent.RANK_TEXT, d => recogSend(rankTextOf(d)))
   on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
@@ -930,13 +931,15 @@ const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, 
 const BT = makeBattleTools({ HOME, sync: SYNC, who: () => username })
 SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
   // each owner answers at the moment it is used, from its own feature check (a getter, so a feature turned off later is seen)
-  get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
+  get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), list: () => FLOW.list().map(r => ({ id: r.id, name: r.name, on: r.on, gift: r.trigger.type === 'gift' ? r.trigger.gift : '' })), settle: () => FLOW.settle(), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
   get voice() { return VOICE && FEAT.can('voice') ? { add: c => VOICE.command({ op: 'add', cmd: c }), del: id => VOICE.command({ op: 'del', id }), fp: id => { const c = ((VOICE.state() || {}).commands || []).find(x => x.id === id); return c ? JSON.stringify({ name: c.name, phrases: c.phrases, action: c.action }) : undefined } } : null },
   get layout() { return FEAT.can('layouts') ? { get: () => LAYOUT.get(), set: p => LAYOUT.set(p) } : null },
   get moments() { return FEAT.can('moments') ? { get: () => MOMENTS.clipCfg(), set: p => MOMENTS.clipSet(p) } : null },
   get sets() { return { save: j => LIVE.sets.save(j, { keep: true }), del: id => LIVE.sets.del(id), fp: id => { const s = LIVE.sets.get(id); return s ? JSON.stringify(s) : undefined } } },
   get battle() { return FEAT.can('setup') ? BT : null },
   test: { config: () => TM.config(), configure: j => TM.configure(j), on: () => TM.on(), set: (on, level) => TM.set(on, level), live: () => state === 'live' },
+  // what is on stream in the one source, as it last reported (null: no source has reported): Practice LIVE puts it back
+  stream: { get: () => ONAIR && JSON.parse(JSON.stringify(ONAIR)) },
   send: ev => send(ev) } })
 let testLevel = TM.level()
 const setTest = (on, level) => TM.set(on, level)

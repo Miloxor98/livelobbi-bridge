@@ -14,6 +14,10 @@
 // Each step goes out as a 'giftTap' (live display only), the end as one 'gift' with count = the final repeatCount and
 // coins = coins each x count. Repeated messages (same msgId, or the same repeatCount again) are dropped.
 //
+// A combo that went quiet (and was counted) and then goes on sends a second 'gift' with only the new part, so totals stay
+// right. That one carries cont: { of: the earlier part's combo id, before: how many were already counted }, so anything that
+// reacts to a combo (LobbiFlow) can tell it is the same one and does not start twice (REL-6).
+//
 // makeGiftCombos({ send }) -> { take(d, base, { type, taps }), stats(), open() }
 //   d     the connector's raw gift message
 //   base  what the Bridge already read from it: { user, giftId, gift, coinsEach, image }
@@ -31,10 +35,10 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     open.delete(key); if (o.timer) stop(o.timer)
     const count = Math.max(1, o.n - o.from)
     if (quiet) S.quietEnds++
-    done.set(key, { n: o.n, at: now(), quiet: !!quiet })
+    done.set(key, { n: o.n, at: now(), quiet: !!quiet, id: o.id })
     if (done.size > 3000) for (const [k, x] of done) { if (now() - x.at > keepMs) done.delete(k); if (done.size < 2000) break }
     S.combos++
-    send({ type: o.type, ...o.base, count, coins: o.base.coinsEach * count, combo: o.id })
+    send({ type: o.type, ...o.base, count, coins: o.base.coinsEach * count, combo: o.id, ...(o.from ? { cont: { of: o.of, before: o.from } } : {}) })
   }
   function arm(key, o) { if (o.timer) stop(o.timer); o.timer = wait(() => { if (open.get(key) === o) finish(key, o, true) }, quietMs) }
   function take(d, base, { type = 'gift', taps = true } = {}) {
@@ -57,7 +61,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
       return arm(key, o)
     }
     // no combo running for this viewer and gift. One that ended a moment ago may still be getting late messages.
-    let from = 0
+    let from = 0, of = ''
     const prev = done.get(key), numbered = !!gid && gid !== '0'
     // a numbered combo is remembered longer: a slow reconnection can replay it well after it ended
     if (prev && now() - prev.at <= (numbered ? Math.max(keepMs, 600000) : keepMs)) {
@@ -66,10 +70,10 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
       // the end mark for a combo already counted when it went quiet, arriving late (a new combo starts without one)
       if (prev.quiet && end && rc === prev.n) { S.repeats++; return }
       // it ended by going quiet and now goes on: only the part after what was already counted is new
-      if (prev.quiet && rc > prev.n) { from = prev.n; S.late++ }
+      if (prev.quiet && rc > prev.n) { from = prev.n; of = prev.id || ''; S.late++ }
     }
     S.steps++
-    o = { type, base: { ...base, coinsEach: num(base.coinsEach) }, n: rc, from, id: 'c' + now().toString(36) + '.' + (++seq), timer: 0 }
+    o = { type, base: { ...base, coinsEach: num(base.coinsEach) }, n: rc, from, of, id: 'c' + now().toString(36) + '.' + (++seq), timer: 0 }
     // the end of a combo, or a gift TikTok says can never be a combo (a type other than 1, sent once): counted at once
     const single = rc === 1 && kind > 1 && g.combo !== true
     if (end || single) return finish(key, o)
