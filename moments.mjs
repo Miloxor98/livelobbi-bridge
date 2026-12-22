@@ -45,7 +45,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   let C = { on: false, exp: false, src: 'obs', folder: '', obsLen: 0, sec: 30, big: 1000, mvp: true, win: true, keep: 200, maxMb: 0, pre: 15, post: 15, max: 300 }, items = []
   try { const j = JSON.parse(fs.readFileSync(CFG, 'utf8')); Object.assign(C, j.cfg || {}); if (j.cfg && !j.cfg.src && j.cfg.exp) C.src = 'tiktok'; items = (j.items || []).filter(i => fs.existsSync(path.join(DIR, i.file))) } catch {}
   const save = () => { try { writeAtomic(CFG, JSON.stringify({ cfg: C, items })) } catch {} }
-  let proc = null, input = null, startedAt = 0, lastClip = 0
+  let proc = null, input = null, startedAt = 0, lastClip = 0, room = null   // room: the LIVE this computer is connected to
   // OBS: the address and password stay in their own file on this computer (never synced, never sent to a page)
   const OBSF = path.join(DIR, 'obs.json')
   const OBS = makeObsReplay({ onState: st => send({ type: 'momentsState', on: st.state === 'ready', obs: st }) })
@@ -658,18 +658,21 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     return true
   }
   // called by the Bridge when the room connects (with TikTok's room info) and when the LIVE ends
-  function live(roomInfo) { syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.rs) S.rs = rsNow || String(liveSid() || ''); if (!S.liveStart) { S.liveStart = ct > 1e9 ? ct * 1000 : Date.now(); saveSes() } } catch {} if (held || !C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
+  function live(roomInfo) { room = roomInfo || room; syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.rs) S.rs = rsNow || String(liveSid() || ''); if (!S.liveStart) { S.liveStart = ct > 1e9 ? ct * 1000 : Date.now(); saveSes() } } catch {} if (held || !C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
     const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
   syncObs(); syncFold()
   // stop every kind of recording and watching at once (used when the account loses access); resume puts back what the settings ask for
   const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); try { clean() } catch {} syncObs(); syncFold(); saveSes() }
   // The experimental playback recording's own permission ended: the recording stops, and the unsaved pieces it had buffered
   // are deleted at once, so nothing more can be cut from them (saved clips stay; they are the creator's). The source
-  // setting falls back until the permission is back and the creator picks it again.
-  const capOff = () => { const was = C.src === 'tiktok'; stop(); try { clean() } catch {} if (was) { C.src = 'obs'; C.exp = false; save(); send({ type: 'momentsState', on: false, error: 'The experimental playback recording is off for this account. Pick another source.' }) } return was }
+  // setting falls back only when LiveLobbi itself says no (refused true). When it only cannot be asked (offline, a restart
+  // before the first answer), the creator's choice is kept and the recording comes back with the permission.
+  const capOff = (refused = true) => { const was = C.src === 'tiktok', running = !!proc; stop(); try { clean() } catch {} if (was && refused) { C.src = 'obs'; C.exp = false; save(); send({ type: 'momentsState', on: false, error: 'The experimental playback recording is off for this account. Pick another source.' }) } else if (was && running) send({ type: 'momentsState', on: false, error: 'Playback recording is paused until LiveLobbi can confirm your access. Your source is kept.' }); return was }
+  const capOn = () => { if (room && !proc) live(room) }   // permission is back during the same LIVE
+  const ended = () => { room = null; stop() }
   const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
   // the clip settings Guided Setup may set (never on/off, the source or the folder: those need the creator's own OBS and folder)
   const clipCfg = () => ({ pre: C.pre, post: C.post, sec: C.sec, mvp: !!C.mvp, win: !!C.win })
   function clipSet(j) { for (const k of ['pre', 'post']) if (k in j) C[k] = Math.max(5, Math.min(60, +j[k] || 15)); if ('sec' in j) C.sec = Math.max(10, Math.min(120, +j.sec || 30)); for (const k of ['mvp', 'win']) if (k in j) C[k] = !!j[k]; save(); return clipCfg() }
-  return { clipCfg, clipSet, suspend, resume, capOff, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  return { clipCfg, clipSet, suspend, resume, capOff, capOn, ended, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }

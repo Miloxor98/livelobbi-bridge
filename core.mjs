@@ -461,9 +461,12 @@ let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
   if (['essentials', 'voice', 'moments'].some(f => now[f] !== featWas[f])) try { LIVE && LIVE.syncKeys() } catch {}
   for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
-    try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
+    try { if (f === 'capture') { if (now[f]) MOMENTS.capOn(); else MOMENTS.capOff(captureRefused()) }   // the playback recording ends the moment its own permission does
       else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
+  if (!now.capture) try { if (MOMENTS.cfg().src === 'tiktok' && captureRefused()) MOMENTS.capOff() } catch {}
   featWas = now }
+// LiveLobbi itself answered and the answer is no (an offline or remembered answer is not a refusal)
+const captureRefused = () => { const a = ACCESS.v; return !!a && !a.cached && !a.offline && !(a.ok && teamHas(a, 'capture')) }
 setInterval(followAccess, Math.min(Number(process.env.LL_FEATURE_TICK) || 3000, 3000)).unref?.()
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx'), act: ACT })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
@@ -759,6 +762,7 @@ function startLive() {
   try { conn?.removeAllListeners?.() } catch {}
   try { Promise.resolve(conn?.disconnect?.()).catch(() => {}) } catch {}
   conn = null
+  try { MOMENTS.ended() } catch {}   // whatever was being recorded belonged to the old connection
   if (process.env.LL_TIKTOK_OFF === '1') return   // test runs: never reach TikTok or its sign service
   joinRoom()
   if (!username) return setState('setup')
@@ -889,7 +893,7 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
   // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped
   // connection was only noticed by the 45-second watchdog below, and pages said "Reading chat" while nothing came in.
   c.on(ControlEvent.DISCONNECTED, () => { if (my !== gen || retrying) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryIn(4000) })

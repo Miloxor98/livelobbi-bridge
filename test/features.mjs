@@ -81,6 +81,17 @@ ok(s.active.moments === false, 'and Moments stops watching while access cannot b
 api.down = null; await sleep(700); s = await settle(); s = await settle(); ok(s.features.voice === true, 'back online: on again')
 const back = await fetch(B + '/api/moments').then(r => r.ok ? r.json() : null)
 ok(s.active.moments === true && !!back && back.cfg.on === true && back.cfg.folder === REC, 'and Moments resumes by itself with its settings untouched')
+// a restart while LiveLobbi cannot be asked: the playback recording stays off, but the chosen source is not forgotten
+{ const CFG = path.join(HOME, '.livelobbi', 'moments', 'moments.json'), was = fs.readFileSync(CFG, 'utf8'), j = JSON.parse(was)
+  bridge.kill('SIGKILL'); await until(async () => !(await fetch(B + '/api/state').then(r => r.ok, () => false)), 5000, 100)
+  fs.writeFileSync(CFG, JSON.stringify({ ...j, cfg: { ...j.cfg, src: 'tiktok', exp: true } })); api.down = true; bridge = start()
+  await until(async () => { try { return (await fetch(B + '/api/state')).ok } catch { return false } }, 12000, 250); s = await settle()
+  const kept = () => JSON.parse(fs.readFileSync(CFG, 'utf8')).cfg
+  ok(s.features.capture === false && kept().src === 'tiktok' && kept().exp === true, 'restarted while LiveLobbi cannot be asked: playback recording off, the chosen source is kept (' + kept().src + ')')
+  api.down = null; await until(async () => (await state()).features.capture === true, 12000, 200); s = await settle()
+  ok(s.features.capture === true && kept().src === 'tiktok', 'back online: allowed again, and the source is still the playback recording')
+  bridge.kill('SIGKILL'); await until(async () => !(await fetch(B + '/api/state').then(r => r.ok, () => false)), 5000, 100)
+  fs.writeFileSync(CFG, was); bridge = start(); await until(async () => { try { return (await state()).features.moments === true } catch { return false } }, 12000, 200) }
 // ---- one shared answer, no bad attempts, immediate revocation, and the stricter rule for the playback recording ----
 // The Bridge is started again with a 10 minute grace and a 10 minute follow tick. Anything that happens within seconds
 // below can therefore only come from the fresh server answer being applied the moment it arrives.
@@ -120,6 +131,13 @@ api.down = null; ok(await until(async () => (await state()).features.capture ===
   allow = false; const was2 = M.capOff(), left = fs.readdirSync(ring).filter(f => f.endsWith('.mkv')).length, clipped = await M.clip('After')
   ok(was2 === true && left === 0 && clipped === null && M.recording() === false, 'when the permission goes, the buffered playback pieces are deleted at once and no clip can be cut (' + left + ' pieces left, clip ' + clipped + ')')
   const cfg = JSON.parse(fs.readFileSync(path.join(MH, 'moments', 'moments.json'), 'utf8')).cfg; ok(cfg.src !== 'tiktok' && cfg.exp === false, 'and the source no longer points at the playback recording (' + cfg.src + ')'); M.close() }
+// LiveLobbi only cannot be asked: the recording pauses, the choice stays, and the same LIVE is recorded again afterwards
+{ const { makeMoments } = await import('../moments.mjs'); const MH = fs.mkdtempSync(path.join(os.tmpdir(), 'llcap2-')), fake = path.join(MH, 'ffmpeg.sh'); fs.writeFileSync(fake, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
+  fs.mkdirSync(path.join(MH, 'moments'), { recursive: true }); fs.writeFileSync(path.join(MH, 'moments', 'moments.json'), JSON.stringify({ cfg: { on: true, exp: true, src: 'tiktok' }, items: [] }))
+  let allow = true; const M = makeMoments({ HOME: MH, ffmpeg: fake, canExp: () => allow, desk: () => null }), room = { stream_url: { flv_pull_url: { FULL_HD1: 'http://127.0.0.1:9/x.flv' }, hls_pull_url: 'http://127.0.0.1:9/x.m3u8' } }
+  M.live(room); allow = false; M.capOff(false); const paused = M.recording() === false && M.cfg().src === 'tiktok'; allow = true; M.capOn(); const resumed = M.recording() === true
+  ok(paused && resumed, 'a pause (LiveLobbi cannot be asked) keeps the source and records the same LIVE again afterwards')
+  M.ended(); M.capOn(); ok(M.recording() === false, 'after the LIVE ends nothing restarts'); M.close() }
 // a fresh "no" beats the grace, and is applied when it arrives
 await until(async () => (await state()).features.moments === true && (await state()).active.moments === true, 6000, 150)
 await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'founder'`, [Founder]); const tRev = Date.now()

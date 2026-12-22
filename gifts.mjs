@@ -58,10 +58,13 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     }
     // no combo running for this viewer and gift. One that ended a moment ago may still be getting late messages.
     let from = 0
-    const prev = done.get(key)
-    if (prev && now() - prev.at <= keepMs) {
+    const prev = done.get(key), numbered = !!gid && gid !== '0'
+    // a numbered combo is remembered longer: a slow reconnection can replay it well after it ended
+    if (prev && now() - prev.at <= (numbered ? Math.max(keepMs, 600000) : keepMs)) {
       // the combo has its own number: anything up to where it ended is a repeat of what was already counted
-      if (gid && gid !== '0' && rc <= prev.n) { S.repeats++; return }
+      if (numbered && rc <= prev.n) { S.repeats++; return }
+      // the end mark for a combo already counted when it went quiet, arriving late (a new combo starts without one)
+      if (prev.quiet && end && rc === prev.n) { S.repeats++; return }
       // it ended by going quiet and now goes on: only the part after what was already counted is new
       if (prev.quiet && rc > prev.n) { from = prev.n; S.late++ }
     }

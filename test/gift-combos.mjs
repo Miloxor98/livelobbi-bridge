@@ -108,4 +108,21 @@ R.out.forEach((ev, i) => F.tap({ ...ev, eid: 'e' + i }))
 advance(5000)
 ok(ran === 1, 'a LobbiFlow gift rule runs once for one 30 Corn combo (ran ' + ran + ')')
 
+// 11. TikTok's "combo finished" message arriving late (after a dropped connection), with no combo number: not counted twice
+R = rig()
+for (let i = 1; i <= 7; i++) R.h(giftMsg(matt, { ...corn, repeat: i }))
+advance(4000)
+R.h(giftMsg(matt, { ...corn, repeat: 7, end: true }))
+ok(R.gifts().reduce((a, g) => a + g.count, 0) === 7, 'a late end mark after a quiet combo adds nothing (got ' + R.gifts().reduce((a, g) => a + g.count, 0) + ')')
+// ... but a new combo of the same gift right after still counts
+for (let i = 1; i <= 2; i++) R.h(giftMsg(matt, { ...corn, repeat: i, end: i === 2 }))
+ok(R.gifts().reduce((a, g) => a + g.count, 0) === 9, 'a new combo straight after a quiet one still counts')
+
+// 12. a numbered combo replayed long after it ended (a slow reconnection): still counted once
+R = rig()
+for (let i = 1; i <= 5; i++) R.h(giftMsg(matt, { ...corn, repeat: i, end: i === 5, groupId: '888' }))
+advance(45000)
+for (let i = 4; i <= 5; i++) R.h(giftMsg(matt, { ...corn, repeat: i, end: i === 5, groupId: '888' }))
+ok(R.gifts().reduce((a, g) => a + g.count, 0) === 5, 'a numbered combo replayed 45 seconds later is not counted again (got ' + R.gifts().reduce((a, g) => a + g.count, 0) + ')')
+
 const r = T.done(); process.exit(r.fail ? 1 : 0)
