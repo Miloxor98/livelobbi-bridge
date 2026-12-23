@@ -2,7 +2,7 @@
 // file; and every settings file the Bridge keeps is saved this way (a new bare writeFileSync of JSON settings fails here).
 import fs from 'fs'; import os from 'os'; import path from 'path'
 import { tally } from './tally.mjs'
-import { writeAtomic } from '../safefile.mjs'
+import { writeAtomic, keepGood } from '../safefile.mjs'
 const T = tally('safefile'), ok = T.ok
 const D = fs.mkdtempSync(path.join(os.tmpdir(), 'llsf-')), F = path.join(D, 'sets.json')
 writeAtomic(F, JSON.stringify({ a: 1 })); ok(JSON.parse(fs.readFileSync(F, 'utf8')).a === 1, 'a first save writes the file')
@@ -18,6 +18,14 @@ ok(threw && JSON.parse(fs.readFileSync(F, 'utf8')).a === 2 && fs.readdirSync(D).
 const G = path.join(D, 'new', 'deep', 'x.json'); writeAtomic(G, '{}'); ok(fs.readFileSync(G, 'utf8') === '{}', 'the folder is made when it is missing')
 // the mode is kept (private files stay private)
 if (process.platform !== 'win32') { const P = path.join(D, 'p.json'); writeAtomic(P, '{}', { mode: 0o600 }); ok((fs.statSync(P).mode & 0o777) === 0o600, 'a private file is saved private') }
+// the last good copy (UPG-2)
+{ const H = fs.mkdtempSync(path.join(os.tmpdir(), 'llgood-')), f = path.join(H, 'flow.json'), rd = p => fs.readFileSync(p, 'utf8'), put = (p, v) => writeAtomic(p, v, { mode: 0o600 })
+  put(f, '{"rules":[1,2,3]}'); put(path.join(H, 'voice/config.json'), '{"a":1}'); ok(!keepGood(H, { restore: true }).length && rd(path.join(H, 'last-good/flow.json')) === '{"rules":[1,2,3]}' && rd(path.join(H, 'last-good/voice/config.json')) === '{"a":1}', 'readable settings are copied at start')
+  fs.writeFileSync(f, ''); const r = keepGood(H, { restore: true }); ok(r.join() === 'flow.json' && rd(f) === '{"rules":[1,2,3]}' && fs.existsSync(f + '.damaged'), 'an empty file after a power cut comes back from its copy, and the damaged one is kept')
+  fs.writeFileSync(f, '{"rules":[1,'); ok(!keepGood(H).length && rd(path.join(H, 'last-good/flow.json')) === '{"rules":[1,2,3]}', 'a damaged file never replaces the good copy'); keepGood(H, { restore: true })
+  fs.unlinkSync(f); keepGood(H, { restore: true }); ok(!fs.existsSync(f), 'a file that was removed is not brought back')
+  if (process.platform !== 'win32') ok((fs.statSync(path.join(H, 'last-good/voice/config.json')).mode & 0o777) === 0o600, 'a private file\'s copy is private too')
+  fs.rmSync(H, { recursive: true, force: true }) }
 // every module: JSON settings are not saved with a bare writeFileSync any more
 const ROOT = new URL('../', import.meta.url), bare = []
 for (const f of fs.readdirSync(ROOT).filter(f => /\.mjs$/.test(f) && f !== 'safefile.mjs')) {

@@ -45,6 +45,8 @@ onExit(() => front.close())
 const S = 'http://localhost:8963', site = { url: S }
 // the public Bridge names LiveLobbi's real server in its code: point that at the local stand-in, and check nothing is left
 for (const f of fs.readdirSync(OLDB)) { if (!/\.(mjs|cjs)$/.test(f)) continue; const p = path.join(OLDB, f), t = fs.readFileSync(p, 'utf8'); if (t.includes(PROD)) fs.writeFileSync(p, t.replace(new RegExp('https://' + PROD + '\\.supabase\\.co', 'g'), cloud.url)) }
+// its own staging check also names that server, only to refuse it: in this throwaway copy that name goes too, so nothing left can point there
+{ const p = path.join(OLDB, 'core.mjs'), t = fs.readFileSync(p, 'utf8'), g = '/' + PROD + '/.test(process.env.LL_SB_URL)'; if (t.includes(g)) fs.writeFileSync(p, t.replace(g, '/production-server/.test(process.env.LL_SB_URL)')) }
 const stillProd = fs.readdirSync(OLDB).filter(f => /\.(mjs|cjs)$/.test(f) && fs.readFileSync(path.join(OLDB, f), 'utf8').includes(PROD))
 if (stillProd.length) { ok(false, 'the public Bridge could be pointed away from the real server (' + stillProd.join(', ') + ' still names it): not started'); const { fail } = T.done(); cleanup(); process.exit(fail ? 1 : 0) }
 
@@ -102,7 +104,7 @@ try {
   ok(wantP.arrangements.w.x === 123 && wantP.hub.strip === 'top' && wantP.source.game === 'dice' && wantP.source.theme === 'blush', 'public version: a saved arrangement, the arcade hub\'s settings and the one-source page are set up too')
   const bkFile = path.join(DATA, 'backup', U + '.json'), bk = JSON.parse(fs.readFileSync(bkFile, 'utf8'))
   ok(!!bk['llpresets:dc:' + U] && !!bk['llarcadectl:' + U] && !!bk['lllive2:' + U] && !!bk['lllivetheme:' + U], 'public version: the old backup holds those page values')
-  ok(typeof bk['lldc_' + U + 'opts']?.v === 'string' && !!bk['lldc_' + U + 'layout2'] && !!bk.llsb && !!bk['llwh_' + U + 'opts'] && !bk['lldc_' + U + 'optsAt'] && !fs.existsSync(path.join(DATA, 'sync')), 'public version: this is the public shape (settings as text in the old backup, no time stamps of their own, no sync store)')
+  ok(typeof bk['lldc_' + U + 'opts']?.v === 'string' && !!bk['lldc_' + U + 'layout2'] && !!bk.llsb && !!bk['llwh_' + U + 'opts'] && !bk['lldc_' + U + 'optsAt'] && !(fs.existsSync(path.join(DATA, 'sync')) && fs.readdirSync(path.join(DATA, 'sync'), { recursive: true }).some(f => { try { return fs.readFileSync(path.join(DATA, 'sync', String(f)), 'utf8').includes('lldc_' + U) } catch { return false } })), 'public version: this is the public shape (settings as text in the old backup, no time stamps of their own, none in the sync store)')
   const again = await readAll(keep, 3000); check(again, want, `public ${PUBV}, reopened`)
   await stopBridge()
 

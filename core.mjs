@@ -1,7 +1,7 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
 import { viewersOf } from './tkmap.mjs'
-import { writeAtomic } from './safefile.mjs'
+import { writeAtomic, keepGood } from './safefile.mjs'
 import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
 import { makeGiftCombos } from './gifts.mjs'
 import http from 'http'
@@ -69,6 +69,10 @@ if (STAGING) {
 }
 // LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
+// before anything reads its settings: a damaged settings file is put back from its last good copy (safefile.mjs, UPG-2)
+const RESCUED = (() => { try { return keepGood(HOME, { restore: true }) } catch { return [] } })()
+if (RESCUED.length) console.log('   A damaged settings file was put back from its last good copy: ' + RESCUED.join(', '))
+setInterval(() => { try { keepGood(HOME) } catch {} }, 600000).unref?.()
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
 let SETUP = null
 const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
