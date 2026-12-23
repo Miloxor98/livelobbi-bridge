@@ -99,8 +99,12 @@ await page.screenshot({ path: SHOTS + '/dashboard-code.png' })
 ok(st.clean(), 'local: the dashboard ran all of the above with no script errors, console errors or failed requests' + (st.clean() ? '' : ': ' + st.why()))
 
 // ---------- sign out ----------
-await Promise.all([page.waitForEvent('load', { timeout: 8000 }).catch(() => {}), page.click('#out')])
+// this browser made private links above, so Sign out asks whether to keep them here (O09-B); this run removes them
+await page.click('#out')
+ok(await until(() => page.isVisible('#soForget'), 3000), 'local: Sign out with private links in this browser asks keep or remove')
+await Promise.all([page.waitForEvent('load', { timeout: 8000 }).catch(() => {}), page.click('#soForget')])
 ok(await until(() => page.isVisible('#vAuth'), 5000), 'local: Sign out returns to the sign-in screen')
+ok(await page.evaluate(() => !localStorage.getItem('llKeys')), 'local: and "remove my links" removed them from this browser')
 ok(await page.evaluate(() => !Object.keys(localStorage).some(k => /auth-token/.test(k) && localStorage.getItem(k))), 'local: and the session is gone from the browser')
 
 // ---------- a new account: onboarding ----------
