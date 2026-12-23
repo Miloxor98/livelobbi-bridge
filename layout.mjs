@@ -19,20 +19,22 @@ export const FRAMINGS = ['auto', 'solo', 'battle']
 export const PROFILES = ['regular', 'battle']
 // input (the comment box) and keep1..keep3 (anything else to keep clear) are marked in Guided Setup; they have no default box
 export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent', input: 'Comment box', keep1: 'Keep clear', keep2: 'Keep clear 2', keep3: 'Keep clear 3' }
-// sensible starting points for a vertical TikTok LIVE; the creator drags them to match their own screen
+// starting points for a vertical TikTok LIVE; the creator drags them to match their own screen. Most creators sit with their head
+// dead centre, two rows of TikTok's own pills on top and the comments from about three quarters down (Milo, 2026-12-23), so games
+// go over the head.
 export const DEFAULTS = {
   regular: [
-    { id: 'face', x: 320, y: 380, w: 440, h: 560 },
-    { id: 'top', x: 0, y: 0, w: 1080, h: 180 },
-    { id: 'right', x: 920, y: 860, w: 160, h: 800 },
-    { id: 'bottom', x: 0, y: 1320, w: 1080, h: 600 }
+    { id: 'face', x: 270, y: 700, w: 540, h: 450 },
+    { id: 'top', x: 0, y: 0, w: 1080, h: 270 },
+    { id: 'right', x: 900, y: 1150, w: 180, h: 240 },
+    { id: 'bottom', x: 0, y: 1390, w: 1080, h: 530 }
   ],
   battle: [
-    { id: 'face', x: 50, y: 380, w: 440, h: 560 },
-    { id: 'opp', x: 540, y: 260, w: 540, h: 900 },
-    { id: 'top', x: 0, y: 0, w: 1080, h: 250 },
-    { id: 'right', x: 920, y: 1180, w: 160, h: 520 },
-    { id: 'bottom', x: 0, y: 1400, w: 1080, h: 520 }
+    { id: 'face', x: 60, y: 480, w: 420, h: 380 },
+    { id: 'opp', x: 540, y: 300, w: 540, h: 750 },
+    { id: 'top', x: 0, y: 0, w: 1080, h: 300 },
+    { id: 'right', x: 900, y: 1150, w: 180, h: 240 },
+    { id: 'bottom', x: 0, y: 1390, w: 1080, h: 530 }
   ]
 }
 const KEEP = 10
