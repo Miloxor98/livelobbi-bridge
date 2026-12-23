@@ -104,7 +104,7 @@ try {
   ok(wantP.arrangements.w.x === 123 && wantP.hub.strip === 'top' && wantP.source.game === 'dice' && wantP.source.theme === 'blush', 'public version: a saved arrangement, the arcade hub\'s settings and the one-source page are set up too')
   const bkFile = path.join(DATA, 'backup', U + '.json'), bk = JSON.parse(fs.readFileSync(bkFile, 'utf8'))
   ok(!!bk['llpresets:dc:' + U] && !!bk['llarcadectl:' + U] && !!bk['lllive2:' + U] && !!bk['lllivetheme:' + U], 'public version: the old backup holds those page values')
-  ok(typeof bk['lldc_' + U + 'opts']?.v === 'string' && !!bk['lldc_' + U + 'layout2'] && !!bk.llsb && !!bk['llwh_' + U + 'opts'] && !bk['lldc_' + U + 'optsAt'] && !(fs.existsSync(path.join(DATA, 'sync')) && fs.readdirSync(path.join(DATA, 'sync'), { recursive: true }).some(f => { try { return fs.readFileSync(path.join(DATA, 'sync', String(f)), 'utf8').includes('lldc_' + U) } catch { return false } })), 'public version: this is the public shape (settings as text in the old backup, no time stamps of their own, none in the sync store)')
+  ok(typeof bk['lldc_' + U + 'opts']?.v === 'string' && !!bk['lldc_' + U + 'layout2'] && !!bk.llsb && !!bk['llwh_' + U + 'opts'] , 'public version: the old backup holds every tool as text (' + (bk['lldc_' + U + 'optsAt'] ? 'with its own times: this public version already keeps settings the new way too' : 'no times of their own: the older way') + ')')
   const again = await readAll(keep, 3000); check(again, want, `public ${PUBV}, reopened`)
   await stopBridge()
 

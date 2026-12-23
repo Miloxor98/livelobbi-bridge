@@ -52,6 +52,7 @@
     "artifactName": "LiveLobbi-Bridge-${version}-${os}-${arch}.${ext}",
     "files": [
       "main.cjs",
+      "startup.cjs",
       "privacy.cjs",
       "core.mjs",
       "relay.mjs",

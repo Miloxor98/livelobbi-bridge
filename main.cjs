@@ -6,9 +6,16 @@ const fs = require('fs')
 const os = require('os')
 const { safeBounds } = require('./winsafe.cjs')
 const { makePrivacy } = require('./privacy.cjs')
+const START = require('./startup.cjs')
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
 let win = null, tray = null, port = 0, quitting = false
+// the page shown until the Bridge is up: what is wrong and what to do about it (startup.cjs, START-1)
+let NOTREADY = ''
+function notReady(pg) { if (port) return; NOTREADY = pg; if (win && !win.isDestroyed()) win.loadURL(pg); else create() }
+function startPress(k) {
+  if (k === 'again') { quitting = true; app.relaunch(); app.exit(0) } else if (k === 'quit') { quitting = true; app.quit() } else if (k === 'download') shell.openExternal('https://livelobbi.com/bridge/')
+}
 const UPD = { state: 'idle', version: '', progress: 0 }
 let updater = null
 try { updater = require('electron-updater').autoUpdater } catch {}
@@ -38,12 +45,12 @@ function create() {
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
   // links to the website open in the normal browser
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url) } })
+  win.webContents.on('will-navigate', (e, url) => { const k = !port && START.pressed(url); if (k) { e.preventDefault(); return startPress(k) } if (!url.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url) } })
   win.once('ready-to-show', () => { if (!floatOn) win.show() })
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); if (process.platform === 'darwin') app.dock && app.dock.hide() } })
   win.on('show', () => { if (process.platform === 'darwin') app.dock && app.dock.show() })
   if (port) win.loadURL('http://localhost:' + port + '/')
-  else win.loadURL('data:text/html,' + encodeURIComponent('<body style="background:#0d0820;color:#fff;font:600 16px system-ui;display:grid;place-items:center;height:90vh">Starting the Bridge...</body>'))
+  else win.loadURL(NOTREADY || START.starting())
 }
 
 let studio = null, LLKEYS = '', sound = null, soundUser = '', ear = null
@@ -298,7 +305,7 @@ app.whenReady().then(async () => {
   globalThis.LLD = {
     info: () => ({ update: UPD, login: login(), cleaned, platform: process.platform, privacy: PRIV ? PRIV.get() : { hide: true, protect: false } }),
     privacy: patch => { if (!PRIV) return null; const r = PRIV.set(patch); BrowserWindow.getAllWindows().forEach(w => PRIV.applyTo(w)); return r },
-    ready: p => { port = p; if (win) win.loadURL('http://localhost:' + p + '/'); if (floatOn) openFloat() },
+    ready: p => { port = p; NOTREADY = ''; if (win) win.loadURL('http://localhost:' + p + '/'); if (floatOn) openFloat() },
     quit: () => { quitting = true; app.quit() },
     install, check, setLogin,
     pickVideos: async () => { const r = await dialog.showOpenDialog(win && win.isVisible() ? win : undefined, { title: 'Add animations', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: ['mov', 'mp4', 'webm', 'm4v'] }] }); return r.canceled ? [] : r.filePaths },
@@ -375,7 +382,9 @@ app.whenReady().then(async () => {
   try { const { screen } = require('electron'); screen.on('display-removed', fltRescue); screen.on('display-metrics-changed', fltRescue) } catch {}
   if (!hidden) create()
   makeTray()
-  await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href)
+  const slowT = setTimeout(() => { if (!port && !NOTREADY) notReady(START.slow()) }, Number(process.env.LL_SLOW_MS) || 25000)
+  try { await import(require('url').pathToFileURL(path.join(__dirname, 'core.mjs')).href) }
+  catch (e) { clearTimeout(slowT); console.error('The Bridge could not start:', START.reason(e, os.homedir())); notReady(START.failed(e, os.homedir())); setTimeout(check, 5000); return }   // updates are still looked for: a newer version may be the fix
   if (process.env.LL_STAGING !== '1') tidy().then(n => { cleaned = n })   // a staging app never trashes old downloads
   setTimeout(check, 5000); setInterval(check, 60 * 60 * 1000)
 })
