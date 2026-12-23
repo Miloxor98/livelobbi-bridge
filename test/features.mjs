@@ -29,19 +29,24 @@ let bridge = start()
 const state = async () => (await fetch(B + '/api/state')).json(), code = async u => (await fetch(B + u)).status
 const post = (p, body) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
 const settle = async () => { for (let i = 0; i < 7; i++) { await state(); await sleep(500) } return state() }
+// unreleased theme art in the Bridge's own folder (devart.mjs)
+fs.mkdirSync(path.join(HOME, '.livelobbi', 'dev-art', 'gold-next', 'dark'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.livelobbi', 'dev-art', 'gold-next', 'dark', 'set.json'), '{"files":[]}')
+const ART = '/dev-art/gold-next/dark/set.json'
 await until(async () => { try { return (await fetch(B + '/api/state')).ok } catch { return false } }, 12000, 250)
 let s = await settle()
 ok(s.username === 'miloxor' && Object.values(s.features).every(v => v === false), 'the team @ typed into the app, computer not linked: every team-only feature stays off')
 ok(s.fxDev === false && (await (await fetch(B + '/api/fx')).json()).dev === false && s.features.fx === false && s.features.arcade === false, 'typed @ only: Overlay FX and LobbiArcade stay closed (the old handle check is gone)')
 for (const u of ['/api/moments', '/api/voice', '/api/act/list', '/api/live/census']) ok(await code(u) === 404, 'typed @ only: ' + u + ' does not exist')
 ok((await (await post('/api/setup', { op: 'apply', answers: { kinds: ['battle'] } })).json()).why === 'off' && (await (await fetch(B + '/api/setup')).json()).why === 'off', 'typed @ only: Guided Setup is off and changes nothing')
+ok(await code(ART) === 404, 'typed @ only: the unreleased theme art is not handed out')
 ok(await code('/capture') === 404 && await code('/api/capture') === 404 && (await post('/api/capture/save', {})).status === 404, 'typed @ only: the live recorder (team only) does not exist: no page, no status, no save')
 ok((await post('/api/moments/config', { on: true, src: 'tiktok', exp: true })).status === 404 && (await post('/api/act', { id: 'es.flash', args: { text: 'x2' } })).status === 404, 'typed @ only: recording and actions are refused')
 await (await post('/api/account/link', { code: await api.code(Plain) })).json(); s = await settle()
-ok(Object.values(s.features).every(v => v === false) && await code('/api/moments') === 404, 'linked to an ordinary account (still with the team @ typed): off')
+ok(Object.values(s.features).every(v => v === false) && await code('/api/moments') === 404 && await code(ART) === 404, 'linked to an ordinary account (still with the team @ typed): off')
 await (await post('/api/account/link', { code: await api.code(Tester) })).json(); s = await settle()
 ok(s.features.moments === true && s.features.voice === false && s.features.capture === false && s.features.essentials === false, 'early access to Moments unlocks Moments and nothing else')
 ok(await code('/api/moments') === 200 && await code('/api/voice') === 404, 'and the routes follow')
+ok(await code(ART) === 404, 'early access to one feature does not open the unreleased theme art')
 ok(await code('/capture') === 404 && await code('/api/capture') === 404, 'early access to Moments does not open the live recorder (team only)')
 const cf = await (await post('/api/moments/config', { src: 'tiktok', exp: true })).json()
 ok(cf.cfg.src !== 'tiktok' && cf.cfg.exp === false, 'the experimental playback recording needs its own access: a Moments tester cannot switch it on')
@@ -49,6 +54,7 @@ await (await post('/api/account/link', { code: await api.code(FxT) })).json(); s
 ok(s.features.fx === true && s.fxDev === true && (await (await fetch(B + '/api/fx')).json()).dev === true && s.features.arcade === false && s.features.moments === false, 'early access to Overlay FX opens Overlay FX only (a beta tester can be given one feature)')
 await (await post('/api/account/link', { code: await api.code(Founder) })).json(); s = await settle()
 ok(Object.values(s.features).every(v => v === true), 'linked to the account with the founder entitlement: everything on')
+ok(await code(ART) === 200 && await code('/dev-art/gold-next/dark/rig/base.webp') === 404, 'founder: the unreleased theme art is handed out, a missing picture answers 404')
 // Guided Setup through the running Bridge and the real owners (setup.mjs wired in core.mjs): LobbiFlow, layout sets, Layouts, Test mode
 { const J = async (p, b) => (await (await fetch(B + p, b ? { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify(b) } : { headers: { Origin: B } })).json())
   const ans = { kinds: ['battle', 'social'], style: 'mix', auto: 'some', extras: ['alerts', 'gifts'], theme: 'inferno', mode: 'compact', zones: { regular: [{ id: 'face', x: 300, y: 300, w: 400, h: 500 }, { id: 'input', x: 0, y: 1820, w: 1080, h: 100 }] }, guide: { rects: [{ x: 300, y: 300, w: 400, h: 500, name: 'My face' }], regions: { game: { x: 40, y: 930, w: 800, h: 320 } } } }
