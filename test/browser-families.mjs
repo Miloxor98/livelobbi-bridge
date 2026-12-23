@@ -138,7 +138,7 @@ try {
     ok(games.games.concat(games.tools).every(g => g.fam) && games.games.filter(g => g.fam === 'play').every(g => g.sub), 'every entry in games.json has a family, every LobbiPlay game a group')
     const ctx = await localContext(browser, { viewport: { width: 1200, height: 900 } }), pg = await ctx.newPage(); pg.on('pageerror', e => errs.push('learn: ' + String(e).slice(0, 160)))
     await pg.goto(`${S}/learn/?u=miloxor`)
-    await until(async () => pg.evaluate(() => document.querySelectorAll('#out section.grp').length > 2), 8000, 300)
+    await until(async () => pg.evaluate(() => [...document.querySelectorAll('#out section.grp h2')].some(h => /LobbiPlay/.test(h.textContent))), 20000, 300)   // its lessons arrive with the list of games, after the first drawing
     const lg = await pg.evaluate(() => [...document.querySelectorAll('#out section.grp h2')].map(h => h.firstChild.textContent.trim()))
     ok(lg.includes('LobbiPlay') && lg.includes('Battle Tools') && lg.includes('Essentials') && !lg.includes('Run a game'), 'the Learning Center groups lessons by family (' + lg.join(', ') + ')')
     await pg.goto(`${S}/playground/?u=miloxor`); await sleep(2500)

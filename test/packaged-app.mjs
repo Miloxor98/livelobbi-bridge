@@ -3,6 +3,7 @@
 // of the app missing. The app runs in a network of its own that holds nothing but this computer (Linux, unshare), so it cannot
 // reach LiveLobbi, TikTok, GitHub or anything else, whatever its code says. This is the Linux build of the same files: the Mac
 // and Windows installers, signing and the update itself still need a real Mac and a real Windows computer.
+import './no-net.mjs'
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawnSync, spawn } from 'child_process'; import { fileURLToPath, pathToFileURL } from 'url'
 const ME = fileURLToPath(import.meta.url), ROOT = path.resolve(path.dirname(ME), '..'), IN = process.env.LL_PACK_DIR || ''
 const skip = why => { console.log('packaged-app: passed 0, failed 0, skipped 1  (' + why + ')'); process.exit(0) }
