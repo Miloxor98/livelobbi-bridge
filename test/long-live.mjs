@@ -29,6 +29,10 @@ const size = async i => { await cdp[i].send('HeapProfiler.collectGarbage'); cons
 const TOTAL = +process.env.LL_LONG || 48000, STEP = 400, marks = []; let from = 1000
 for (let n = 0; n < TOTAL; n += STEP) { await tt('/burst', { n: STEP, from }); from += STEP; await sleep(250)
   if ((n + STEP) % (TOTAL / 4) === 0) { await sleep(4000); marks.push({ at: n + STEP, bridge: Math.round(((await tt('/mem')) || {}).heap / 1048576) || 0, p: [await size(0), await size(1)] }); console.log('  ' + JSON.stringify(marks[marks.length - 1])) } }
+// the messages come about ten times faster than a very busy LIVE, so the pages are still working through them here: they must
+// catch up by themselves, and then answer at once
+for (const i of [0, 1]) { await pages[i].bringToFront(); const t0 = Date.now(); let quick = 0; while (quick < 3 && Date.now() - t0 < 240000) { const t = Date.now(); await pages[i].evaluate(() => 1); quick = Date.now() - t < 300 ? quick + 1 : 0; await sleep(500) }
+  ok(quick >= 3, `${names[i]}: catches up after the flood by itself (${Math.round((Date.now() - t0) / 1000)} s)`) }
 for (const i of [0, 1]) { const a = marks[1].p[i], z = marks[3].p[i]
   ok(z.nodes < a.nodes * 1.5 + 2000, `${names[i]}: page elements stay bounded (${marks.map(m => m.p[i].nodes).join(', ')})`)
   ok(z.mb < a.mb * 1.6 + 15 && z.mb < 260, `${names[i]}: memory after clean-up levels off (${marks.map(m => m.p[i].mb + ' MB').join(', ')})`)
