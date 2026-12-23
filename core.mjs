@@ -30,7 +30,7 @@ import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
 import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, fixResults } from './recog.mjs'
-import { makeCatchup } from './lvsync.mjs'
+import { makeCatchup, makeAnswers } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
@@ -610,11 +610,7 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 // Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
 // already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
-let lastReplay = 0
-function cloudReplay() {
-  const t = Date.now(); if (t - lastReplay < 8000 || (!(room && roomOk) && !RELAY.ready())) return; lastReplay = t
-  CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null).forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
-}
+const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
 setInterval(() => {

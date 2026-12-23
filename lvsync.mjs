@@ -11,6 +11,20 @@
 //   - A beat every few seconds tells pages the Bridge is alive and which event number it is at, so a page notices a quiet
 //     connection that died, or a gap, without waiting for the next viewer.
 export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'streamEnd'])
+// Answers to "what did I miss?" for pages that listen through the cloud. Every listener hears each answer, so there is one at a
+// time, spread out so the relay is not flooded. A page that asks while one is on its way would only hear the end of it: it gets
+// a whole one of its own as soon as that is finished (QA-N5).
+export function makeAnswers({ replay, emit, ready = () => true, gapMs = 350, restMs = 8000, now = Date.now, later = setTimeout } = {}) {
+  let until = 0, waiting = false
+  return function ask() {
+    const t = now()
+    if (t < until) { if (!waiting) { waiting = true; later(() => { waiting = false; ask() }, until - t + 20) } return false }
+    if (!ready()) return false
+    const msgs = replay(); until = t + Math.max(restMs, msgs.length * gapMs)
+    msgs.forEach((j, i) => later(() => { try { emit(JSON.parse(j)) } catch {} }, i * gapMs))
+    return true
+  }
+}
 export function makeCatchup(opts = {}) {
   const cap = opts.cap || 800, shares = { chat: Math.round(cap * .3), join: Math.round(cap * .15) }, shareOf = t => t === 'chat' ? 'chat' : t === 'join' || t === 'levelup' ? 'join' : 'support', keepMs = opts.keepMs || 45 * 60000, now = opts.now || Date.now, joinGap = opts.joinGap ?? 30000
   const boot = Math.random().toString(36).slice(2, 8)
