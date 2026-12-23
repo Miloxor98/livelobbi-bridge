@@ -76,7 +76,6 @@ for (const r of all) {
   const empty = V.filter(([, v]) => v && v.words < 40).map(([t]) => t || 'first view'); ok(!empty.length, `${at}: the page is not empty` + (empty.length ? ' (' + empty.join(', ') + ')' : ''))
   ok(r.clean, `${at}: no script errors, console errors or failed requests` + (r.clean ? '' : ': ' + r.why))
   const wide = V.filter(([, v]) => v && v.scrollW > v.W + 1); ok(!wide.length, `${at}: no sideways scrolling` + (wide.length ? ` (${wide.map(([t, v]) => (t || 'first view') + ' ' + v.scrollW).join(', ')})` : ''))
-  // LobbiView on a desktop keeps its compact rows until its redesign (KNOWN_ISSUES LV-TAP)
-  say('off', 'nothing sticks out past the edges'); say('broken', 'no broken pictures'); say('noname', 'every button and field has a name'); say('cut', 'no words cut off'); say('lost', 'no button is pushed off the screen'); say('spill', 'no words spill out of a button'); say('tall', 'every popup fits or scrolls'); say('low', 'text contrasts with its background'); if (!(r.p.startsWith('/lobbiview') && r.w > 700)) say('small', `buttons and fields at least ${r.min} px`)
+  say('off', 'nothing sticks out past the edges'); say('broken', 'no broken pictures'); say('noname', 'every button and field has a name'); say('cut', 'no words cut off'); say('lost', 'no button is pushed off the screen'); say('spill', 'no words spill out of a button'); say('tall', 'every popup fits or scrolls'); say('low', 'text contrasts with its background'); say('small', `buttons and fields at least ${r.min} px`)
 }
 const { fail } = T.done(); await browser.close().catch(() => {}); await x.close().catch(() => {}); cleanup(); process.exit(fail ? 1 : 0)
