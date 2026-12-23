@@ -42,7 +42,9 @@ export const QUESTIONS = [
 ]
 const LEGACY_LOOK = { bold: 'inferno', royal: 'gold', clean: 'pearl', cute: 'blush' }
 // LobbiView workspace templates -> the ready-made workspace LobbiView already has ('' = its plain default)
-export const LV_TEMPLATES = { battle: ['Battle monitoring', 'Battle View'], gamenight: ['Game Night', 'All-in-One View'], community: ['Community and conversation', 'Community View'], minimal: ['Minimal', 'Chat View'], full: ['Comprehensive', 'All-in-One View'], scratch: ['Start from scratch', ''] }
+// six choices, six different LobbiView workspaces (REL-B: Game Night used to open the same one as Comprehensive, and Start from scratch
+// opened whatever was there)
+export const LV_TEMPLATES = { battle: ['Battle monitoring', 'Battle View'], gamenight: ['Game Night', 'Game Night View'], community: ['Community and conversation', 'Community View'], minimal: ['Minimal', 'Chat View'], full: ['Comprehensive', 'All-in-One View'], scratch: ['Start from scratch', 'Blank View'] }
 const MODES = ['regular', 'compact', 'automated']
 const ZONE_IDS = ['face', 'top', 'right', 'bottom', 'opp', 'input', 'keep1', 'keep2', 'keep3'], SPOTS = ['game', 'titles', 'leaderboards', 'alerts']
 const box = (z, name) => { const n = v => Math.round(Number(v)); if (!z || ![z.x, z.y, z.w, z.h].every(v => Number.isFinite(Number(v)))) return null
@@ -139,7 +141,7 @@ export function makePlan(raw) {
     for (const [ph, id, args, on] of V) if (on) add('voice', 'voice.' + ph.replace(/ /g, '-'), 'Voice: "Lobbi, ' + ph + '"', '', 'voice', { name: ph[0].toUpperCase() + ph.slice(1), phrase: ph, action: { id, args } })
   }
   // LobbiView: the workspace it opens with
-  add('lobbiview', 'lobbiview', 'LobbiView: ' + LV_TEMPLATES[a.lobbiview][0], a.lobbiview === 'scratch' ? 'LobbiView opens plain; arrange it yourself.' : 'LobbiView opens in its "' + LV_TEMPLATES[a.lobbiview][1] + '" workspace. Change it there any time.', 'prefs', { lobbiview: a.lobbiview, lobbiviewWs: LV_TEMPLATES[a.lobbiview][1] })
+  add('lobbiview', 'lobbiview', 'LobbiView: ' + LV_TEMPLATES[a.lobbiview][0], a.lobbiview === 'scratch' ? 'LobbiView opens with your chat alone; add the panels you want yourself.' : 'LobbiView opens in its "' + LV_TEMPLATES[a.lobbiview][1] + '" workspace. Change it there any time.', 'prefs', { lobbiview: a.lobbiview, lobbiviewWs: LV_TEMPLATES[a.lobbiview][1] })
   // recording
   // Moments: only the clip lengths and what is clipped by itself. Recording is never switched on here (that needs the creator's own OBS or folder).
   const CLIP = { highlights: { pre: 15, post: 15, sec: 30, mvp: true, win: true }, lots: { pre: 20, post: 20, sec: 45, mvp: true, win: true } }
