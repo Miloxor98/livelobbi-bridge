@@ -1,16 +1,17 @@
 // An update keeps what the Bridge itself saves (UPG-1): automations, layout sets, screen areas and layout mode, voice commands,
-// song settings, Test mode, lessons, the Float window and this LIVE's count. The PUBLIC version's own code (branch main, taken
-// from git) writes each file; this version's code reads it, changes nothing on the way in, and can still save. Then the other
+// song settings, Test mode, lessons, the Float window and this LIVE's count. The PUBLIC version's own code (its release tag,
+// taken from git) writes each file; this version's code reads it, changes nothing on the way in, and can still save. Then the other
 // way round: files this version wrote are opened by the public one, for a creator who goes back. The browser side of an
 // update (themes, positions, lists, backups) is test/sync-upgrade.mjs. No Bridge runs, no network.
 import './no-net.mjs'
 import { execFileSync } from 'child_process'; import fs from 'fs'; import os from 'os'; import path from 'path'; import { pathToFileURL, fileURLToPath } from 'url'
-import { tally } from './tally.mjs'
+import { tally } from './tally.mjs'; import { publicBridge } from './public-ref.mjs'
 const T = tally('upgrade-settings'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== undefined) console.log('     ', JSON.stringify(x).slice(0, 400)) }
 const HERE = fileURLToPath(new URL('..', import.meta.url)), tmp = n => fs.mkdtempSync(path.join(os.tmpdir(), n)), OLD = tmp('llpubmod-'), made = [OLD]
 const git = (...a) => execFileSync('git', ['-C', HERE, ...a], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 30 })
-try { execFileSync('tar', ['-x', '-C', OLD], { input: git('archive', 'origin/main', '--', ...git('ls-tree', '--name-only', 'origin/main').toString().split('\n').filter(f => /\.(mjs|cjs|json|html)$/.test(f))) }) }
-catch { console.log('upgrade-settings: passed 0, failed 0, skipped 1  (the public version, origin/main, is not in this copy of the repository)'); process.exit(0) }
+const REF = publicBridge(HERE)
+try { execFileSync('tar', ['-x', '-C', OLD], { input: git('archive', REF, '--', ...git('ls-tree', '--name-only', REF).toString().split('\n').filter(f => /\.(mjs|cjs|json|html)$/.test(f))) }) }
+catch { console.log('upgrade-settings: passed 0, failed 0, skipped 1  (the public version, its release tag, is not in this copy of the repository)'); process.exit(0) }
 fs.symlinkSync(path.join(HERE, 'node_modules'), path.join(OLD, 'node_modules'))
 const load = async dir => { const m = f => import(pathToFileURL(path.join(dir, f)).href); return { actions: await m('actions.mjs'), flow: await m('flow.mjs'), cat: await m('flowcat.mjs'), live: await m('live.mjs'), layout: await m('layout.mjs'), test: await m('testmode.mjs'), voice: await m('voice.mjs'), songs: await m('songs.mjs'), school: await m('school.mjs'), float: await m('float.mjs') } }
 const PUB = await load(OLD), NEW = await load(HERE), wait = ms => new Promise(r => setTimeout(r, ms)), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), copy = x => JSON.parse(JSON.stringify(x)), read = (H, f) => JSON.parse(fs.readFileSync(path.join(H, f), 'utf8'))
@@ -22,7 +23,9 @@ const open = (V, HOME) => { const send = () => {}, act = V.actions.makeActions({
 const post = (route, p, body) => new Promise(done => { const h = {}, req = { method: 'POST', headers: { origin: 'http://localhost:8787', host: 'localhost:8787' }, on: (e, f) => { h[e] = f; if (e === 'end') setImmediate(() => { h.data && h.data(JSON.stringify(body)); f() }) }, destroy() {} }; let out = ''
   const res = { writeHead() {}, end: s => { out += s || ''; try { done(JSON.parse(out)) } catch { done(out) } } }; if (route(new URL('http://localhost:8787' + p), req, res, {}, { okOrigin: () => true, token: () => '' }) === false) done(null) })
 async function fill(o, HOME) {
-  for (const [id, a] of [['gift-wheel', { gift: 'Doughnut', back: 'before' }], ['battle-punish', { gift: 'Galaxy' }], ['gift-next', { gift: 'Rose', tool: 'trivia' }], ['chat-game', { word: '!trivia', game: 'trivia' }], ['sub-celebrate', {}]]) o.cat.ops.fromTemplate({ id, answers: a })
+  // 3.4.3 has no "Put back what was on before" yet, only a layout set to go back to
+  const back = (() => { try { o.cat.ops.fromTemplate({ id: 'gift-wheel', answers: { gift: 'Doughnut', back: 'before' } }); o.flow.list().forEach(r => o.flow.remove(r.id)); return 'before' } catch { return 'set1' } })()
+  for (const [id, a] of [['gift-wheel', { gift: 'Doughnut', back }], ['battle-punish', { gift: 'Galaxy' }], ['gift-next', { gift: 'Rose', tool: 'trivia' }], ['chat-game', { word: '!trivia', game: 'trivia' }], ['sub-celebrate', {}]]) o.cat.ops.fromTemplate({ id, answers: a })
   o.flow.set({ id: 'mine', name: 'My own', trigger: { type: 'gift', gift: 'Corgi' }, when: { minCoins: 100, minCount: 2, role: 'sub', users: ['ann'] }, cooldown: 9, userCooldown: 4, steps: [{ action: 'set.2', delay: 1500 }], temp: { ms: 9000, undo: [{ action: 'set.1' }] } })
   await post(o.live.route, '/api/live/sets/save', { name: 'Battle', onAir: 'scoreboard', extra: ['battle'], always: { essentials: true }, lay: { bt: { w: { x: 12, y: 34, s: 1.2 } } } }); await post(o.live.route, '/api/live/sets/save', { name: 'Chill', onAir: 'essentials' })
   await post(o.live.route, '/api/live/keys', { on: false })

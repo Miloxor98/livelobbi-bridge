@@ -23,14 +23,16 @@ if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test (another
 const HERE = fileURLToPath(new URL('..', import.meta.url)), U = 'miloxor', SHOTS = process.env.LL_SHOTS || ''
 
 // ---------- the public version of both repositories, in folders of their own ----------
+import { publicBridge } from './public-ref.mjs'
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 30 })
-function publicCopy(repo, into) {
+function publicCopy(repo, into, ref = 'origin/main') {   // the site's main is what is live; the Bridge people have is its release tag
   try { git(repo, 'rev-parse', '--verify', 'origin/main') } catch { try { git(repo, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main') } catch {} }
-  let tar; try { tar = git(repo, 'archive', 'origin/main') } catch { return false }
+  if (!ref) return false
+  let tar; try { tar = git(repo, 'archive', ref) } catch { return false }
   fs.mkdirSync(into, { recursive: true }); execFileSync('tar', ['-x', '-C', into], { input: tar }); return true
 }
 const OLDB = tmpDir('llpub-bridge-'), OLDS = tmpDir('llpub-site-')
-if (!publicCopy(HERE, OLDB) || !publicCopy(SITE, OLDS)) notRun(T, 'the public version (origin/main) of the Bridge or the site could not be read from git')
+if (!publicCopy(HERE, OLDB, publicBridge(HERE)) || !publicCopy(SITE, OLDS)) notRun(T, 'the public version (the release tag of the Bridge, main of the site) could not be read from git')
 const PUBV = JSON.parse(fs.readFileSync(path.join(OLDB, 'package.json'), 'utf8')).version
 fs.symlinkSync(path.join(HERE, 'node_modules'), path.join(OLDB, 'node_modules'))
 
@@ -102,11 +104,12 @@ try {
   const wantP = {}
   for (const [n, [p, set, rd]] of Object.entries(PAGES)) { const pg = await openAt(keep, p, 3000); await pg.evaluate(set); await sleep(2600); wantP[n] = await pg.evaluate(rd); await pg.close() }
   ok(wantP.arrangements.w.x === 123 && wantP.hub.strip === 'top' && wantP.source.game === 'dice' && wantP.source.theme === 'blush', 'public version: a saved arrangement, the arcade hub\'s settings and the one-source page are set up too')
-  const bkFile = path.join(DATA, 'backup', U + '.json'), bk = JSON.parse(fs.readFileSync(bkFile, 'utf8'))
+  const bkFile = path.join(DATA, 'backup', U + '.json'); let bk = JSON.parse(fs.readFileSync(bkFile, 'utf8'))
   ok(!!bk['llpresets:dc:' + U] && !!bk['llarcadectl:' + U] && !!bk['lllive2:' + U] && !!bk['lllivetheme:' + U], 'public version: the old backup holds those page values')
   ok(typeof bk['lldc_' + U + 'opts']?.v === 'string' && !!bk['lldc_' + U + 'layout2'] && !!bk.llsb && !!bk['llwh_' + U + 'opts'] , 'public version: the old backup holds every tool as text (' + (bk['lldc_' + U + 'optsAt'] ? 'with its own times: this public version already keeps settings the new way too' : 'no times of their own: the older way') + ')')
   const again = await readAll(keep, 3000); check(again, want, `public ${PUBV}, reopened`)
   await stopBridge()
+  bk = JSON.parse(fs.readFileSync(bkFile, 'utf8'))   // read after it closed: reopening the pages can save once more
 
   // ---------- 2. the update, as an ordinary account (settings sync is not open to it) ----------
   serving = newSite.url
@@ -125,7 +128,7 @@ try {
   const keys = (await getJ('/api/sync/keys')).keys, kOf = k => keys.find(z => z.k === k)
   ok(['lldc_' + U + ':opts', 'lldc_' + U + ':layout', 'llwh_' + U + ':opts', 'llwh_' + U + ':layout', 'llsb_' + U + ':data'].every(kOf), 'the old backup\'s settings were taken into the sync store when the new Bridge first started: ' + keys.map(z => z.k).join(' '))
   const dc = await getJ('/api/sync?k=lldc_' + U + ':opts'), hist = (await getJ('/api/sync/history?k=lldc_' + U + ':opts')).items
-  ok(dc.v.people === want.dice.people && dc.at === bk['lldc_' + U + 'opts'].at && dc.schema === 1 && hist.length === 1 && /upgrade/.test(hist[0].why) && hist[0].schema === 0, 'upgraded once, in place: the settings keep the time the creator last changed them, and the old shape is kept as a version')
+  ok(dc.v.people === want.dice.people && dc.at === bk['lldc_' + U + 'opts'].at && dc.schema === 1 && hist.length === 1 && /upgrade/.test(hist[0].why) && hist[0].schema === 0, 'upgraded once, in place: the settings keep the time the creator last changed them, and the old shape is kept as a version: ' + JSON.stringify({ people: [dc.v.people, want.dice.people], at: [dc.at, bk['lldc_' + U + 'opts'].at], schema: dc.schema, hist: hist.map(h => [h.why, h.schema]) }).slice(0, 500))
   check(await readAll(keep), want, 'sync on, same browser'); checkPages(await readPages(keep), wantP, 'sync on, same browser')
   const wiped2 = await localContext(browser); check(await readAll(wiped2), want, 'sync on, browser storage wiped'); checkPages(await readPages(wiped2), wantP, 'sync on, browser storage wiped'); await wiped2.close()
   const ui = await getJ('/api/sync?k=lldc_' + U + ':ui'), arc = await getJ('/api/sync?k=llarcade_' + U + ':data'), src = await getJ('/api/sync?k=lllive_' + U + ':ui')
