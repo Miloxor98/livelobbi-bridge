@@ -13,10 +13,11 @@ import { GAMES, MAIN } from './actions.mjs'
 
 export const CATS = [['gifts', 'Gifts'], ['battles', 'Battles'], ['games', 'Games'], ['chat', 'Chat'], ['community', 'Community'], ['moments', 'Moments'], ['stream', 'Stream management']]
 // the names creators know the games by (the site's assets/games.json)
-export const GAME_NAMES = { hangon: 'Hang On!', trivia: 'Trivia Rush', wordrace: 'Word Race', scramble: 'Word Scramble', higher: 'Higher or Lower', draw: 'Draw It!', nameit: 'Name It', puzzle: 'Picture Puzzle', zoom: 'Zoomed In', wordchain: 'Word Chain', hottakes: 'Hot Takes', describe: 'Describe It', tug: 'Tug of War', wheel: 'Spin the Wheel', feud: 'Chat Feud', battle: 'Battle Tools', scoreboard: 'Battle Scoreboard', battlegames: 'Battle Games', texthooks: 'TextHooks', tts: 'Chat Voices', overlays: 'Stream Overlays', sounds: 'Gift Sounds', gamenight: 'Game Night', minority: 'Minority Rules', capfact: 'Cap or Fact', emoji: 'Emoji Decoder', doors: 'Pick a Door', price: 'Name That Price', memory: 'Memory Rush', knowme: 'Know Your Streamer', crack: 'Crack the Code', treasure: 'Treasure Hunt', vschat: 'Streamer vs. Chat', choose: 'Chat Chooses', lyric: 'Finish the Lyric', likely: 'Most Likely To', hotseat: 'Hot Seat', truths: 'Two Truths and a Lie', guessme: 'Guess My Answer', dares: 'Dare Roulette', dontmove: 'Don\'t Move', passbomb: 'Pass the Bomb', king: 'King of the Lobbi' }
+export const GAME_NAMES = { hangon: 'Hang On!', trivia: 'Trivia Rush', wordrace: 'Word Race', scramble: 'Word Scramble', higher: 'Higher or Lower', draw: 'Draw It!', nameit: 'Name It', puzzle: 'Picture Puzzle', zoom: 'Zoomed In', wordchain: 'Word Chain', hottakes: 'Hot Takes', describe: 'Describe It', tug: 'Tug of War', wheel: 'Spin the Wheel', feud: 'Chat Feud', battle: 'Battle Tools', scoreboard: 'Battle Scoreboard', battlegames: 'Battle Games', texthooks: 'TextHooks', tts: 'Chat Voices', overlays: 'Stream Overlays', sounds: 'Gift Sounds', gamenight: 'Game Night', minority: 'Minority Rules', capfact: 'Cap or Fact', emoji: 'Emoji Decoder', doors: 'Pick a Door', price: 'Name That Price', memory: 'Memory Rush', knowme: 'Know Your Streamer', crack: 'Crack the Code', treasure: 'Treasure Hunt', vschat: 'Streamer vs. Chat', choose: 'Chat Chooses', lyric: 'Finish the Lyric', likely: 'Most Likely To', hotseat: 'Hot Seat', truths: 'Two Truths and a Lie', guessme: 'Guess My Answer', dares: 'Dare Roulette', dontmove: 'Don\'t Move', passbomb: 'Pass the Bomb', king: 'King of the Lobbi', connect4: 'Connect Four', tictactoe: 'Tic-Tac-Toe', decides: 'Chat Decides' }
 // what an action belongs to, in words, for "needs ..." when it is not there
 const PART = { es: 'Essentials', fx: 'Overlay FX', moment: 'Lobbi Moments', set: 'Layout sets', game: 'LobbiPlay games', tool: 'LobbiPlay games and tools', screen: 'the stream source', voice: 'LobbiVoice', arcade: 'LobbiArcade' }
 const partOf = id => PART[String(id).split('.')[0]] || id
+const NEXTGAME = 'gamenight-nextgame'   // 'gift-next': Game Night's own "next game in the plan", not the next question of the game on now
 const gname = id => GAME_NAMES[id] || id
 const bad = (msg, code = 400) => { const e = new Error(msg); e.code = code; return e }
 
@@ -25,7 +26,7 @@ const bad = (msg, code = 400) => { const e = new Error(msg); e.code = code; retu
 // off on an option: why it cannot be picked now (shown greyed out, never hidden)
 const need = (ctx, id) => ctx.open.has(id) ? '' : 'needs ' + partOf(id) + ', which is not on for this account'
 const Q = {
-  gift: (label = 'Which gift?') => ({ key: 'gift', label, type: 'text', need: true, max: 60, def: '', hint: ['Rose', 'Finger Heart', 'Doughnut', 'Galaxy', 'Lion', 'Universe'], help: 'Type the gift\'s name the way TikTok shows it. Capitals do not matter.' }),
+  gift: (label = 'Which gift?') => ({ key: 'gift', label, type: 'text', need: true, max: 60, def: '', hint: ['Rose', 'Finger Heart', 'Doughnut', 'Money Gun', 'Galaxy', 'Lion', 'Universe'], help: 'Type the gift\'s name the way TikTok shows it. Capitals do not matter.' }),
   count: () => ({ key: 'minCount', label: 'How many at once?', type: 'number', min: 1, max: 1000, def: 1, help: '1 means every one. 5 means only a combo of 5 or more.' }),
   coins: (def = 1000) => ({ key: 'minCoins', label: 'Smallest gift that counts, in coins', type: 'number', min: 1, max: 1000000, def, unit: 'coins', help: 'Any gift worth this much or more (a combo counts all of it).' }),
   game: ctx => ({ key: 'game', label: 'Which game?', type: 'select', def: 'trivia', options: [...GAMES].filter(g => g !== 'gamenight').map(g => ({ v: g, label: gname(g), off: need(ctx, 'game.play') })) }),
@@ -36,6 +37,7 @@ const Q = {
   secs: (def, label = 'How long does it stay on stream?') => ({ key: 'secs', label, type: 'number', min: 3, max: 3600, def, unit: 'seconds' }),
   back: ctx => ({ key: 'back', label: 'Afterwards', type: 'select', def: 'none', help: 'Layout sets are saved in the Control Center under Layout sets.', options: [{ v: 'none', label: 'Leave things as they are' }, { v: 'before', label: 'Put back what was on before', off: need(ctx, 'game.back') }].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ v: 'set' + n, label: 'Put layout set ' + n + ' back', off: need(ctx, 'set.' + n) }))) }),
   effect: ctx => ({ key: 'effect', label: 'Also play an effect?', type: 'select', def: 'none', options: [{ v: 'none', label: 'No' }, { v: 'random', label: 'Yes, a random Overlay FX effect', off: need(ctx, 'fx.random') }] }),
+  during: () => ({ key: 'during', label: 'When is it allowed?', type: 'select', def: 'battle', help: 'A punishment usually happens just after the battle, so those 3 minutes count too.', options: [{ v: 'battle', label: 'During a battle, and 3 minutes after' }, { v: 'any', label: 'Any time' }] }),
   every: (def, label = 'At most once every') => ({ key: 'every', label, type: 'number', min: 0, max: 86400, def, unit: 'seconds', help: '0 means every time.' })
 }
 // read one answer, checked against its question (a missing answer takes the default)
@@ -56,6 +58,8 @@ const takeover = (a, steps) => ({ busy: a.busy, steps, temp: { ms: a.secs * 1000
 const fx = a => a.effect === 'random' ? [{ action: 'fx.random', delay: 300 }] : []
 const giftTrigger = a => ({ trigger: { type: 'gift', gift: a.gift }, when: { minCount: a.minCount > 1 ? a.minCount : 0 } })
 
+const during = (g, d) => ({ ...g, when: { ...g.when, during: d } })
+
 // ---------- the templates ----------
 // needs: the actions it always uses (it is unavailable without them); ask(ctx): its questions; make(a): the rule
 export const TEMPLATES = [
@@ -72,8 +76,8 @@ export const TEMPLATES = [
     needs: ['fx.random'], ask: () => [Q.coins(500), Q.busy('wait')],
     make: a => ({ name: a.minCoins + '+ coin gift plays an effect', trigger: { type: 'gift' }, when: { minCoins: a.minCoins }, busy: a.busy, steps: [{ action: 'fx.random' }], temp: a.busy === 'wait' ? { ms: 6000, undo: [] } : undefined }) },
   { id: 'battle-punish', cat: 'battles', name: 'A gift spins the Punishment Wheel', about: 'In a battle, a gift you pick spins the Punishment Wheel in Battle Tools.',
-    needs: ['tool.battle'], ask: () => [Q.gift(), Q.busy('wait'), Q.secs(15, 'How long does a spin take?')],
-    make: a => Object.assign({ name: a.gift + ' spins the Punishment Wheel' }, giftTrigger(a), { busy: a.busy, steps: [{ action: 'tool.battle' }], temp: { ms: a.secs * 1000, undo: [] } }) },
+    needs: ['tool.battle'], ask: () => [Q.gift(), Q.during(), Q.busy('wait'), Q.secs(15, 'How long does a spin take?')],
+    make: a => Object.assign({ name: a.gift + ' spins the Punishment Wheel' }, during(giftTrigger(a), a.during), { busy: a.busy, steps: [{ action: 'tool.battle' }], temp: { ms: a.secs * 1000, undo: [] } }) },
   { id: 'battle-win', cat: 'battles', name: 'Battle win celebration', about: 'When you win a battle: big words and an effect. Start it with a press (this page, a hotkey, Stream Deck or voice), or let it start by itself.',
     needs: ['es.flash'], ask: ctx => [{ key: 'how', label: 'How does it start?', type: 'select', def: 'press', help: 'By itself is new and has not been checked on a real battle yet. Try it in Test mode first.', options: [{ v: 'press', label: 'I press it (this page, a hotkey, Stream Deck or voice)' }, { v: 'auto', label: 'By itself, when I win a battle' }] }, Q.text('WE WON!'), Q.effect(ctx)],
     make: a => ({ name: 'Battle win: ' + a.text, trigger: a.how === 'auto' ? { type: 'battle', result: 'win' } : { type: 'manual' }, busy: 'interrupt', steps: [{ action: 'es.flash', args: { text: a.text, style: 'celebrate', sec: 6 } }].concat(fx(a)) }) },
@@ -81,8 +85,8 @@ export const TEMPLATES = [
     needs: ['game.play'], ask: ctx => [Q.word('!play'), Q.who('mod'), Q.game(ctx), Q.busy('skip'), Q.secs(120, 'How long does the game stay on?'), Q.back(ctx), Q.every(60)],
     make: a => ({ name: '"' + a.word + '" starts ' + gname(a.game), trigger: { type: 'chat', word: a.word }, when: { role: a.who }, cooldown: a.every, ...takeover(a, [{ action: 'game.play', args: { id: a.game } }]) }) },
   { id: 'gift-next', cat: 'games', name: 'A gift moves the game on', about: 'A gift presses a game\'s main button for you: next question, next round, spin.',
-    needs: [], ask: ctx => [Q.gift(), { key: 'tool', label: 'Which game or tool?', type: 'select', def: 'trivia', options: Object.keys(MAIN).map(id => ({ v: id, label: gname(id) + ': ' + MAIN[id][2], off: need(ctx, 'tool.' + id) })) }, Q.every(10)],
-    make: a => Object.assign({ name: a.gift + ': ' + MAIN[a.tool][2].toLowerCase() + ' in ' + gname(a.tool), cooldown: a.every, busy: 'interrupt', steps: [{ action: 'tool.' + a.tool }] }, giftTrigger(a)) },
+    needs: [], ask: ctx => [Q.gift(), { key: 'tool', label: 'Which game or tool?', type: 'select', def: 'trivia', options: [{ v: NEXTGAME, label: 'Game Night: Next game in the plan', off: need(ctx, 'gn.nextgame') }].concat(Object.keys(MAIN).map(id => ({ v: id, label: gname(id) + ': ' + MAIN[id][2], off: need(ctx, 'tool.' + id) }))) }, Q.every(10)],
+    make: a => a.tool === NEXTGAME ? Object.assign({ name: a.gift + ': next game in Game Night', cooldown: a.every, busy: 'interrupt', steps: [{ action: 'gn.nextgame' }] }, during(giftTrigger(a), 'gamenight')) : Object.assign({ name: a.gift + ': ' + MAIN[a.tool][2].toLowerCase() + ' in ' + gname(a.tool), cooldown: a.every, busy: 'interrupt', steps: [{ action: 'tool.' + a.tool }] }, giftTrigger(a)) },
   { id: 'chat-message', cat: 'chat', name: 'A chat command shows a message', about: 'A word in chat flashes your words on stream.',
     needs: ['es.flash'], ask: () => [Q.word('!hype'), Q.who('any'), Q.text('LET\'S GO!'), Q.every(30)],
     make: a => ({ name: '"' + a.word + '" flashes ' + a.text, trigger: { type: 'chat', word: a.word }, when: { role: a.who }, cooldown: a.every, busy: 'interrupt', steps: [{ action: 'es.flash', args: { text: a.text, style: 'power', sec: 4 } }] }) },
@@ -122,7 +126,7 @@ export function describe(r, names = {}) {
   const who = { follower: ' by a follower', sub: ' by a subscriber', mod: ' by a moderator' }[w.role] || ''
   const from = Array.isArray(w.users) && w.users.length ? ' from @' + w.users.slice(0, 3).join(', @') + (w.users.length > 3 ? ' and others' : '') : ''
   const when = {
-    gift: () => (t.gift || 'Any gift') + (w.minCoins && !t.gift ? ' worth ' + w.minCoins + '+ coins' : w.minCoins > 1 ? ' (' + w.minCoins + '+ coins in all)' : '') + (w.minCount > 1 ? ', ' + w.minCount + ' or more at once' : '') + ' received',
+    gift: () => (t.gift || 'Any gift') + (w.minCoins && !t.gift ? ' worth ' + w.minCoins + '+ coins' : w.minCoins > 1 ? ' (' + w.minCoins + '+ coins in all)' : '') + (w.minCount > 1 ? ', ' + w.minCount + ' or more at once' : '') + ' received' + ({ battle: ' during a battle (or 3 minutes after)', gamenight: ' while Game Night is on' }[w.during] || ''),
     chat: () => 'Chat says "' + (t.word || '') + '"', follow: () => 'Someone follows', share: () => 'Someone shares the LIVE', join: () => 'Someone joins',
     like: () => (t.likes ? t.likes + ' likes at once' : 'Likes come in'), sub: () => 'Someone subscribes', manual: () => 'You press it',
     battle: () => ({ win: 'You win a battle', lose: 'You lose a battle', draw: 'A battle ends in a draw' }[t.result || 'win'] || 'A battle ends')
@@ -133,6 +137,7 @@ export function describe(r, names = {}) {
   const step = s => {
     const a = s.args || {}
     const what = s.action === 'game.play' ? 'show and start ' + gname(a.id)
+      : s.action === 'gn.nextgame' ? 'next game (Game Night)'
       : s.action === 'game.back' ? 'put back what was on before'
       : s.action === 'es.flash' ? 'flash "' + (a.text || '') + '"'
       : s.action === 'es.intermission' ? 'intermission ' + (a.on === false ? 'off' : 'on')

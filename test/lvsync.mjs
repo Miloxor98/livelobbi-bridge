@@ -1,6 +1,6 @@
 // LobbiView catch-up memory (lvsync.mjs): ids, repeats, what a late page gets, chunk sizes, new LIVE, pretend events.
 import './no-net.mjs'   // default deny: nothing here reaches anything but this computer
-import { makeCatchup } from '../lvsync.mjs'
+import { makeCatchup, makeAnswers } from '../lvsync.mjs'
 import { tally } from './tally.mjs'
 const T = tally('lvsync'), ok = T.ok
 let t = 1000000; const now = () => t
@@ -33,5 +33,19 @@ t += 46 * 60000; R = S.replay('live').map(j => JSON.parse(j)); ok(R.flatMap(m =>
 ev({ type: 'chat', user: { id: '5' }, text: 'again' }); ev({ type: 'liveReset', sid: 'S2' })
 R = S.replay('connecting').map(j => JSON.parse(j)); ok(R.length === 1 && R[0].events.every(e => e.type === 'connected') && R[0].state === 'connecting', 'a new LIVE empties the memory (only the connection state stays)')
 const c = ev({ type: 'chat', user: { id: '6' } }); ok(+c.eid.split('.')[1] > 2, 'ids keep counting, so an old id is never reused')
+// a busy LIVE: chat never pushes gifts out, and the totals come along (LV-LATE-1)
+{ const C = makeCatchup({ now }); let coins = 0
+  for (let i = 0; i < 7200; i++) { t += 250; C.note({ type: 'chat', time: t, user: { id: 'u' + i % 300 }, text: 'hi' }); if (i % 40 === 0) { C.note({ type: 'gift', time: t, user: { id: 'g' + i % 50 }, coins: 5 }); coins += 5 } if (i % 5 === 0) C.note({ type: 'join', time: t, user: { id: 'j' + i } }) }
+  const users = Array.from({ length: 300 }, (_, i) => ({ id: 'g' + i, name: 'Gifter ' + i, avatar: 'https://x/' + 'a'.repeat(300), coins: 300 - i })), M = C.replay('live', { sid: 'S', coins, users }).map(j => JSON.parse(j)), E = M.flatMap(m => m.events)
+  ok(E.filter(e => e.type === 'gift').length === 180 && E.filter(e => e.type === 'chat').length === 240, 'thirty busy minutes: every one of the 180 gifts is still in the memory, chat keeps its last 240 lines')
+  ok(E.every((e, i) => !i || +e.eid.split('.')[1] > +E[i - 1].eid.split('.')[1]), 'and they still come oldest first')
+  const L = M[M.length - 1]; ok(L.last && M.filter(m => m.last).length === 1 && L.totals.coins === 900 && L.totals.users.length > 50 && L.totals.users[0].id === 'g0' && M.every(m => JSON.stringify(m).length < 60000), 'the last message carries the totals and the biggest gifters, small enough for the relay (' + L.totals.users.length + ')') }
+// QA-N5: a second screen that asks while the first is still being caught up gets a whole answer of its own, not the end of it
+{ const sent = [], jobs = []; let n = 0, up = true; const at = t, ask = makeAnswers({ now, replay: () => { n++; return Array.from({ length: 27 }, (_, i) => JSON.stringify({ n, i })) }, emit: e => sent.push([t - at, e]), ready: () => up, later: (f, ms) => jobs.push([t + ms, f]) })
+  const run = to => { for (;;) { jobs.sort((a, b) => a[0] - b[0]); if (!jobs.length || jobs[0][0] > at + to) break; const [w, f] = jobs.shift(); t = w; f() } t = at + to }
+  up = false; ok(ask() === false && !sent.length, 'nothing is answered while the cloud is not connected'); up = true
+  ask(); run(3000); ask(); ask(); run(40000)
+  ok(n === 2 && sent.filter(x => x[1].n === 2).length === 27 && sent[54 - 27][0] >= 27 * 350, 'a page that asks in the middle of an answer gets one whole answer right after it, once', n)
+  ask(); run(80000); ok(n === 3, 'and later questions are answered as usual') }
 const beat = S.beat('live', { mode: 'live' }); ok(beat.type === 'beat' && beat.seq === S.seq && beat.boot === S.boot && beat.state === 'live', 'the beat says who, how far, and the state')
 T.done(); process.exit(T.fail ? 1 : 0)

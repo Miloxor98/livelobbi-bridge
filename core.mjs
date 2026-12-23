@@ -1,7 +1,7 @@
 // LiveLobbi Bridge: reads a TikTok LIVE chat and passes it to LiveLobbi games on this computer.
 // Double-click to start. A setup page opens in your browser. Keep it running while you are live.
 import { viewersOf } from './tkmap.mjs'
-import { writeAtomic } from './safefile.mjs'
+import { writeAtomic, keepGood } from './safefile.mjs'
 import { makeLikeLedger, makeLikeBundler } from './likes.mjs'
 import { makeGiftCombos } from './gifts.mjs'
 import http from 'http'
@@ -30,15 +30,17 @@ import { makeStages } from './stages.mjs'
 import { capsOf } from './caps.mjs'
 import { makeSync } from './sync.mjs'
 import { badgesOf, memberOf, barrageBannerOf, subNotifyOf, rankTextOf, fixResults } from './recog.mjs'
-import { makeCatchup } from './lvsync.mjs'
+import { makeCatchup, makeAnswers } from './lvsync.mjs'
 import { makeCloudSync } from './cloudsync.mjs'
 import { makeSyncFiles } from './syncfiles.mjs'
 import { makeActions, registerMain } from './actions.mjs'
-import { makeFlow } from './flow.mjs'
+import { makeFlow, makeMoment } from './flow.mjs'
 import { makeCatalog } from './flowcat.mjs'
 import { makeVoice, EAR_HTML } from './voice.mjs'
 import { makeFloat } from './float.mjs'
 import { makeLayout } from './layout.mjs'
+import { makeSetup } from './setup.mjs'
+import { makeBattleTools } from './battletools.mjs'
 import { makeTestMode } from './testmode.mjs'
 import { makeCapture, PAGE as CAPTURE_PAGE } from './capture.mjs'
 const TEST_HTML = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'testmode.html'), 'utf8')
@@ -67,13 +69,18 @@ if (STAGING) {
 }
 // LL_DATA: a separate data folder (staging runs never touch the real Bridge's settings, queue or key)
 const HOME = process.env.LL_DATA || path.join(os.homedir(), '.livelobbi')
+// before anything reads its settings: a damaged settings file is put back from its last good copy (safefile.mjs, UPG-2)
+const RESCUED = (() => { try { return keepGood(HOME, { restore: true }) } catch { return [] } })()
+if (RESCUED.length) console.log('   A damaged settings file was put back from its last good copy: ' + RESCUED.join(', '))
+setInterval(() => { try { keepGood(HOME) } catch {} }, 600000).unref?.()
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
+let SETUP = null
 const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
-const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
+const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { try { if (typeof BT !== 'undefined') setImmediate(() => BT.arrived(ev.k)) } catch {} if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
 // Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps
 // a copy of each in the settings store (restore points, the settings file, your other computers) and hands changes back
 // to their owners through this Bridge's own requests, so each owner's checks apply. Only while settings sync is open.
@@ -121,7 +128,8 @@ const ACT = makeActions({ send: ev => send(ev), can: f => FEAT.can(f) })
 registerMain(ACT, ev => send(ev), { onAir: () => ONAIR })   // each tool's main press as a shared action (tool.trivia, tool.wheel, ...)
 // LobbiFlow (dev only, behind the Essentials feature): when X happens on LIVE, run these actions. Rules live in flow.json.
 const FLOW_FILE = path.join(HOME, 'flow.json')
-const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'),
+const MOMENT = makeMoment({ onAir: () => ONAIR })   // is a battle on, is Game Night on stream: when a flow is allowed
+const FLOW = makeFlow({ actions: ACT, can: () => FEAT.can('essentials'), context: () => MOMENT.now(),
   load: () => JSON.parse(fs.readFileSync(FLOW_FILE, 'utf8')), save: d => { try { writeAtomic(FLOW_FILE, JSON.stringify(d)) } catch {} } })
 try { FLOW.restore() } catch {}
 // the LobbiFlow catalog (dev only, its own feature 'flow'): ready-made flows set up by answering a few questions
@@ -365,6 +373,7 @@ const server = http.createServer((req, res) => {
   if (CLOUD && CLOUD.route(url, req, res, cors)) return
   if (SYNC.route(url, req, res, cors)) return
   if (FLOWCAT.route(url, req, res, cors)) return
+  if (SETUP && SETUP.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) })) return   // Guided Setup (dev only, gated inside)
   if (FLOW.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '', ops: FLOWCAT.ops })) return
   if (ACT.route(url, req, res, cors, { okOrigin: r => !!(LIVE && LIVE.okOrigin(r)) || (!r.headers.origin && String(r.headers['user-agent'] || '').includes('LiveLobbiBridge')), token: () => LIVE ? LIVE.token() : '' })) return
   // LobbiVoice: only LiveLobbi pages and the Bridge's own windows may talk to it; the microphone page is served to this computer only
@@ -448,7 +457,7 @@ const CENSUS = {}, STARTED = Date.now()
 // fan: to every page on this computer and to the Bridge's own tools. send: that, plus the cloud.
 const CATCH = makeCatchup()   // LobbiView catch-up (lvsync.mjs): recent events, ids, heartbeat
 const fan = ev => { ev.time = Date.now(); try { CATCH.note(ev) } catch {} const msg = JSON.stringify(ev, safe); for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) c.send(msg); if (SONGS) try { SONGS.onEvent(ev) } catch {} if (LIVE) try { LIVE.onEvent(ev) } catch {} if (TRACK) try { TRACK.event(ev) } catch {} if (FEAT.can('moments')) try { MOMENTS.onEvent(ev) } catch {} }
-const send = ev => { fan(ev); cloudSend(ev); try { FLOW.tap(ev) } catch {} try { if (capOn()) CAP.out(ev) } catch {} try { LAYOUT.seen(ev) } catch {} }
+const send = ev => { fan(ev); cloudSend(ev); try { MOMENT.see(ev) } catch {} try { FLOW.tap(ev) } catch {} try { if (capOn()) CAP.out(ev) } catch {} try { LAYOUT.seen(ev) } catch {} }
 // Access can change while the app runs (an entitlement is revoked, the computer is unlinked, LiveLobbi cannot be reached).
 // Every few seconds the running parts are brought in line with it: recording, OBS and folder watching, listening and the
 // Overlay FX hotkeys and sound stop when their feature is taken away, and start again when it returns. Tools that are
@@ -457,9 +466,12 @@ let featWas = {}
 const followAccess = () => { let now; try { now = FEAT.map() } catch { return }
   if (['essentials', 'voice', 'moments'].some(f => now[f] !== featWas[f])) try { LIVE && LIVE.syncKeys() } catch {}
   for (const f of ['moments', 'voice', 'fx', 'capture']) { if (now[f] === featWas[f]) continue
-    try { if (f === 'capture') { if (!now[f]) MOMENTS.capOff() }   // the playback recording ends the moment its own permission does
+    try { if (f === 'capture') { if (now[f]) MOMENTS.capOn(); else MOMENTS.capOff(captureRefused()) }   // the playback recording ends the moment its own permission does
       else if (f === 'moments') { if (now[f]) MOMENTS.resume(); else MOMENTS.suspend() } else if (f === 'voice' && VOICE) VOICE.follow(); else if (f === 'fx') FX.follow() } catch {} }
+  if (!now.capture) try { if (MOMENTS.cfg().src === 'tiktok' && captureRefused()) MOMENTS.capOff() } catch {}
   featWas = now }
+// LiveLobbi itself answered and the answer is no (an offline or remembered answer is not a refusal)
+const captureRefused = () => { const a = ACCESS.v; return !!a && !a.cached && !a.offline && !(a.ok && teamHas(a, 'capture')) }
 setInterval(followAccess, Math.min(Number(process.env.LL_FEATURE_TICK) || 3000, 3000)).unref?.()
 const FX = makeFx({ HOME, send: ev => send(ev), getUser: () => username, allowed: () => FEAT.can('fx'), act: ACT })
 SONGS = makeSongs({ HOME, send: ev => send(ev), live: () => LIVE })
@@ -578,7 +590,7 @@ function joinRoom() {
     if (m.type === 'reconnect') startLive()
     // games anywhere (LIVE Studio, OBS, phones) report winners and ask for the top gifters this LIVE
     if ((m.type === 'llwin' || m.type === 'liveTop?') && LIVE) try { LIVE.onEvent(m) } catch {}
-    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
+    if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), always: m.always && typeof m.always === 'object' ? m.always : {}, cleared: m.cleared === true, at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
     if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
   ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
@@ -598,11 +610,7 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 // Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
 // already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
-let lastReplay = 0
-function cloudReplay() {
-  const t = Date.now(); if (t - lastReplay < 8000 || (!(room && roomOk) && !RELAY.ready())) return; lastReplay = t
-  CATCH.replay(state === 'live' ? 'live' : 'connecting').forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
-}
+const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
 setInterval(() => {
@@ -624,11 +632,12 @@ wss.on('connection', (ws, req) => {
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
   ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
+  try { const tr = SETUP && FEAT.can('setup') && SETUP.themeReplay(); if (tr) ws.send(JSON.stringify(tr)) } catch {}   // Guided Setup's theme, for a source opened after it was chosen (never over a newer pick: the page compares setupAt)
   ws.on('message', raw => {
     try {
       const m = JSON.parse(raw)
       // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
-      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting')) { try { ws.send(j) } catch {} } return }
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null)) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
@@ -639,7 +648,7 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'reconnect') startLive()
       // LobbiView asks for the opponents' chats during battles (it repeats this every 30 s while it is open and wants them)
       if (m.type === 'oppWant') OPP.want(!!m.on)
-      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), at: Date.now() }
+      if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), always: m.always && typeof m.always === 'object' ? m.always : {}, cleared: m.cleared === true, at: Date.now() }
       if (m.type === 'livesrcstate' && TRACK) TRACK.onSource(m)
       // page-to-page messages between this computer's own pages (Control Center, the stream overlay, the arcade). Before the
       // lockdown they went through the public cloud room; after it, pages without a private link talk to this Bridge, so it
@@ -754,6 +763,7 @@ function startLive() {
   try { conn?.removeAllListeners?.() } catch {}
   try { Promise.resolve(conn?.disconnect?.()).catch(() => {}) } catch {}
   conn = null
+  try { MOMENTS.ended() } catch {}   // whatever was being recorded belonged to the old connection
   if (process.env.LL_TIKTOK_OFF === '1') return   // test runs: never reach TikTok or its sign service
   joinRoom()
   if (!username) return setState('setup')
@@ -854,7 +864,7 @@ function startLive() {
   on(WebcastEvent.MEMBER, d => { const ev = memberOf(d, who); if (CATCH.fresh(ev)) send(ev) })
   // Entrance and subscriber banners TikTok shows on the LIVE, new subscribers, and TikTok's own rank notices. Only what the
   // message carries is passed on (recog.mjs); a repeat within 30 seconds is dropped.
-  const recogSend = ev => { if (ev && FEAT.can('lobbiview') && CATCH.fresh(ev)) send(ev) }
+  const recogSend = ev => { if (!ev || !CATCH.fresh(ev)) return; if (FEAT.can('lobbiview')) send(ev); else try { FLOW.tap(ev) } catch {} }   // without LobbiView the notice still reaches LobbiFlow (a new subscriber)
   on(WebcastEvent.SUB_NOTIFY, d => recogSend(subNotifyOf(d, who)))
   on(WebcastEvent.RANK_TEXT, d => recogSend(rankTextOf(d)))
   on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
@@ -884,7 +894,7 @@ function startLive() {
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
     if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.stop(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
+  on(WebcastEvent.STREAM_END, () => { MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
   // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped
   // connection was only noticed by the 45-second watchdog below, and pages said "Reading chat" while nothing came in.
   c.on(ControlEvent.DISCONNECTED, () => { if (my !== gen || retrying) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryIn(4000) })
@@ -917,6 +927,20 @@ setInterval(() => { if (state === 'live' && Date.now() - last > 45000) startLive
 
 // ---------- test mode: pretend viewers, contestants, recognition and battles (testmode.mjs) ----------
 const TM = makeTestMode({ HOME, send: ev => send(ev), username: () => username, likeTotal: () => likeTotal, say, onChange: (on, level) => { testOn = on; testLevel = level } })
+// Guided Setup (setup.mjs): changes each system through its own owner, and keeps restore points for Undo
+const BT = makeBattleTools({ HOME, sync: SYNC, who: () => username })
+SETUP = makeSetup({ HOME, can: () => FEAT.can('setup'), deps: {
+  // each owner answers at the moment it is used, from its own feature check (a getter, so a feature turned off later is seen)
+  get flow() { return FEAT.can('flow') ? { fromTemplate: (id, answers) => { const r = FLOWCAT.ops.fromTemplate({ id, answers }); return { id: r.rule.id } }, remove: id => FLOW.remove(id), list: () => FLOW.list().map(r => ({ id: r.id, name: r.name, on: r.on, gift: r.trigger.type === 'gift' ? r.trigger.gift : '' })), settle: () => FLOW.settle(), fp: id => { const r = FLOW.get(id); return r ? JSON.stringify(r) : undefined } } : null },
+  get voice() { return VOICE && FEAT.can('voice') ? { add: c => VOICE.command({ op: 'add', cmd: c }), del: id => VOICE.command({ op: 'del', id }), fp: id => { const c = ((VOICE.state() || {}).commands || []).find(x => x.id === id); return c ? JSON.stringify({ name: c.name, phrases: c.phrases, action: c.action }) : undefined } } : null },
+  get layout() { return FEAT.can('layouts') ? { get: () => LAYOUT.get(), set: p => LAYOUT.set(p) } : null },
+  get moments() { return FEAT.can('moments') ? { get: () => MOMENTS.clipCfg(), set: p => MOMENTS.clipSet(p) } : null },
+  get sets() { return { save: j => LIVE.sets.save(j, { keep: true }), del: id => LIVE.sets.del(id), fp: id => { const s = LIVE.sets.get(id); return s ? JSON.stringify(s) : undefined } } },
+  get battle() { return FEAT.can('setup') ? BT : null },
+  test: { config: () => TM.config(), configure: j => TM.configure(j), on: () => TM.on(), set: (on, level) => TM.set(on, level), live: () => state === 'live' },
+  // what is on stream in the one source, as it last reported (null: no source has reported): Practice LIVE puts it back
+  stream: { get: () => ONAIR && JSON.parse(JSON.stringify(ONAIR)) },
+  send: ev => send(ev) } })
 let testLevel = TM.level()
 const setTest = (on, level) => TM.set(on, level)
 

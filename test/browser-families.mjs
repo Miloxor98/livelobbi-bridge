@@ -84,7 +84,8 @@ try {
     const groups = await pg.evaluate(() => [...document.querySelectorAll('#playv .lp-grp .lp-sec b')].map(b => b.textContent))
     ok(['Word Challenge', 'Guess It', 'Trivia', 'Party Games', 'Tug of War', 'Hang On!', 'Giveaways'].every(n => groups.includes(n)), 'LobbiPlay shows every game family (' + groups.join(', ') + ')')
     const cnt = await pg.evaluate(() => document.querySelectorAll('#playv .lp-grp .lpt').length)
-    ok(cnt === 15, 'LobbiPlay lists all 15 audience games (' + cnt + ')')
+    const inCatalog = JSON.parse(fs.readFileSync(path.join(process.env.LL_SITE_REPO || '/home/claude/livelobbi', 'assets/games.json'), 'utf8')).games.filter(g => g.fam === 'play' && g.sub !== 'night').length   // Game Night has its own banner; counted from the catalog, so a new game never makes this stale
+    ok(cnt === inCatalog, 'LobbiPlay lists every audience game in the catalog (' + cnt + ' of ' + inCatalog + ')')
     const word = await pg.evaluate(() => [...document.querySelectorAll('#playv .lp-grp')].find(g => /Word Challenge/.test(g.textContent)).querySelectorAll('.lpt b').length)
     ok(word === 3, 'Word Challenge holds Word Race, Word Scramble and Word Chain')
     // favorites: star, sidebar, account copy, survives a cleared browser
@@ -137,7 +138,7 @@ try {
     ok(games.games.concat(games.tools).every(g => g.fam) && games.games.filter(g => g.fam === 'play').every(g => g.sub), 'every entry in games.json has a family, every LobbiPlay game a group')
     const ctx = await localContext(browser, { viewport: { width: 1200, height: 900 } }), pg = await ctx.newPage(); pg.on('pageerror', e => errs.push('learn: ' + String(e).slice(0, 160)))
     await pg.goto(`${S}/learn/?u=miloxor`)
-    await until(async () => pg.evaluate(() => document.querySelectorAll('#out section.grp').length > 2), 8000, 300)
+    await until(async () => pg.evaluate(() => [...document.querySelectorAll('#out section.grp h2')].some(h => /LobbiPlay/.test(h.textContent))), 20000, 300)   // its lessons arrive with the list of games, after the first drawing
     const lg = await pg.evaluate(() => [...document.querySelectorAll('#out section.grp h2')].map(h => h.firstChild.textContent.trim()))
     ok(lg.includes('LobbiPlay') && lg.includes('Battle Tools') && lg.includes('Essentials') && !lg.includes('Run a game'), 'the Learning Center groups lessons by family (' + lg.join(', ') + ')')
     await pg.goto(`${S}/playground/?u=miloxor`); await sleep(2500)

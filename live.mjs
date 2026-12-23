@@ -6,7 +6,8 @@ import path from 'path'
 import crypto from 'crypto'
 
 const QUIET = 4 * 3600000            // a new LIVE starts after 4 quiet hours
-const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', dice: 'dc', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks', tts: 'tts' }
+const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', dice: 'dc', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks', tts: 'tts', essentials: 'es', scoreboard: 'sb', gamenight: 'gn',
+  draw: 'dw', hottakes: 'ht', feud: 'fb', minority: 'mr', capfact: 'cf', emoji: 'ed', doors: 'pd', price: 'np', memory: 'mm', knowme: 'ky', crack: 'cc', treasure: 'th', vschat: 'sv', choose: 'ch', lyric: 'fl', likely: 'ml', hotseat: 'hs', truths: 'tt', guessme: 'gm', dares: 'dr', dontmove: 'dm', passbomb: 'pb', king: 'kl', connect4: 'c4', tictactoe: 'xo', decides: 'dd' }
 const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
 // global shortcuts: Ctrl+Alt (Windows) or Cmd+Option (Mac) plus a key, so they never clash with typing
 export const HOTKEYS = [['clear', 'X', 'Clear screen (tap again to bring it all back)'], ['skip', 'S', 'Skip song'], ['hook', 'H', 'Next hook'], ['setnext', '0', 'Next layout set']].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ['set' + n, String(n), 'Layout set ' + n]))
@@ -31,6 +32,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
+  // the whole LIVE in numbers, for a LobbiView that opens late (lvsync.mjs)
+  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, users: topList(n) } : null
   let topT = 0, topKey = ''
   function top(now) {
     const go = () => { topT = 0; const list = topList(10), k = JSON.stringify(list.map(p => p.id + p.coins)); if (!now && k === topKey) return; topKey = k; send({ type: 'liveTop', sid: S.sid, top: list, total: S.total, since: S.since }) }
@@ -198,15 +201,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
       if (p === '/api/live/hotkey') return ok({ ok: hotkey(String(j.do || '')) })
       if (p === '/api/live/keys') { if ('on' in j) SETS.keys.on = !!j.on; if ('custom' in j && actsOk()) setCustom(j.custom); else { saveSets(); syncKeys() } return ok({ ok: true, keys: SETS.keys }) }
       if (p === '/api/live/token') { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets(); return ok({ ok: true, token: SETS.token }) }
-      if (p === '/api/live/sets/save') {
-        const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
-        const s = { id: j.id && SETS.list.some(x => x.id === j.id) ? j.id : crypto.randomBytes(4).toString('hex'), name, onAir: String(j.onAir || '').slice(0, 20), extra: (Array.isArray(j.extra) ? j.extra : []).map(String).slice(0, 8), always: j.always && typeof j.always === 'object' ? j.always : {}, lay: {} }
-        for (const k in (j.lay || {})) if (/^[a-z]{2,12}$/.test(k) && j.lay[k] && typeof j.lay[k] === 'object') {
-          s.lay[k] = {}; for (const pc in j.lay[k]) { const l = j.lay[k][pc]; if (/^[a-zA-Z0-9_]{1,20}$/.test(pc) && l) s.lay[k][pc] = { x: Math.round(+l.x || 0), y: Math.round(+l.y || 0), s: +(+l.s || 1).toFixed(3), hide: !!l.hide } }
-        }
-        const i = SETS.list.findIndex(x => x.id === s.id); if (i >= 0) SETS.list[i] = s; else { if (SETS.list.length >= 9) return ok({ ok: false, error: 'You can keep 9 layout sets. Delete one first.' }); SETS.list.push(s) }
-        SETS.cur = s.id; saveSets(); return ok({ ok: true, id: s.id })
-      }
+      if (p === '/api/live/sets/save') return ok(saveSet(j))
       if (p === '/api/live/sets/apply') return ok({ ok: apply(String(j.id || '')) })
       if (p === '/api/live/sets/delete') { SETS.list = SETS.list.filter(x => x.id !== j.id); saveSets(); return ok({ ok: true }) }
       if (p === '/api/live/sets/move') { const i = SETS.list.findIndex(x => x.id === j.id), k = i + (j.dir < 0 ? -1 : 1); if (i >= 0 && k >= 0 && k < SETS.list.length) { const [x] = SETS.list.splice(i, 1); SETS.list.splice(k, 0, x); saveSets() } return ok({ ok: true }) }
@@ -214,5 +209,16 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     })
     return true
   }
-  return { onEvent, route, syncKeys, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
+  // one layout set saved (the Control Center's Save, and Guided Setup through sets.save)
+  function saveSet(j, opts = {}) {
+      const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
+      const s = { id: j.id && SETS.list.some(x => x.id === j.id) ? j.id : crypto.randomBytes(4).toString('hex'), name, onAir: String(j.onAir || '').slice(0, 20), extra: (Array.isArray(j.extra) ? j.extra : []).map(String).slice(0, 8), always: j.always && typeof j.always === 'object' ? j.always : {}, lay: {} }
+      for (const k in (j.lay || {})) if (/^[a-z]{2,12}$/.test(k) && j.lay[k] && typeof j.lay[k] === 'object') {
+        s.lay[k] = {}; for (const pc in j.lay[k]) { const l = j.lay[k][pc]; if (/^[a-zA-Z0-9_]{1,20}$/.test(pc) && l) s.lay[k][pc] = { x: Math.round(+l.x || 0), y: Math.round(+l.y || 0), s: +(+l.s || 1).toFixed(3), hide: !!l.hide } }
+      }
+      const i = SETS.list.findIndex(x => x.id === s.id); if (i >= 0) SETS.list[i] = s; else { if (SETS.list.length >= 9) return { ok: false, error: 'You can keep 9 layout sets. Delete one first.' }; SETS.list.push(s) }
+    if (!(opts.keep && SETS.cur && SETS.list.some(x => x.id === SETS.cur && x.id !== s.id))) SETS.cur = s.id   // Guided Setup passes keep: a set it adds never switches the one the creator is using
+    saveSets(); return { ok: true, id: s.id }
+  }
+  return { sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }

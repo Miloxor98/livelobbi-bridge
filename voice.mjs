@@ -44,7 +44,8 @@ export function variants(phrase, flexible) {
 const GAME_NAMES = { hangon: 'HANG ON', trivia: 'TRIVIA RUSH|TRIVIA', wordrace: 'WORD RACE', scramble: 'WORD SCRAMBLE|SCRAMBLE', higher: 'HIGHER OR LOWER', tug: 'TUG OF WAR', wheel: 'SPIN THE WHEEL|THE WHEEL|WHEEL',
   draw: 'DRAW IT', feud: 'CHAT FEUD|FEUD', nameit: 'NAME IT', puzzle: 'PICTURE PUZZLE', zoom: 'ZOOMED IN', wordchain: 'WORD CHAIN', hottakes: 'HOT TAKES', describe: 'DESCRIBE IT', gamenight: 'GAME NIGHT',
   minority: 'MINORITY RULES', capfact: 'CAP OR FACT', emoji: 'EMOJI DECODER', doors: 'PICK A DOOR', price: 'NAME THAT PRICE', memory: 'MEMORY RUSH', knowme: 'KNOW YOUR STREAMER', crack: 'CRACK THE CODE', treasure: 'TREASURE HUNT',
-  vschat: 'STREAMER VERSUS CHAT|STREAMER VS CHAT', choose: 'CHAT CHOOSES', lyric: 'FINISH THE LYRIC', likely: 'MOST LIKELY TO', hotseat: 'HOT SEAT', truths: 'TWO TRUTHS AND A LIE', guessme: 'GUESS MY ANSWER', dontmove: "DON'T MOVE|DONT MOVE", passbomb: 'PASS THE BOMB', king: 'KING OF THE LOBBI|KING OF THE LOBBY', dares: 'DARE ROULETTE' }
+  vschat: 'STREAMER VERSUS CHAT|STREAMER VS CHAT', choose: 'CHAT CHOOSES', lyric: 'FINISH THE LYRIC', likely: 'MOST LIKELY TO', hotseat: 'HOT SEAT', truths: 'TWO TRUTHS AND A LIE', guessme: 'GUESS MY ANSWER', dontmove: "DON'T MOVE|DONT MOVE", passbomb: 'PASS THE BOMB', king: 'KING OF THE LOBBI|KING OF THE LOBBY', dares: 'DARE ROULETTE',
+  connect4: 'CONNECT FOUR|CONNECT 4|FOUR IN A ROW|4 IN A ROW', tictactoe: 'TIC TAC TOE', decides: 'CHAT DECIDES' }
 export function builtIn(text) {
   // said the way people say it: polite words and lead-ins are dropped ("can you play hang on for me", "let's play trivia"),
   // and "put on", "open", "switch to", "go to" mean "play" (A02-10A)

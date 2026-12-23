@@ -64,6 +64,8 @@ export function makeActions({ send = () => {}, now = () => Date.now(), can = () 
 // Each one is a plain message to the tool's overlay, { type, cmd }: the same message its control page sends. The list
 // mirrors LLV2.MAIN in the site's assets/ctl.js (tool id: [message type, command, what it does]); keep the two in step.
 export const MAIN = {
+  // the board games and Chat Decides open, or start the next one
+  connect4: ['c4', 'open', 'Open the game'], tictactoe: ['xo', 'open', 'Open the game'], decides: ['dd', 'open', 'Start the next question'],
   king: ['kl', 'next', 'Next round'],
   passbomb: ['pb', 'next', 'Next round'],
   dontmove: ['dm', 'next', 'Next round'],
@@ -76,7 +78,7 @@ export const MAIN = {
   sounds: ['gs', 'mute', 'Mute or unmute gift sounds'], trivia: ['tq', 'next', 'Next question'], hangon: ['hh', 'newRound', 'New word'], scoreboard: ['sb', 'roundUp', 'Next round'], gamenight: ['gn', 'next', 'Next in Game Night']
 }
 // the games game.play may put on stream (the tools without a game of their own, like Battle Tools or Gift Sounds, are not games)
-export const GAMES = new Set(['king', 'passbomb', 'dontmove', 'minority', 'capfact', 'emoji', 'doors', 'price', 'memory', 'knowme', 'crack', 'treasure', 'vschat', 'choose', 'lyric', 'likely', 'hotseat', 'truths', 'guessme', 'dares', 'hottakes', 'higher', 'describe', 'nameit', 'puzzle', 'zoom', 'scramble', 'wordchain', 'wordrace', 'wheel', 'tug', 'feud', 'draw', 'trivia', 'hangon', 'gamenight'])
+export const GAMES = new Set(['king', 'passbomb', 'dontmove', 'minority', 'capfact', 'emoji', 'doors', 'price', 'memory', 'knowme', 'crack', 'treasure', 'vschat', 'choose', 'lyric', 'likely', 'hotseat', 'truths', 'guessme', 'dares', 'hottakes', 'higher', 'describe', 'nameit', 'puzzle', 'zoom', 'scramble', 'wordchain', 'wordrace', 'wheel', 'tug', 'feud', 'draw', 'trivia', 'hangon', 'gamenight', 'connect4', 'tictactoe', 'decides'])
 // registers tool.<id> for every entry. emit: how a message reaches the overlays (the Bridge's own send). A short cooldown
 // keeps a double press, or a phrase heard twice, from skipping two questions.
 export function registerMain(A, emit, { onAir = () => null, now = () => Date.now(), later = setTimeout } = {}) {

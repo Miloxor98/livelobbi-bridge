@@ -34,6 +34,7 @@ let s = await settle()
 ok(s.username === 'miloxor' && Object.values(s.features).every(v => v === false), 'the team @ typed into the app, computer not linked: every team-only feature stays off')
 ok(s.fxDev === false && (await (await fetch(B + '/api/fx')).json()).dev === false && s.features.fx === false && s.features.arcade === false, 'typed @ only: Overlay FX and LobbiArcade stay closed (the old handle check is gone)')
 for (const u of ['/api/moments', '/api/voice', '/api/act/list', '/api/live/census']) ok(await code(u) === 404, 'typed @ only: ' + u + ' does not exist')
+ok((await (await post('/api/setup', { op: 'apply', answers: { kinds: ['battle'] } })).json()).why === 'off' && (await (await fetch(B + '/api/setup')).json()).why === 'off', 'typed @ only: Guided Setup is off and changes nothing')
 ok(await code('/capture') === 404 && await code('/api/capture') === 404 && (await post('/api/capture/save', {})).status === 404, 'typed @ only: the live recorder (team only) does not exist: no page, no status, no save')
 ok((await post('/api/moments/config', { on: true, src: 'tiktok', exp: true })).status === 404 && (await post('/api/act', { id: 'es.flash', args: { text: 'x2' } })).status === 404, 'typed @ only: recording and actions are refused')
 await (await post('/api/account/link', { code: await api.code(Plain) })).json(); s = await settle()
@@ -48,6 +49,21 @@ await (await post('/api/account/link', { code: await api.code(FxT) })).json(); s
 ok(s.features.fx === true && s.fxDev === true && (await (await fetch(B + '/api/fx')).json()).dev === true && s.features.arcade === false && s.features.moments === false, 'early access to Overlay FX opens Overlay FX only (a beta tester can be given one feature)')
 await (await post('/api/account/link', { code: await api.code(Founder) })).json(); s = await settle()
 ok(Object.values(s.features).every(v => v === true), 'linked to the account with the founder entitlement: everything on')
+// Guided Setup through the running Bridge and the real owners (setup.mjs wired in core.mjs): LobbiFlow, layout sets, Layouts, Test mode
+{ const J = async (p, b) => (await (await fetch(B + p, b ? { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify(b) } : { headers: { Origin: B } })).json())
+  const ans = { kinds: ['battle', 'social'], style: 'mix', auto: 'some', extras: ['alerts', 'gifts'], theme: 'inferno', mode: 'compact', zones: { regular: [{ id: 'face', x: 300, y: 300, w: 400, h: 500 }, { id: 'input', x: 0, y: 1820, w: 1080, h: 100 }] }, guide: { rects: [{ x: 300, y: 300, w: 400, h: 500, name: 'My face' }], regions: { game: { x: 40, y: 930, w: 800, h: 320 } } } }
+  const rules0 = (await J('/api/flow')).rules.length, sets0 = (await J('/api/live')).sets.length, lay0 = await J('/api/layout')
+  const plan = await J('/api/setup', { op: 'plan', answers: ans })
+  ok(plan.items.some(i => i.id === 'flow.battle-win') && plan.items.some(i => i.id === 'zones') && (await J('/api/setup', { op: 'questions', answers: ans })).questions.length >= 4, 'founder: Guided Setup answers with questions and a plan')
+  const r = await J('/api/setup', { op: 'apply', answers: ans })
+  const rules1 = (await J('/api/flow')).rules, sets1 = (await J('/api/live')).sets, lay1 = await J('/api/layout')
+  ok(r.ok && r.done.includes('flow.battle-win') && r.done.includes('set.battle') && r.done.includes('zones') && r.done.includes('layout.mode'), 'founder: apply runs through the real owners', r.skipped)
+  ok(rules1.length > rules0 && rules1.some(x => x.trigger.type === 'battle') && sets1.length === sets0 + 2 && sets1.some(x => x.name === 'Battle') && lay1.mode === 'compact' && lay1.profiles.regular.some(z => z.id === 'input') && lay1.calibrated === true, 'founder: the flows, the two layout sets, the layout mode and the marked zones are really there')
+  const again = await J('/api/setup', { op: 'apply', answers: ans })
+  ok(again.ok && (await J('/api/flow')).rules.length === rules1.length && (await J('/api/live')).sets.length === sets1.length, 'founder: running setup a second time adds nothing twice')
+  await J('/api/setup', { op: 'undo' }); const u = await J('/api/setup', { op: 'undo' })
+  const lay2 = await J('/api/layout')
+  ok(u.ok && (await J('/api/flow')).rules.length === rules0 && (await J('/api/live')).sets.length === sets0 && lay2.mode === lay0.mode && !lay2.profiles.regular.some(z => z.id === 'input'), 'founder: Undo takes it all back (flows, sets, mode, zones)', u) }
 ok(await code('/api/moments') === 200 && await code('/api/live/census') === 200 && (await (await fetch(B + '/api/act/list')).json()).actions.some(a => a.id === 'es.flash'), 'founder: Moments, the census and actions answer')
 { const al = (await (await fetch(B + '/api/act/list')).json()).actions, pl = await (await fetch(B + '/api/act', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ id: 'moment.play', args: { id: 'no-such-clip' } }) })).json()
   ok(al.some(x => x.id === 'moment.play') && al.some(x => x.id === 'moment.stop') && pl.ok === false && pl.why === 'nothing to do', 'founder: a saved moment can be sent to the stream by an action; an unknown clip does nothing') }
@@ -65,6 +81,17 @@ ok(s.active.moments === false, 'and Moments stops watching while access cannot b
 api.down = null; await sleep(700); s = await settle(); s = await settle(); ok(s.features.voice === true, 'back online: on again')
 const back = await fetch(B + '/api/moments').then(r => r.ok ? r.json() : null)
 ok(s.active.moments === true && !!back && back.cfg.on === true && back.cfg.folder === REC, 'and Moments resumes by itself with its settings untouched')
+// a restart while LiveLobbi cannot be asked: the playback recording stays off, but the chosen source is not forgotten
+{ const CFG = path.join(HOME, '.livelobbi', 'moments', 'moments.json'), was = fs.readFileSync(CFG, 'utf8'), j = JSON.parse(was)
+  bridge.kill('SIGKILL'); await until(async () => !(await fetch(B + '/api/state').then(r => r.ok, () => false)), 5000, 100)
+  fs.writeFileSync(CFG, JSON.stringify({ ...j, cfg: { ...j.cfg, src: 'tiktok', exp: true } })); api.down = true; bridge = start()
+  await until(async () => { try { return (await fetch(B + '/api/state')).ok } catch { return false } }, 12000, 250); s = await settle()
+  const kept = () => JSON.parse(fs.readFileSync(CFG, 'utf8')).cfg
+  ok(s.features.capture === false && kept().src === 'tiktok' && kept().exp === true, 'restarted while LiveLobbi cannot be asked: playback recording off, the chosen source is kept (' + kept().src + ')')
+  api.down = null; await until(async () => (await state()).features.capture === true, 12000, 200); s = await settle()
+  ok(s.features.capture === true && kept().src === 'tiktok', 'back online: allowed again, and the source is still the playback recording')
+  bridge.kill('SIGKILL'); await until(async () => !(await fetch(B + '/api/state').then(r => r.ok, () => false)), 5000, 100)
+  fs.writeFileSync(CFG, was); bridge = start(); await until(async () => { try { return (await state()).features.moments === true } catch { return false } }, 12000, 200) }
 // ---- one shared answer, no bad attempts, immediate revocation, and the stricter rule for the playback recording ----
 // The Bridge is started again with a 10 minute grace and a 10 minute follow tick. Anything that happens within seconds
 // below can therefore only come from the fresh server answer being applied the moment it arrives.
@@ -104,6 +131,13 @@ api.down = null; ok(await until(async () => (await state()).features.capture ===
   allow = false; const was2 = M.capOff(), left = fs.readdirSync(ring).filter(f => f.endsWith('.mkv')).length, clipped = await M.clip('After')
   ok(was2 === true && left === 0 && clipped === null && M.recording() === false, 'when the permission goes, the buffered playback pieces are deleted at once and no clip can be cut (' + left + ' pieces left, clip ' + clipped + ')')
   const cfg = JSON.parse(fs.readFileSync(path.join(MH, 'moments', 'moments.json'), 'utf8')).cfg; ok(cfg.src !== 'tiktok' && cfg.exp === false, 'and the source no longer points at the playback recording (' + cfg.src + ')'); M.close() }
+// LiveLobbi only cannot be asked: the recording pauses, the choice stays, and the same LIVE is recorded again afterwards
+{ const { makeMoments } = await import('../moments.mjs'); const MH = fs.mkdtempSync(path.join(os.tmpdir(), 'llcap2-')), fake = path.join(MH, 'ffmpeg.sh'); fs.writeFileSync(fake, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
+  fs.mkdirSync(path.join(MH, 'moments'), { recursive: true }); fs.writeFileSync(path.join(MH, 'moments', 'moments.json'), JSON.stringify({ cfg: { on: true, exp: true, src: 'tiktok' }, items: [] }))
+  let allow = true; const M = makeMoments({ HOME: MH, ffmpeg: fake, canExp: () => allow, desk: () => null }), room = { stream_url: { flv_pull_url: { FULL_HD1: 'http://127.0.0.1:9/x.flv' }, hls_pull_url: 'http://127.0.0.1:9/x.m3u8' } }
+  M.live(room); allow = false; M.capOff(false); const paused = M.recording() === false && M.cfg().src === 'tiktok'; allow = true; M.capOn(); const resumed = M.recording() === true
+  ok(paused && resumed, 'a pause (LiveLobbi cannot be asked) keeps the source and records the same LIVE again afterwards')
+  M.ended(); M.capOn(); ok(M.recording() === false, 'after the LIVE ends nothing restarts'); M.close() }
 // a fresh "no" beats the grace, and is applied when it arrives
 await until(async () => (await state()).features.moments === true && (await state()).active.moments === true, 6000, 150)
 await x.q(`update public.entitlements set revoked_at = now() where profile_id = $1 and kind = 'founder'`, [Founder]); const tRev = Date.now()
