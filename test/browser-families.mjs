@@ -84,7 +84,8 @@ try {
     const groups = await pg.evaluate(() => [...document.querySelectorAll('#playv .lp-grp .lp-sec b')].map(b => b.textContent))
     ok(['Word Challenge', 'Guess It', 'Trivia', 'Party Games', 'Tug of War', 'Hang On!', 'Giveaways'].every(n => groups.includes(n)), 'LobbiPlay shows every game family (' + groups.join(', ') + ')')
     const cnt = await pg.evaluate(() => document.querySelectorAll('#playv .lp-grp .lpt').length)
-    ok(cnt === 15, 'LobbiPlay lists all 15 audience games (' + cnt + ')')
+    const inCatalog = JSON.parse(fs.readFileSync(path.join(process.env.LL_SITE_REPO || '/home/claude/livelobbi', 'assets/games.json'), 'utf8')).games.filter(g => g.fam === 'play' && g.sub !== 'night').length   // Game Night has its own banner; counted from the catalog, so a new game never makes this stale
+    ok(cnt === inCatalog, 'LobbiPlay lists every audience game in the catalog (' + cnt + ' of ' + inCatalog + ')')
     const word = await pg.evaluate(() => [...document.querySelectorAll('#playv .lp-grp')].find(g => /Word Challenge/.test(g.textContent)).querySelectorAll('.lpt b').length)
     ok(word === 3, 'Word Challenge holds Word Race, Word Scramble and Word Chain')
     // favorites: star, sidebar, account copy, survives a cleared browser

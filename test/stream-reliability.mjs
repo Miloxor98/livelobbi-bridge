@@ -97,12 +97,13 @@ const world = own => { const W = { flows: new Map(own ? [['own', own]] : []), se
 { const W = world(), S = makeSetup({ HOME: tmp(), deps: W.deps, watch: false }), was = JSON.stringify(W.on)
   await S.practice.start({ settleMs: 20 }); W.on.game = 'wheel'; W.on.extra = ['battle', 'fx']; W.on.cleared = true
   const r = await S.practice.stop(); ok(r.stream === 'restored' && JSON.stringify(W.on) === was && W.settled === 1 && !W.testOn && !r.left.length, 'REL-9: the game, the layers and the cleared screen are back, and what practice started has ended', { r, on: W.on })
-  W.sent.length = 0; await S.practice.start({ settleMs: 20 }); const r2 = await S.practice.stop(); ok(r2.stream === 'same' && !W.sent.length, 'nothing changed: nothing is sent to the stream')
+  W.sent.length = 0; await S.practice.start({ settleMs: 20 }); const r2 = await S.practice.stop(); ok(r2.stream === 'same' && !W.sent.filter(e => e.cmd !== 'hello').length, 'nothing changed: nothing is sent to the stream')
   await S.practice.start({ settleMs: 20 }); W.on.game = 'wheel'; W.stuck = true; W.layout.mode = 'compact'; const r3 = await S.practice.stop(); W.stuck = false
   ok(r3.stream === 'different' && r3.left.includes('the game on stream') && r3.left.includes('the layout mode'), 'a stream that does not go back is reported by name, never called fine', r3)
   W.on.game = 'scoreboard'; W.on = null; await S.practice.start({ settleMs: 20 }); ok((await S.practice.stop()).stream === 'unknown', 'no stream source has reported: it says so')
+  W.on = { game: 'scoreboard', extra: [], always: {}, cleared: false, at: 1 }; ok((await S.practice.start({ settleMs: 24 })).source === false && (await S.practice.stop()).stream === 'unknown', 'REL-12: a source that was closed since its last report counts as not open'); ok((W.on.at = undefined, (await S.practice.start({ settleMs: 24 })).source === true), 'one that answers is open'); await S.practice.stop()
   W.on = { game: 'scoreboard', extra: [], always: {}, cleared: false }; await S.practice.start({ settleMs: 20 }); W.on.game = 'trivia'; W.live = true; W.sent.length = 0; S.practice.check(); await new Promise(r => setTimeout(r, 120))
-  ok(!W.testOn && W.on.game === 'trivia' && !W.sent.length, 'a real LIVE that connects: practice ends and the stream is left as the creator has it') }
+  ok(!W.testOn && W.on.game === 'trivia' && !W.sent.filter(e => e.cmd !== 'hello').length, 'a real LIVE that connects: practice ends and the stream is left as the creator has it') }
 
 // ---------- Battle Tools: setup may change what setup wrote, never what the creator changed ----------
 { const { makeBattleTools } = await import('../battletools.mjs'), { makeSync } = await import('../sync.mjs'), HOME = tmp(), SYNC = makeSync({ HOME: HOME + '-s' }), BT = makeBattleTools({ HOME, sync: SYNC, who: () => 'milo' }), K = 'llbt_milo:opts', v = () => SYNC.get(K).v

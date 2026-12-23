@@ -388,13 +388,17 @@ export function makeSetup({ HOME, deps = {}, now = () => Date.now(), can = () =>
     async start({ level, settleMs = 1500 } = {}) {
       if (restoring) await restoring
       const t = T(); if (!t || !t.set) return { ok: false, why: 'unavailable', error: 'Test mode is not available.' }
-      if (PR) { PR.last = now(); return { ok: true, again: true } }
+      if (PR) { PR.last = now(); return { ok: true, again: true, source: !!PR.stream } }
       if (t.live && t.live()) return { ok: false, why: 'live', error: 'You are LIVE right now, so Practice LIVE stays off.' }
       if (t.on && t.on()) return { ok: false, why: 'test-on', error: 'Test mode is already on, so Practice LIVE did not take it over.' }
       const was = level && t.config ? (t.config() || {}).level : undefined
-      const before = streamNow()
+      // is a stream source open right now? It answers a hello; without an answer nothing on stream can be shown or put back,
+      // and the page says so instead of "watch your overlays" (REL-12)
+      const src = dep('stream'), t0 = Date.now(); let open = false
+      if (src) { try { deps.send && deps.send({ type: 'livesrc', cmd: 'hello' }) } catch {} for (let i = 0; i < 12 && !open; i++) { const o = src.get(); open = !!o && (o.at === undefined || o.at >= t0); if (!open) await sleep(settleMs / 12) } }
+      const before = open ? streamNow() : null
       t.set(true, level); PR = { since: now(), last: now(), level: was, stream: before, mode: modeNow(), settleMs }
-      return { ok: true }
+      return { ok: true, source: open }
     },
     ping() { if (PR) PR.last = now(); return { ok: !!PR } },
     async stop({ live = false } = {}) {
