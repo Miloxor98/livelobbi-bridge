@@ -22,6 +22,7 @@ import { createClient } from '@supabase/supabase-js'
 import net from 'net'
 import { makeRelay, privateClient } from './relay.mjs'
 import { isOpponentGift } from './giftTarget.mjs'
+import { makeDevArt } from './devart.mjs'
 import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
 import { makeMoments } from './moments.mjs'
@@ -78,6 +79,7 @@ let SETUP = null
 const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
+const DEVART = makeDevArt({ HOME, can: () => FEAT.can('diag') })
 const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
 const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { try { if (typeof BT !== 'undefined') setImmediate(() => BT.arrived(ev.k)) } catch {} if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
@@ -385,6 +387,7 @@ const server = http.createServer((req, res) => {
     try { const buf = fs.readFileSync(f); res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'max-age=86400' }); return res.end(buf) } catch {}
   }
   // LiveLobbi games load through the Bridge (http://localhost:8787/play/...) so the browser never blocks the chat connection
+  if (DEVART(url.pathname, res, cors, local)) return   // unreleased theme art: the team, on this computer only
   if (/^\/(play|assets|lobbiview)\//.test(url.pathname) || url.pathname === '/dev-only.html') return proxy(url, res)   // the "not open yet" notice a team-only page sends to
   res.writeHead(404, cors); res.end('Not found')
 })
