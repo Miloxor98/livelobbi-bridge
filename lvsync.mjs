@@ -2,16 +2,20 @@
 // connection, or hears the Bridge restart can ask "what did I miss?" and get it, once.
 //   - Every real event worth keeping gets an id (boot.seq). A page remembers the ids it has handled, so a replay never
 //     counts anything twice.
-//   - The memory is small (the last events of this LIVE only) and is cleared when a new LIVE starts.
+//   - The memory is small (the last events of this LIVE only) and is cleared when a new LIVE starts. Chat, arrivals and support
+//     (gifts, follows, shares, subscriptions, battles) each have their own share of it, so a busy chat never pushes gifts out.
+//   - What no longer fits is not lost from the numbers: the last message carries the LIVE's true totals and each gifter's coins,
+//     kept by the LIVE recap (live.mjs), as they were at event number seq (LV-LATE-1).
 //   - Pretend (test or sim) events are never kept or replayed.
 //   - Nothing is invented: a replay is the events as they were sent, with their original time.
 //   - A beat every few seconds tells pages the Bridge is alive and which event number it is at, so a page notices a quiet
 //     connection that died, or a gap, without waiting for the next viewer.
 export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'streamEnd'])
 export function makeCatchup(opts = {}) {
-  const cap = opts.cap || 400, keepMs = opts.keepMs || 45 * 60000, now = opts.now || Date.now, joinGap = opts.joinGap ?? 30000
+  const cap = opts.cap || 800, shares = { chat: Math.round(cap * .3), join: Math.round(cap * .15) }, shareOf = t => t === 'chat' ? 'chat' : t === 'join' || t === 'levelup' ? 'join' : 'support', keepMs = opts.keepMs || 45 * 60000, now = opts.now || Date.now, joinGap = opts.joinGap ?? 30000
   const boot = Math.random().toString(36).slice(2, 8)
-  let seq = 0, ring = [], viewers = null, top = null, conn = null
+  shares.support = cap - shares.chat - shares.join
+  let seq = 0, ring = [], held = { chat: 0, join: 0, support: 0 }, viewers = null, top = null, conn = null
   const joined = new Map()   // user id + kind -> when it was last let through, and what it said (level, fan club, badges)
   const api = {
     boot,
@@ -34,19 +38,20 @@ export function makeCatchup(opts = {}) {
     note(ev) {
       if (!ev || ev.sim || ev.test) return
       const t = ev.type
-      if (t === 'liveReset') { ring = []; viewers = null; top = null; joined.clear(); return }
+      if (t === 'liveReset') { ring = []; held = { chat: 0, join: 0, support: 0 }; viewers = null; top = null; joined.clear(); return }
       if (t === 'viewers') { viewers = JSON.stringify(ev); return }
       if (t === 'liveTop') { top = JSON.stringify(ev); return }
       if (t === 'connected' || t === 'disconnected') { conn = JSON.stringify(ev); return }
       if (!KEEP.has(t)) return
       ev.boot = boot; ev.eid = boot + '.' + (++seq)
-      ring.push({ at: ev.time || now(), seq, json: JSON.stringify(ev) })
-      if (ring.length > cap) ring.splice(0, ring.length - cap)
+      const s = shareOf(t); ring.push({ at: ev.time || now(), seq, s, json: JSON.stringify(ev) })
+      if (++held[s] > shares[s]) { ring.splice(ring.findIndex(r => r.s === s), 1); held[s]-- }
     },
     beat(state, extra) { return { type: 'beat', boot, seq, state, time: now(), ...(extra || {}) } },
     // the messages that bring a page up to date: what the room looks like now, then what happened, oldest first.
     // Each message stays small enough for the relay (60 000 characters).
-    replay(state) {
+    // totals: { sid, since, coins, gifts, follows, shares, peak, users: [{ id, name, avatar, coins }] } (or nothing: none are sent)
+    replay(state, totals) {
       const t = now(), live = ring.filter(r => t - r.at <= keepMs).map(r => r.json), msgs = []
       const head = [conn, top, viewers].filter(Boolean)
       let cur = [], size = 0
@@ -55,10 +60,14 @@ export function makeCatchup(opts = {}) {
         if (size + j.length > 40000 || cur.length >= 30) flush(false)
         cur.push(j); size += j.length + 1
       }
-      flush(true)
+      if (!totals) { flush(true); return msgs }
+      if (cur.length) flush(false)
+      const users = [], T = { ...totals, users }; let room = 40000
+      for (const u of totals.users || []) { room -= JSON.stringify(u).length + 1; if (room < 0) break; users.push(u) }
+      msgs.push(JSON.stringify({ type: 'lvSync', boot, seq, state, time: t, last: true, events: [], totals: T }))
       return msgs
     },
-    reset() { ring = []; viewers = null; top = null; joined.clear() },
+    reset() { ring = []; held = { chat: 0, join: 0, support: 0 }; viewers = null; top = null; joined.clear() },
     size: () => ring.length
   }
   return api

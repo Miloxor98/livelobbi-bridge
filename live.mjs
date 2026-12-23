@@ -31,6 +31,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
+  // the whole LIVE in numbers, for a LobbiView that opens late (lvsync.mjs)
+  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, users: topList(n) } : null
   let topT = 0, topKey = ''
   function top(now) {
     const go = () => { topT = 0; const list = topList(10), k = JSON.stringify(list.map(p => p.id + p.coins)); if (!now && k === topKey) return; topKey = k; send({ type: 'liveTop', sid: S.sid, top: list, total: S.total, since: S.since }) }
@@ -217,5 +219,5 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     if (!(opts.keep && SETS.cur && SETS.list.some(x => x.id === SETS.cur && x.id !== s.id))) SETS.cur = s.id   // Guided Setup passes keep: a set it adds never switches the one the creator is using
     saveSets(); return { ok: true, id: s.id }
   }
-  return { sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
+  return { sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }

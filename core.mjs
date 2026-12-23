@@ -609,7 +609,7 @@ setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 let lastReplay = 0
 function cloudReplay() {
   const t = Date.now(); if (t - lastReplay < 8000 || (!(room && roomOk) && !RELAY.ready())) return; lastReplay = t
-  CATCH.replay(state === 'live' ? 'live' : 'connecting').forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
+  CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null).forEach((j, i) => setTimeout(() => { try { emit(JSON.parse(j)) } catch {} }, i * 350))
 }
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
@@ -637,7 +637,7 @@ wss.on('connection', (ws, req) => {
     try {
       const m = JSON.parse(raw)
       // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
-      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting')) { try { ws.send(j) } catch {} } return }
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null)) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
