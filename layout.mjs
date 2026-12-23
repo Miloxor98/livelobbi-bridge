@@ -1,6 +1,6 @@
 // Layouts (dev only, feature 'layouts'): the creator's own map of their screen, marked by hand once (no face tracking).
-// Two profiles: Regular, and Battle (TikTok splits the screen in a battle, so the camera and TikTok's own parts sit
-// elsewhere). Each profile is a list of protected zones on the 1080x1920 canvas: the creator's face, TikTok's top bar,
+// Two profiles: Regular, and Battle (in a battle TikTok shows the creator's whole picture, smaller, on their side, so only
+// the face needs keeping clear). Each profile is a list of protected zones on the 1080x1920 canvas: the creator's face, TikTok's top bar,
 // the buttons on the right, the comments and gifts at the bottom, and in a battle the opponent's half.
 // Overlays read it (GET /api/layout) and place their pieces around it with site/assets/place.js.
 // Kept per creator (the @ this Bridge reads) per computer, in layout.json in the Bridge's data folder. It is not carried
@@ -21,7 +21,8 @@ export const PROFILES = ['regular', 'battle']
 export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent', input: 'Comment box', keep1: 'Keep clear', keep2: 'Keep clear 2', keep3: 'Keep clear 3' }
 // starting points for a vertical TikTok LIVE; the creator drags them to match their own screen. Most creators sit with their head
 // dead centre, two rows of TikTok's own pills on top and the comments from about three quarters down (Milo, 2026-12-23), so games
-// go over the head.
+// go over the head. In a battle TikTok shows the creator's whole picture, smaller, on their side: the bars, the comments and the
+// opponent are outside it, so the Battle profile only keeps the face clear.
 export const DEFAULTS = {
   regular: [
     { id: 'face', x: 270, y: 700, w: 540, h: 450 },
@@ -30,11 +31,7 @@ export const DEFAULTS = {
     { id: 'bottom', x: 0, y: 1390, w: 1080, h: 530 }
   ],
   battle: [
-    { id: 'face', x: 60, y: 480, w: 420, h: 380 },
-    { id: 'opp', x: 540, y: 300, w: 540, h: 750 },
-    { id: 'top', x: 0, y: 0, w: 1080, h: 300 },
-    { id: 'right', x: 900, y: 1150, w: 180, h: 240 },
-    { id: 'bottom', x: 0, y: 1390, w: 1080, h: 530 }
+    { id: 'face', x: 270, y: 700, w: 540, h: 450 }
   ]
 }
 const KEEP = 10

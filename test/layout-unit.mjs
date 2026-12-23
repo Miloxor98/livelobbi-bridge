@@ -14,7 +14,7 @@ const L = makeLayout({ HOME, who: () => who, now: () => ++t, send: ev => sent.pu
 let v = L.get()
 ok(!v.calibrated && v.mode === 'automated' && v.on === true, 'a new creator: TikTok defaults, not set up yet, Automated')
 ok(v.profiles.regular.map(z => z.id).join() === 'face,top,right,bottom', 'Regular: face, top bar, buttons, comments')
-ok(v.profiles.battle.some(z => z.id === 'opp') && v.profiles.battle.find(z => z.id === 'face').x < 540, 'Battle: own half on the left, the opponent on the right')
+ok(v.profiles.battle.length === 1 && v.profiles.battle[0].id === 'face' && v.profiles.regular.find(z => z.id === 'face').x + v.profiles.regular.find(z => z.id === 'face').w / 2 === 540, 'the head starts dead centre; Battle keeps only the face clear (TikTok shows the whole picture on the creator\'s side)')
 ok(!v.canUndo && v.profile === 'regular' && v.battle === false, 'nothing to undo, no battle')
 ok(Object.values(DEFAULTS).flat().every(z => z.x >= 0 && z.y >= 0 && z.x + z.w <= 1080 && z.y + z.h <= 1920), 'every default zone is inside the canvas')
 
