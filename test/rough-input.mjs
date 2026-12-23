@@ -48,6 +48,8 @@ for (const id of IDS) {
     await sleep(900); const a = await pg.evaluate(inside); if (process.env.LL_ROUGH_SHOTS) await pg.screenshot({ path: path.join(process.env.LL_ROUGH_SHOTS, id + '.png') })
     // the flood: everything three times over, with no pause
     await P.page.evaluate(L => { for (let k = 0; k < 3; k++) for (const e of L) window.ws.send(JSON.stringify({ type: 'sim', event: e })) }, EVENTS); await sleep(1500)
+    // a very long name on the last word (by chance alone it needs a word that fits the random starting word)
+    if (id === 'wordchain') await pg.evaluate(n => { S.phase = 'live'; document.body.classList.remove('idle', 'broke'); S.chain = [{ w: 'zebra' }, { w: 'apple', name: n }]; render() }, LONG)
     const b = await pg.evaluate(inside); await start(); await sleep(500)
     const alive = await Promise.race([pg.evaluate(() => 1), sleep(3000)])
     const bad = [...new Set(a.bad.concat(b.bad))]
