@@ -2,7 +2,8 @@
 // systems that own each setting, restore points, Undo, and what it must never touch. No network, no real Bridge.
 import fs from 'fs'; import os from 'os'; import path from 'path'
 import { tally } from './tally.mjs'
-import { makeSetup, makePlan, cleanAnswers, questionsFor, presentFor, PRESENT, MOMENTS, LV_TEMPLATES } from '../setup.mjs'
+import { makeSetup, makePlan, cleanAnswers, questionsFor, LV_TEMPLATES } from '../setup.mjs'
+import * as SETUP_ALL from '../setup.mjs'
 const T = tally('setup'), ok = T.ok
 
 // ---- questions adapt ----
@@ -30,7 +31,7 @@ ok(keys(bat).filter(k => k.startsWith('voice.')).length >= 3 && keys(bat).includ
 const combo = P({ kinds: ['battle', 'gamenight', 'social'], style: 'mix', auto: 'some', extras: ['alerts'] })
 ok(['set.battle', 'set.games', 'set.social'].every(k => keys(combo).includes(k)) && new Set(keys(combo)).size === keys(combo).length, 'all three together: each brings its part, nothing twice')
 ok(P({ kinds: ['battle'], auto: 'little', extras: [] }).items.every(i => i.op !== 'flow' || i.id === 'flow.gift-moment'), '"only what I press": no flow starts things by itself (only the clip saver, which records)')
-ok(presentFor('immersive') === PRESENT.automated && MOMENTS.every(m => Array.isArray(PRESENT.compact[m])), 'immersive is reserved and behaves as automated; every mode covers every moment')
+ok(!('PRESENT' in SETUP_ALL) && !('PRIORITY' in SETUP_ALL), 'the Bridge keeps no copy of what shows when: the site\'s layout engine is the one table')
 ok(P({ kinds: ['battle'], extras: ['gifts'] }).items.every(i => !/sign|plan|member|purchase|key|password/i.test(i.op)), 'no step touches sign-in, memberships, purchases or keys')
 
 // the creator's own choices in the sections win over the defaults

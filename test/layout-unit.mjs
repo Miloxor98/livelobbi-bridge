@@ -50,6 +50,17 @@ const L2 = makeLayout({ HOME, who: () => 'miloxor' }); ok(L2.get().calibrated, '
 sent.length = 0; L.seen({ type: 'battleStart', battleId: 1 }); ok(L.get().battle && L.get().profile === 'battle' && sent.some(e => e.type === 'lllayout' && e.battle), 'a battle switches to the Battle profile and tells overlays')
 L.seen({ type: 'chat' }); ok(L.battle(), 'other events change nothing')
 L.seen({ type: 'battleEnd' }); ok(!L.get().battle && L.get().profile === 'regular', 'the battle ends: back to Regular')
+// ---- the Solo or Battle button ----
+{ const undo0 = L.get().canUndo, at0 = L.get().at; sent.length = 0
+  let f = L.frame('battle'); ok(f.framing === 'battle' && f.profile === 'battle' && f.battle === false && sent.some(e => e.type === 'lllayout' && e.framing === 'battle'), 'Battle by hand: the Battle framing with no battle on, and overlays are told')
+  ok(L.get().canUndo === undo0 && L.get().at === at0, 'the button is not a saved change: no Undo entry')
+  L.seen({ type: 'battleStart' }); ok(L.get().framing === 'auto' && L.get().profile === 'battle', 'a real battle starting takes over again')
+  f = L.frame('solo'); ok(f.profile === 'regular' && f.battle === true, 'Solo by hand in the middle of a battle')
+  L.seen({ type: 'battleEnd' }); ok(L.get().framing === 'auto' && L.get().profile === 'regular', 'and the battle ending hands it back to automatic')
+  ok(L.frame('sideways').framing === 'auto', 'an unknown framing changes nothing') }
+// ---- a game can keep the creator's own layout ----
+{ let g = L.set({ games: { ho: 'mine', tq: 'compact', zz: 'nonsense' } }).games; ok(g.ho === 'mine' && g.tq === 'compact' && !('zz' in g), 'per game: Regular, Compact, Automated or "mine" (my own layout); anything else is refused')
+  g = L.set({ games: { ho: null } }).games; ok(!('ho' in g), 'and back to following the main design') }
 
 // ---- the route: origin check, methods, bodies ----
 const srv = http.createServer((req, res) => { const url = new URL(req.url, 'http://x'); if (!L.route(url, req, res, {}, { okOrigin: r => /^https:\/\/livelobbi\.com$/.test(r.headers.origin || '') })) { res.writeHead(404); res.end() } })

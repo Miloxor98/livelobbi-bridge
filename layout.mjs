@@ -11,6 +11,11 @@ import path from 'path'
 
 export const CW = 1080, CH = 1920
 export const MODES = ['regular', 'compact', 'automated']
+// a game can also keep the creator's own hand layout ('mine'): the layout engine leaves that game alone
+export const GAME_MODES = MODES.concat(['mine'])
+// Solo or Battle framing: 'auto' follows the LIVE (a battle starting or ending switches it); 'solo' and 'battle' are the creator's own
+// choice with the one button, kept until the next battle starts or ends
+export const FRAMINGS = ['auto', 'solo', 'battle']
 export const PROFILES = ['regular', 'battle']
 // input (the comment box) and keep1..keep3 (anything else to keep clear) are marked in Guided Setup; they have no default box
 export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent', input: 'Comment box', keep1: 'Keep clear', keep2: 'Keep clear 2', keep3: 'Keep clear 3' }
@@ -57,7 +62,7 @@ export function cleanLayout(p, old = fresh()) {
     o.games = Object.assign({}, o.games || {})
     for (const [k, v] of Object.entries(p.games).slice(0, 80)) {
       if (!/^[a-z0-9_-]{1,24}$/.test(k)) continue
-      if (MODES.includes(v)) o.games[k] = v; else if (v === null || v === 'recommended') delete o.games[k]
+      if (GAME_MODES.includes(v)) o.games[k] = v; else if (v === null || v === 'recommended') delete o.games[k]
     }
     if (Object.keys(o.games).length > 80) o.games = Object.fromEntries(Object.entries(o.games).slice(0, 80))
   }
@@ -68,11 +73,12 @@ const handleOf = h => String(h || '').replace(/^@/, '').toLowerCase().replace(/[
 export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send = () => {} }) {
   const F = path.join(HOME, 'layout.json')
   let D = (() => { try { const j = JSON.parse(fs.readFileSync(F, 'utf8')); return j && typeof j === 'object' && j.creators ? j : null } catch { return null } })() || { v: 1, creators: {} }
-  let battle = false
+  let battle = false, framing = 'auto'
+  const inBattle = () => framing === 'battle' ? true : framing === 'solo' ? false : battle
   const save = () => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(F + '.tmp', JSON.stringify(D)); fs.renameSync(F + '.tmp', F) } catch {} }
   const rec = () => { const k = handleOf(who()); if (!D.creators[k]) D.creators[k] = { cur: fresh(), back: [] }; return D.creators[k] }
-  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, profile: battle ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
-  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle }) } catch {} }
+  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, framing, profile: inBattle() ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
+  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle, framing }) } catch {} }
   // one change: the one before it is kept for Undo
   function change(next) {
     const r = rec(); r.back.push(copy(r.cur)); while (r.back.length > KEEP) r.back.shift()
@@ -84,10 +90,13 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     reset(which) { const next = copy(rec().cur); if (which === 'games') { next.games = {}; return change(next) } for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
     undo() { const r = rec(); if (!r.back.length) return view(); r.cur = r.back.pop(); r.cur.at = now(); save(); tell(); return view() },
     // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends
-    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle) { battle = b; tell() } },
-    battle: () => battle
+    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle || framing !== 'auto') { battle = b; framing = 'auto'; tell() } },
+    battle: () => battle,
+    // the one button: Solo or Battle now, whatever the LIVE says, until the next battle starts or ends; 'auto' hands it back at once
+    frame(f) { if (FRAMINGS.includes(f) && f !== framing) { framing = f; tell() } return view() },
+    framing: () => framing
   }
-  // GET and POST /api/layout. POST { mode, on, profiles, games } saves; { reset: 'regular'|'battle'|'all'|'games' }; { undo: true }
+  // GET and POST /api/layout. POST { mode, on, profiles, games } saves; { framing: 'auto'|'solo'|'battle' } is the Solo or Battle button (not saved, no Undo entry); { reset: 'regular'|'battle'|'all'|'games' }; { undo: true }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     if (url.pathname !== '/api/layout') return false
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
@@ -99,6 +108,7 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     req.on('end', () => { let j = null; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
       if (!j || typeof j !== 'object') return json({ error: 'bad json' }, 400)
       if (j.undo === true) return json(api.undo())
+      if (typeof j.framing === 'string' && Object.keys(j).length === 1) return json(FRAMINGS.includes(j.framing) ? api.frame(j.framing) : { error: 'unknown framing' }, FRAMINGS.includes(j.framing) ? 200 : 400)
       if (j.reset) { const okR = PROFILES.includes(j.reset) || j.reset === 'all' || j.reset === 'games'; return json(okR ? api.reset(j.reset) : { error: 'unknown profile' }, okR ? 200 : 400) }
       json(api.set(j)) })
     return true

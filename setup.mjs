@@ -85,18 +85,9 @@ export function cleanAnswers(raw) {
 // the questions to show now, given the answers so far (adapts as they answer)
 export const questionsFor = (raw, ctx = {}) => { const a = cleanAnswers(raw); return QUESTIONS.filter(q => !q.show || q.show(a, ctx)).map(({ show, ...q }) => q) }
 
-// ---------- presentation profiles (shared contract; games adopt it through LL_PLACE.panels) ----------
-// For each moment of a game, which panels show in each mode. 'immersive' is reserved (paused): it behaves as 'automated'.
-// The site keeps the same table in assets/setup-stage.js (LLStage.PRESENT); test/setup.mjs compares the two.
-export const MOMENTS = ['rules', 'playing', 'between', 'winner', 'idle']
-export const PRESENT = {
-  regular: { rules: ['board', 'rules', 'title'], playing: ['board', 'title', 'leaderboard', 'timer'], between: ['board', 'title', 'leaderboard'], winner: ['board', 'winner', 'leaderboard'], idle: ['board', 'title', 'leaderboard'] },
-  compact: { rules: ['board', 'rules'], playing: ['board', 'timer'], between: ['leaderboard'], winner: ['winner'], idle: ['board'] },
-  automated: { rules: ['rules', 'title'], playing: ['board', 'timer'], between: ['leaderboard'], winner: ['winner'], idle: [] }
-}
-// one moment, one big announcement: when two want the screen, the higher one wins and the other waits
-export const PRIORITY = { winner: 5, battle: 4, alert: 3, rules: 2, leaderboard: 1 }
-export const presentFor = mode => PRESENT[mode === 'immersive' ? 'automated' : mode] || PRESENT.regular
+// What shows at each moment of a game, in each design, and who gets the screen when two things want it, live in one place:
+// the site's layout engine (assets/layout-engine.js: SPECS, PRESENT, RANK). The Bridge keeps no copy. 'immersive' is reserved
+// (paused): it behaves as 'automated'.
 
 // ---------- the three profiles: what each brings ----------
 // the Control Center's own game ids (its LobbiPlay Favorites shows only audience games)
