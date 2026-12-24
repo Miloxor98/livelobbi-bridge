@@ -2,7 +2,9 @@
 // systems that own each setting, restore points, Undo, and what it must never touch. No network, no real Bridge.
 import fs from 'fs'; import os from 'os'; import path from 'path'
 import { tally } from './tally.mjs'
-import { makeSetup, makePlan, cleanAnswers, questionsFor, presentFor, PRESENT, MOMENTS, LV_TEMPLATES } from '../setup.mjs'
+import { makeSetup, makePlan, cleanAnswers, questionsFor, LV_TEMPLATES } from '../setup.mjs'
+import * as SETUP_ALL from '../setup.mjs'
+import { SITE } from './pg.mjs'
 const T = tally('setup'), ok = T.ok
 
 // ---- questions adapt ----
@@ -30,7 +32,9 @@ ok(keys(bat).filter(k => k.startsWith('voice.')).length >= 3 && keys(bat).includ
 const combo = P({ kinds: ['battle', 'gamenight', 'social'], style: 'mix', auto: 'some', extras: ['alerts'] })
 ok(['set.battle', 'set.games', 'set.social'].every(k => keys(combo).includes(k)) && new Set(keys(combo)).size === keys(combo).length, 'all three together: each brings its part, nothing twice')
 ok(P({ kinds: ['battle'], auto: 'little', extras: [] }).items.every(i => i.op !== 'flow' || i.id === 'flow.gift-moment'), '"only what I press": no flow starts things by itself (only the clip saver, which records)')
-ok(presentFor('immersive') === PRESENT.automated && MOMENTS.every(m => Array.isArray(PRESENT.compact[m])), 'immersive is reserved and behaves as automated; every mode covers every moment')
+{ const names = Object.values(LV_TEMPLATES).map(t => t[1]), lv = fs.readFileSync(path.join(SITE, 'lobbiview/lobbiview.js'), 'utf8')
+  ok(names.length === 6 && new Set(names).size === 6 && names.every(n => n && lv.includes("'" + n + "': () => ws2(")), 'six LobbiView choices open six different ready-made workspaces, each one real (REL-B)', names) }
+ok(!('PRESENT' in SETUP_ALL) && !('PRIORITY' in SETUP_ALL), 'the Bridge keeps no copy of what shows when: the site\'s layout engine is the one table')
 ok(P({ kinds: ['battle'], extras: ['gifts'] }).items.every(i => !/sign|plan|member|purchase|key|password/i.test(i.op)), 'no step touches sign-in, memberships, purchases or keys')
 
 // the creator's own choices in the sections win over the defaults
@@ -61,7 +65,7 @@ ok(W.flows.size === 1 + nf && W.flows.has('mine'), 'flows are added next to the 
 ok(W.voice.has('c0') && W.sets.has('s0') && W.sets.size === 3 && W.layout.mode === 'automated' && W.test.level === 'busy' && W.test.every === 9, 'own commands and sets stay; layout mode and Test level set; other Test settings kept')
 ok(W.sent.some(e => e.type === 'livesrc' && e.cmd === 'theme' && e.theme === 'gold' && e.look === 'dark'), 'the theme is sent to the one LiveLobbi source, which themes every tool')
 ok(W.layout.profiles.regular.length === 2 && W.layout.profiles.regular[1].id === 'input' && W.sent.filter(e => e.type === 'llguide').length === 1 && W.sent.find(e => e.type === 'llguide').regions.game.w === 800 && S.state().prefs.guide.rects.length === 1, 'the marked zones go to Layouts, and the guide is kept and told to every tool')
-ok(S.state().prefs.theme === 'gold' && S.state().prefs.present === 'automated' && S.state().prefs.favorites.includes('trivia') && S.state().prefs.lobbiviewWs === 'All-in-One View', 'prefs hold theme, presentation, favorites and the LobbiView workspace for other pages')
+ok(S.state().prefs.theme === 'gold' && S.state().prefs.present === 'automated' && S.state().prefs.favorites.includes('trivia') && ['Game Night View', 'Battle View'].includes(S.state().prefs.lobbiviewWs), 'prefs hold theme, presentation, favorites and the LobbiView workspace for other pages')
 ok(S.state().status['flow.gift-next'].ok === false && S.state().status['flow.gift-wheel'].ok === true && S.state().status.theme.ok === true, 'the state says what really happened to each item (done, or not and why)')
 // running setup again does not double anything (the ledger): unchanged items are left alone, a changed one is replaced
 const before = [...W.flows.keys()].join()

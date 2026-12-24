@@ -1,6 +1,6 @@
 // Layouts (dev only, feature 'layouts'): the creator's own map of their screen, marked by hand once (no face tracking).
-// Two profiles: Regular, and Battle (TikTok splits the screen in a battle, so the camera and TikTok's own parts sit
-// elsewhere). Each profile is a list of protected zones on the 1080x1920 canvas: the creator's face, TikTok's top bar,
+// Two profiles: Regular, and Battle (in a battle TikTok shows the creator's whole picture, smaller, on their side, so only
+// the face needs keeping clear). Each profile is a list of protected zones on the 1080x1920 canvas: the creator's face, TikTok's top bar,
 // the buttons on the right, the comments and gifts at the bottom, and in a battle the opponent's half.
 // Overlays read it (GET /api/layout) and place their pieces around it with site/assets/place.js.
 // Kept per creator (the @ this Bridge reads) per computer, in layout.json in the Bridge's data folder. It is not carried
@@ -11,23 +11,27 @@ import path from 'path'
 
 export const CW = 1080, CH = 1920
 export const MODES = ['regular', 'compact', 'automated']
+// a game can also keep the creator's own hand layout ('mine'): the layout engine leaves that game alone
+export const GAME_MODES = MODES.concat(['mine'])
+// Solo or Battle framing: 'auto' follows the LIVE (a battle starting or ending switches it); 'solo' and 'battle' are the creator's own
+// choice with the one button, kept until the next battle starts or ends
+export const FRAMINGS = ['auto', 'solo', 'battle']
 export const PROFILES = ['regular', 'battle']
 // input (the comment box) and keep1..keep3 (anything else to keep clear) are marked in Guided Setup; they have no default box
 export const ZONES = { face: 'Your face', top: 'TikTok top bar', right: 'TikTok buttons', bottom: 'Comments and gifts', opp: 'Opponent', input: 'Comment box', keep1: 'Keep clear', keep2: 'Keep clear 2', keep3: 'Keep clear 3' }
-// sensible starting points for a vertical TikTok LIVE; the creator drags them to match their own screen
+// starting points for a vertical TikTok LIVE; the creator drags them to match their own screen. Most creators sit with their head
+// dead centre, two rows of TikTok's own pills on top and the comments from about three quarters down (Milo, 2026-12-23), so games
+// go over the head. In a battle TikTok shows the creator's whole picture, smaller, on their side: the bars, the comments and the
+// opponent are outside it, so the Battle profile only keeps the face clear.
 export const DEFAULTS = {
   regular: [
-    { id: 'face', x: 320, y: 380, w: 440, h: 560 },
-    { id: 'top', x: 0, y: 0, w: 1080, h: 180 },
-    { id: 'right', x: 920, y: 860, w: 160, h: 800 },
-    { id: 'bottom', x: 0, y: 1320, w: 1080, h: 600 }
+    { id: 'face', x: 270, y: 700, w: 540, h: 450 },
+    { id: 'top', x: 0, y: 0, w: 1080, h: 270 },
+    { id: 'right', x: 900, y: 1150, w: 180, h: 240 },
+    { id: 'bottom', x: 0, y: 1390, w: 1080, h: 530 }
   ],
   battle: [
-    { id: 'face', x: 50, y: 380, w: 440, h: 560 },
-    { id: 'opp', x: 540, y: 260, w: 540, h: 900 },
-    { id: 'top', x: 0, y: 0, w: 1080, h: 250 },
-    { id: 'right', x: 920, y: 1180, w: 160, h: 520 },
-    { id: 'bottom', x: 0, y: 1400, w: 1080, h: 520 }
+    { id: 'face', x: 270, y: 700, w: 540, h: 450 }
   ]
 }
 const KEEP = 10
@@ -57,7 +61,7 @@ export function cleanLayout(p, old = fresh()) {
     o.games = Object.assign({}, o.games || {})
     for (const [k, v] of Object.entries(p.games).slice(0, 80)) {
       if (!/^[a-z0-9_-]{1,24}$/.test(k)) continue
-      if (MODES.includes(v)) o.games[k] = v; else if (v === null || v === 'recommended') delete o.games[k]
+      if (GAME_MODES.includes(v)) o.games[k] = v; else if (v === null || v === 'recommended') delete o.games[k]
     }
     if (Object.keys(o.games).length > 80) o.games = Object.fromEntries(Object.entries(o.games).slice(0, 80))
   }
@@ -68,11 +72,12 @@ const handleOf = h => String(h || '').replace(/^@/, '').toLowerCase().replace(/[
 export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send = () => {} }) {
   const F = path.join(HOME, 'layout.json')
   let D = (() => { try { const j = JSON.parse(fs.readFileSync(F, 'utf8')); return j && typeof j === 'object' && j.creators ? j : null } catch { return null } })() || { v: 1, creators: {} }
-  let battle = false
+  let battle = false, framing = 'auto'
+  const inBattle = () => framing === 'battle' ? true : framing === 'solo' ? false : battle
   const save = () => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(F + '.tmp', JSON.stringify(D)); fs.renameSync(F + '.tmp', F) } catch {} }
   const rec = () => { const k = handleOf(who()); if (!D.creators[k]) D.creators[k] = { cur: fresh(), back: [] }; return D.creators[k] }
-  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, profile: battle ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
-  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle }) } catch {} }
+  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, framing, profile: inBattle() ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
+  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle, framing }) } catch {} }
   // one change: the one before it is kept for Undo
   function change(next) {
     const r = rec(); r.back.push(copy(r.cur)); while (r.back.length > KEEP) r.back.shift()
@@ -84,10 +89,13 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     reset(which) { const next = copy(rec().cur); if (which === 'games') { next.games = {}; return change(next) } for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
     undo() { const r = rec(); if (!r.back.length) return view(); r.cur = r.back.pop(); r.cur.at = now(); save(); tell(); return view() },
     // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends
-    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle) { battle = b; tell() } },
-    battle: () => battle
+    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle || framing !== 'auto') { battle = b; framing = 'auto'; tell() } },
+    battle: () => battle,
+    // the one button: Solo or Battle now, whatever the LIVE says, until the next battle starts or ends; 'auto' hands it back at once
+    frame(f) { if (FRAMINGS.includes(f) && f !== framing) { framing = f; tell() } return view() },
+    framing: () => framing
   }
-  // GET and POST /api/layout. POST { mode, on, profiles, games } saves; { reset: 'regular'|'battle'|'all'|'games' }; { undo: true }
+  // GET and POST /api/layout. POST { mode, on, profiles, games } saves; { framing: 'auto'|'solo'|'battle' } is the Solo or Battle button (not saved, no Undo entry); { reset: 'regular'|'battle'|'all'|'games' }; { undo: true }
   function route(url, req, res, cors, { okOrigin = () => true } = {}) {
     if (url.pathname !== '/api/layout') return false
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)) }
@@ -99,6 +107,7 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     req.on('end', () => { let j = null; try { j = JSON.parse(body || '{}') } catch { return json({ error: 'bad json' }, 400) }
       if (!j || typeof j !== 'object') return json({ error: 'bad json' }, 400)
       if (j.undo === true) return json(api.undo())
+      if (typeof j.framing === 'string' && Object.keys(j).length === 1) return json(FRAMINGS.includes(j.framing) ? api.frame(j.framing) : { error: 'unknown framing' }, FRAMINGS.includes(j.framing) ? 200 : 400)
       if (j.reset) { const okR = PROFILES.includes(j.reset) || j.reset === 'all' || j.reset === 'games'; return json(okR ? api.reset(j.reset) : { error: 'unknown profile' }, okR ? 200 : 400) }
       json(api.set(j)) })
     return true

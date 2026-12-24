@@ -42,7 +42,9 @@ export const QUESTIONS = [
 ]
 const LEGACY_LOOK = { bold: 'inferno', royal: 'gold', clean: 'pearl', cute: 'blush' }
 // LobbiView workspace templates -> the ready-made workspace LobbiView already has ('' = its plain default)
-export const LV_TEMPLATES = { battle: ['Battle monitoring', 'Battle View'], gamenight: ['Game Night', 'All-in-One View'], community: ['Community and conversation', 'Community View'], minimal: ['Minimal', 'Chat View'], full: ['Comprehensive', 'All-in-One View'], scratch: ['Start from scratch', ''] }
+// six choices, six different LobbiView workspaces (REL-B: Game Night used to open the same one as Comprehensive, and Start from scratch
+// opened whatever was there)
+export const LV_TEMPLATES = { battle: ['Battle monitoring', 'Battle View'], gamenight: ['Game Night', 'Game Night View'], community: ['Community and conversation', 'Community View'], minimal: ['Minimal', 'Chat View'], full: ['Comprehensive', 'All-in-One View'], scratch: ['Start from scratch', 'Blank View'] }
 const MODES = ['regular', 'compact', 'automated']
 const ZONE_IDS = ['face', 'top', 'right', 'bottom', 'opp', 'input', 'keep1', 'keep2', 'keep3'], SPOTS = ['game', 'titles', 'leaderboards', 'alerts']
 const box = (z, name) => { const n = v => Math.round(Number(v)); if (!z || ![z.x, z.y, z.w, z.h].every(v => Number.isFinite(Number(v)))) return null
@@ -85,18 +87,9 @@ export function cleanAnswers(raw) {
 // the questions to show now, given the answers so far (adapts as they answer)
 export const questionsFor = (raw, ctx = {}) => { const a = cleanAnswers(raw); return QUESTIONS.filter(q => !q.show || q.show(a, ctx)).map(({ show, ...q }) => q) }
 
-// ---------- presentation profiles (shared contract; games adopt it through LL_PLACE.panels) ----------
-// For each moment of a game, which panels show in each mode. 'immersive' is reserved (paused): it behaves as 'automated'.
-// The site keeps the same table in assets/setup-stage.js (LLStage.PRESENT); test/setup.mjs compares the two.
-export const MOMENTS = ['rules', 'playing', 'between', 'winner', 'idle']
-export const PRESENT = {
-  regular: { rules: ['board', 'rules', 'title'], playing: ['board', 'title', 'leaderboard', 'timer'], between: ['board', 'title', 'leaderboard'], winner: ['board', 'winner', 'leaderboard'], idle: ['board', 'title', 'leaderboard'] },
-  compact: { rules: ['board', 'rules'], playing: ['board', 'timer'], between: ['leaderboard'], winner: ['winner'], idle: ['board'] },
-  automated: { rules: ['rules', 'title'], playing: ['board', 'timer'], between: ['leaderboard'], winner: ['winner'], idle: [] }
-}
-// one moment, one big announcement: when two want the screen, the higher one wins and the other waits
-export const PRIORITY = { winner: 5, battle: 4, alert: 3, rules: 2, leaderboard: 1 }
-export const presentFor = mode => PRESENT[mode === 'immersive' ? 'automated' : mode] || PRESENT.regular
+// What shows at each moment of a game, in each design, and who gets the screen when two things want it, live in one place:
+// the site's layout engine (assets/layout-engine.js: SPECS, PRESENT, RANK). The Bridge keeps no copy. 'immersive' is reserved
+// (paused): it behaves as 'automated'.
 
 // ---------- the three profiles: what each brings ----------
 // the Control Center's own game ids (its LobbiPlay Favorites shows only audience games)
@@ -148,7 +141,7 @@ export function makePlan(raw) {
     for (const [ph, id, args, on] of V) if (on) add('voice', 'voice.' + ph.replace(/ /g, '-'), 'Voice: "Lobbi, ' + ph + '"', '', 'voice', { name: ph[0].toUpperCase() + ph.slice(1), phrase: ph, action: { id, args } })
   }
   // LobbiView: the workspace it opens with
-  add('lobbiview', 'lobbiview', 'LobbiView: ' + LV_TEMPLATES[a.lobbiview][0], a.lobbiview === 'scratch' ? 'LobbiView opens plain; arrange it yourself.' : 'LobbiView opens in its "' + LV_TEMPLATES[a.lobbiview][1] + '" workspace. Change it there any time.', 'prefs', { lobbiview: a.lobbiview, lobbiviewWs: LV_TEMPLATES[a.lobbiview][1] })
+  add('lobbiview', 'lobbiview', 'LobbiView: ' + LV_TEMPLATES[a.lobbiview][0], a.lobbiview === 'scratch' ? 'LobbiView opens with your chat alone; add the panels you want yourself.' : 'LobbiView opens in its "' + LV_TEMPLATES[a.lobbiview][1] + '" workspace. Change it there any time.', 'prefs', { lobbiview: a.lobbiview, lobbiviewWs: LV_TEMPLATES[a.lobbiview][1] })
   // recording
   // Moments: only the clip lengths and what is clipped by itself. Recording is never switched on here (that needs the creator's own OBS or folder).
   const CLIP = { highlights: { pre: 15, post: 15, sec: 30, mvp: true, win: true }, lots: { pre: 20, post: 20, sec: 45, mvp: true, win: true } }
