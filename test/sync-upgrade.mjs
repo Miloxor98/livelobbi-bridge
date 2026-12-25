@@ -128,7 +128,10 @@ try {
   const keys = (await getJ('/api/sync/keys')).keys, kOf = k => keys.find(z => z.k === k)
   ok(['lldc_' + U + ':opts', 'lldc_' + U + ':layout', 'llwh_' + U + ':opts', 'llwh_' + U + ':layout', 'llsb_' + U + ':data'].every(kOf), 'the old backup\'s settings were taken into the sync store when the new Bridge first started: ' + keys.map(z => z.k).join(' '))
   const dc = await getJ('/api/sync?k=lldc_' + U + ':opts'), hist = (await getJ('/api/sync/history?k=lldc_' + U + ':opts')).items
-  ok(dc.v.people === want.dice.people && dc.at === bk['lldc_' + U + 'opts'].at && dc.schema === 1 && hist.length === 1 && /upgrade/.test(hist[0].why) && hist[0].schema === 0, 'upgraded once, in place: the settings keep the time the creator last changed them, and the old shape is kept as a version: ' + JSON.stringify({ people: [dc.v.people, want.dice.people], at: [dc.at, bk['lldc_' + U + 'opts'].at], schema: dc.schema, hist: hist.map(h => [h.why, h.schema]) }).slice(0, 500))
+  // the time the creator changed them is the page's own stamp (optsAt); the backup file writes its own time a moment later, and the
+  // upgrade rightly prefers the page's. Comparing with the backup's time failed whenever the two clocks were 1 ms apart (SYNC-1MS).
+  const stamp = bk['lldc_' + U + 'optsAt'], ownTime = (stamp && Number(stamp.v)) || bk['lldc_' + U + 'opts'].at
+  ok(dc.v.people === want.dice.people && dc.at === ownTime && dc.schema === 1 && hist.length === 1 && /upgrade/.test(hist[0].why) && hist[0].schema === 0, 'upgraded once, in place: the settings keep the time the creator last changed them, and the old shape is kept as a version: ' + JSON.stringify({ people: [dc.v.people, want.dice.people], at: [dc.at, ownTime, bk['lldc_' + U + 'opts'].at], schema: dc.schema, hist: hist.map(h => [h.why, h.schema]) }).slice(0, 500))
   check(await readAll(keep), want, 'sync on, same browser'); checkPages(await readPages(keep), wantP, 'sync on, same browser')
   const wiped2 = await localContext(browser); check(await readAll(wiped2), want, 'sync on, browser storage wiped'); checkPages(await readPages(wiped2), wantP, 'sync on, browser storage wiped'); await wiped2.close()
   const ui = await getJ('/api/sync?k=lldc_' + U + ':ui'), arc = await getJ('/api/sync?k=llarcade_' + U + ':data'), src = await getJ('/api/sync?k=lllive_' + U + ':ui')

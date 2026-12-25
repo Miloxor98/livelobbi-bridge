@@ -59,7 +59,7 @@ await page.screenshot({ path: SHOTS + '/dashboard.png' })
 
 // ---------- profile: change the @ and back ----------
 await page.fill('#tt2', '@Alpha.Two'); await page.click('#fProf button[type=submit]')
-ok(await until(async () => (await q(`select tiktok from public.profiles where id = $1`, [A]))[0].tiktok === 'alpha.two', 4000) && (await page.textContent('#hi')) === '@alpha.two', 'local: Save on Your lobby cleans the @ (no @, lower case) and stores it on the account')
+ok(await until(async () => (await q(`select tiktok from public.profiles where id = $1`, [A]))[0].tiktok === 'alpha.two', 4000) && await until(async () => (await page.textContent('#hi')) === '@alpha.two', 4000), 'local: Save on Your lobby cleans the @ (no @, lower case) and stores it on the account')
 await page.fill('#tt2', 'alpha'); await page.click('#fProf button[type=submit]')
 ok(await until(async () => (await q(`select tiktok from public.profiles where id = $1`, [A]))[0].tiktok === 'alpha', 4000), 'local: and it can be changed back')
 const other = await cloud.addUser('taken@test.local', 'taken-pass-123', 'takenname')
