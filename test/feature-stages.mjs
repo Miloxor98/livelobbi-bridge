@@ -17,6 +17,13 @@ const T = tally('feature-stages'), ok = T.ok
 
 // ---- the rule ----
 ok(JSON.stringify(TEAM_ONLY) === '["capture","census","diag"]' && TEAM_ONLY.every(f => FEATURES[f] === 'dev' && !(f in NEEDS)), 'capture, census and diag are team only for good and never sold')
+{ // the Control Center's own line, run as it is in the site
+  const SITE = process.env.LL_SITE_REPO || '/home/claude/livelobbi/', fs = await import('node:fs'), html = fs.readFileSync(SITE + 'bridge-ui/control.html', 'utf8'), line = (/^const gateOf=.*$/m.exec(html) || [''])[0]
+  const gate = (S, g) => new Function('S', 'g', line + ';return gateOf(g)')(S, g), cat = JSON.parse(fs.readFileSync(SITE + 'assets/games.json', 'utf8')).games, songs = cat.find(g => g.id === 'songs')
+  ok(gate({ features: { fx: true } }, songs) === 'fx' && gate({ features: { fx: true, songs: false } }, songs) === 'songs' && gate({}, songs) === 'fx' && gate({ features: { songs: true } }, cat.find(g => g.id === 'connect4')) === 'gamenight',
+    'STAGE-2 Control Center: Song Requests follows its own switch, and with an older Bridge that has none, Overlay FX as before')
+  ok(cat.filter(g => g.dev).every(g => (g.feat || g.own) in FEATURES), 'every developer-only game and tool names a switch the Bridge has') }
+for (const f of ['songs', 'texthooks', 'tts', 'battlegames']) { const F = makeFeatures({ isBeta: () => true, stageOf: g => g === f ? 'beta' : null }), on = Object.keys(FEATURES).filter(g => F.can(g)); ok(on.join() === f, 'STAGE-2 ' + f + ' opened for beta creators opens nothing else: ' + on) }
 ok(Object.keys(FEATURES).every(f => ruleOf(f, null) === (TEAM_ONLY.includes(f) ? 'dev' : 'testers')), 'no stage from the server: every feature follows the built-in table (team and testers; capture, census and diag the team only)')
 ok(ruleOf('moments', 'public') === 'plans' && ruleOf('capture', 'public') === 'dev' && ruleOf('diag', 'beta') === 'dev' && ruleOf('census', 'testers') === 'dev' && ruleOf('capture', 'ready') === 'dev' && ruleOf('census', 'disabled') === 'off' && ruleOf('diag', 'founder') === 'founder', 'released: plans for a sold feature; team-only features never past the team, not even "testers" (but they can be turned off or kept to the founder)')
 ok(ruleOf('voice', 'nonsense') === 'testers' && ruleOf('nope', 'public') === 'off' && ruleOf('voice', 'ready') === 'testers', 'an unknown stage is ignored, an unknown feature is never open, ready waits with the testers')
