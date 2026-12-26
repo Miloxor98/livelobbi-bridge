@@ -116,7 +116,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     send({ type: 'livesrc', cmd: 'game', game: s.onAir || '' })
     send({ type: 'livesrc', cmd: 'layers', extra: s.extra || [], always: s.always || {} })
     // tools still loading miss the first round, so the layouts go out twice, spaced so the cloud relay keeps up
-    const msgs = Object.entries(s.lay || {}).filter(([k]) => /^[a-z]{2,12}$/.test(k)).map(([k, ls]) => ({ type: k, cmd: 'layoutMany', ls, save: true }))
+    const msgs = Object.entries(s.lay || {}).filter(([k]) => /^[a-z][a-z0-9]{1,11}$/.test(k)).map(([k, ls]) => ({ type: k, cmd: 'layoutMany', ls, save: true }))
     ;[600, 6000].forEach(at => msgs.forEach((m, i) => applyT.push(setTimeout(() => send(m), at + i * 200))))
     send({ type: 'liveSet', id: s.id, name: s.name })
     return true
@@ -213,7 +213,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function saveSet(j, opts = {}) {
       const name = String(j.name || '').trim().slice(0, 30) || 'Layout set'
       const s = { id: j.id && SETS.list.some(x => x.id === j.id) ? j.id : crypto.randomBytes(4).toString('hex'), name, onAir: String(j.onAir || '').slice(0, 20), extra: (Array.isArray(j.extra) ? j.extra : []).map(String).slice(0, 8), always: j.always && typeof j.always === 'object' ? j.always : {}, lay: {} }
-      for (const k in (j.lay || {})) if (/^[a-z]{2,12}$/.test(k) && j.lay[k] && typeof j.lay[k] === 'object') {
+      for (const k in (j.lay || {})) if (/^[a-z][a-z0-9]{1,11}$/.test(k) && j.lay[k] && typeof j.lay[k] === 'object') {
         s.lay[k] = {}; for (const pc in j.lay[k]) { const l = j.lay[k][pc]; if (/^[a-zA-Z0-9_]{1,20}$/.test(pc) && l) s.lay[k][pc] = { x: Math.round(+l.x || 0), y: Math.round(+l.y || 0), s: +(+l.s || 1).toFixed(3), hide: !!l.hide } }
       }
       const i = SETS.list.findIndex(x => x.id === s.id); if (i >= 0) SETS.list[i] = s; else { if (SETS.list.length >= 9) return { ok: false, error: 'You can keep 9 layout sets. Delete one first.' }; SETS.list.push(s) }
