@@ -5,7 +5,7 @@ import { writeAtomic } from './safefile.mjs'
 import path from 'path'
 import crypto from 'crypto'
 
-const QUIET = 4 * 3600000            // a new LIVE starts after 4 quiet hours
+const QUIET = 4 * 3600000            // only when TikTok never said which LIVE this is: a new one starts after 4 quiet hours
 const MSG = { hangon: 'hh', trivia: 'tq', battle: 'bt', battlegames: 'bg', describe: 'di', draw: 'dw', feud: 'fb', higher: 'hl', hottakes: 'ht', nameit: 'ni', overlays: 'ov', puzzle: 'pz', scramble: 'ws', sounds: 'gs', tug: 'tug', wheel: 'wh', dice: 'dc', wordchain: 'wc', wordrace: 'wr', zoom: 'zm', songs: 'songs', texthooks: 'texthooks', tts: 'tts', essentials: 'es', scoreboard: 'sb', gamenight: 'gn',
   draw: 'dw', hottakes: 'ht', feud: 'fb', minority: 'mr', capfact: 'cf', emoji: 'ed', doors: 'pd', price: 'np', memory: 'mm', knowme: 'ky', crack: 'cc', treasure: 'th', vschat: 'sv', choose: 'ch', lyric: 'fl', likely: 'ml', hotseat: 'hs', truths: 'tt', guessme: 'gm', dares: 'dr', dontmove: 'dm', passbomb: 'pb', king: 'kl', connect4: 'c4', tictactoe: 'xo', decides: 'dd' }
 const KEYS_DEF = { on: true, mac: process.platform === 'darwin' }
@@ -29,8 +29,16 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function save() { if (!saveT) saveT = setTimeout(() => { saveT = 0; try { writeAtomic(F, JSON.stringify(S)) } catch {} }, 800) }
   function saveSets() { try { writeAtomic(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
-  function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
+  function touch() { if (!S.room && Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
   function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  // One recap per LIVE (Milo, 2026-12-26). TikTok gives every LIVE its own number, told here at each connection: another number than
+  // the recap has is a new LIVE. The same one (a dropped connection, a Bridge that was closed and opened) goes on where it was.
+  function room(id) {
+    id = String(id ?? ''); if (!id || id === '0' || id === S.room) return false
+    const next = S.room ? true : !!S.ended || Date.now() - S.last > QUIET   // a recap from a Bridge that did not keep the number yet
+    if (next) { reset(true); const s = songs(); if (s && s.newLive) s.newLive() }
+    S.room = id; if (next || S.total > 0) save(); return next
+  }
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   // the whole LIVE in numbers, for a LobbiView that opens late (lvsync.mjs)
@@ -222,5 +230,5 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     if (!(opts.keep && SETS.cur && SETS.list.some(x => x.id === SETS.cur && x.id !== s.id))) SETS.cur = s.id   // Guided Setup passes keep: a set it adds never switches the one the creator is using
     saveSets(); return { ok: true, id: s.id }
   }
-  return { sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
+  return { room, sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }

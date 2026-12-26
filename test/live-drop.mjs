@@ -28,7 +28,13 @@ const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== un
   for (let i = 0; i < 24; i++) { gift(1); await sleep(100) }   // a gift every tenth of a second: never 0.8 s of quiet
   let saved = 0; try { saved = JSON.parse(fs.readFileSync(path.join(HOME, 'live.json'), 'utf8')).total } catch {} ok(saved >= 12, 'SAVE-1 a busy LIVE is saved while it goes on (' + saved + ' of 24 coins on disk)')
   practice = true; gift(5); gift(100, { test: true }); ok(L.info().total === 29 || L.info().recap?.total === 29 || (L.recap && L.recap().total === 29), 'PRAC-1 with Practice on, a real gift counts and a pretend one does not', L.info())
-  await sleep(1000); fs.rmSync(HOME, { recursive: true, force: true }) }
+  // LIVE-1: one recap per LIVE
+  practice = false; const tot = X => X.totals() ? X.totals().coins : 0, sent = []; ok(L.room('r1') === false && tot(L) === 29, 'LIVE-1 the first connection keeps what was counted'); ok(L.room('r1') === false && tot(L) === 29, 'LIVE-1 the same LIVE after a drop goes on')
+  await sleep(1000); let order = 0, wiped = 0; const L2 = makeLive({ HOME, send: e => sent.push(e), isTest: () => false, songs: () => ({ newLive: () => order++, fresh: () => wiped++ }) }); ok(L2.room('r1') === false && tot(L2) === 29, 'LIVE-1 the Bridge closed and opened during one LIVE: the recap goes on')
+  ok(L2.room('r2') === true && tot(L2) === 0 && sent.some(e => e.type === 'liveReset'), 'LIVE-1 another LIVE starts its own recap at once'); L2.onEvent({ type: 'gift', user: { id: 'b', name: 'B' }, gift: 'Rose', coins: 7, count: 1 }); ok(tot(L2) === 7, 'LIVE-1 and counts from nothing')
+  ok(order === 1 && wiped === 0, 'LIVE-1 the song order starts over, credits viewers earned stay')
+  await sleep(1000); const H = JSON.parse(fs.readFileSync(path.join(HOME, 'live_history.json'), 'utf8')); ok(H.length === 1 && H[0].total === 29, 'LIVE-1 the LIVE before is kept in the history', H.map(h => h.total))
+  fs.rmSync(HOME, { recursive: true, force: true }) }
 
 // ---------- the real Bridge ----------
 if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test'); T.done(); process.exit(1) }
@@ -76,7 +82,8 @@ try {
   // QA-08: the connection drops without the LIVE ending, and the next one is a different LIVE
   await tt('/room', { id: '7400000000000000002' }); await drop(); const f = await frame()
   ok(!f.battle && is('battleOff').length === 1, 'QA-08 a different LIVE after a drop: no battle any more, and the pages are told', { battle: f.battle, off: is('battleOff').length })
-  await tt('/emit', [{ ...gift(32, 4004), event: W.GIFT }]); await sleep(300); ok(is('gift', '32').length === 1 && !is('oppGift', '32').length, 'QA-08 a gift to a guest who was the opponent in the LIVE before is a normal gift')
+  await tt('/emit', [{ ...gift(32, 4004), event: W.GIFT }]); await sleep(300); { const R = (await (await fetch(B + '/api/live')).json()).recap; ok(R.total === 1, 'LIVE-1 on the real Bridge: the new LIVE has its own recap', R.total) }
+  ok(is('gift', '32').length === 1 && !is('oppGift', '32').length, 'QA-08 a gift to a guest who was the opponent in the LIVE before is a normal gift')
   // a guest in my own room is not an opponent once the LIVE with that battle is over
   await tt('/end', {}); await until(async () => (await tt('/state')).open === 1, 30000); await live(); await sleep(300)
   await tt('/emit', [{ ...gift(31, 2002), event: W.GIFT }]); await sleep(300); ok(is('gift', '31').length === 1, 'a new LIVE starts with no opponent: the old one is forgotten', is('oppGift', '31'))
