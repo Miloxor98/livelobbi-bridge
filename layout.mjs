@@ -6,6 +6,7 @@
 // Kept per creator (the @ this Bridge reads) per computer, in layout.json in the Bridge's data folder. It is not carried
 // by LobbiSync on purpose: where a face sits depends on this computer's camera and how it is set up.
 // Every change keeps the one before it, so Undo goes back step by step (up to 10), and Reset puts TikTok's defaults back.
+import { makeMoment } from './flow.mjs'
 import fs from 'fs'
 import path from 'path'
 
@@ -69,10 +70,14 @@ export function cleanLayout(p, old = fresh()) {
   return o
 }
 const handleOf = h => String(h || '').replace(/^@/, '').toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 40) || '_'
-export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send = () => {} }) {
+export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send = () => {}, every = null }) {
   const F = path.join(HOME, 'layout.json')
   let D = (() => { try { const j = JSON.parse(fs.readFileSync(F, 'utf8')); return j && typeof j === 'object' && j.creators ? j : null } catch { return null } })() || { v: 1, creators: {} }
-  let battle = false, framing = 'auto'
+  let battle = false, framing = 'auto', on = ''
+  const CLOCK = makeMoment({ now, afterMs: 0 })
+  // looks at the clock: a new battle, or none any more, also takes the Solo or Battle button back to automatic
+  function check() { const id = CLOCK.battle(); if (id === on) return; on = id; battle = !!id; framing = 'auto'; tell() }
+  if (every) { const t = every(check, 5000); if (t && t.unref) t.unref() }
   const inBattle = () => framing === 'battle' ? true : framing === 'solo' ? false : battle
   const save = () => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(F + '.tmp', JSON.stringify(D)); fs.renameSync(F + '.tmp', F) } catch {} }
   const rec = () => { const k = handleOf(who()); if (!D.creators[k]) D.creators[k] = { cur: fresh(), back: [] }; return D.creators[k] }
@@ -88,8 +93,12 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     set(p) { const next = cleanLayout(p, rec().cur); if (p && p.profiles) next.calibrated = true; return change(next) },
     reset(which) { const next = copy(rec().cur); if (which === 'games') { next.games = {}; return change(next) } for (const k of PROFILES) if (which === 'all' || which === k || !which) next.profiles[k] = copy(DEFAULTS[k]); return change(next) },
     undo() { const r = rec(); if (!r.back.length) return view(); r.cur = r.back.pop(); r.cur.at = now(); save(); tell(); return view() },
-    // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends
-    seen(ev) { if (!ev || (ev.type !== 'battleStart' && ev.type !== 'battleEnd')) return; const b = ev.type === 'battleStart'; if (b !== battle || framing !== 'auto') { battle = b; framing = 'auto'; tell() } },
+    // the Bridge's own events: a battle switches every overlay to the Battle profile until it ends. Which battle is on is decided in
+    // one place for LobbiFlow and for this (makeMoment in flow.mjs): hosts or scores of a battle that is over change nothing, the late
+    // result of the battle before does not end this one, a battle that was already on is picked up from its scores, the end of the
+    // LIVE ends it, and one whose end never came is over soon after its own clock ran out (LAY-BATTLE).
+    seen(ev) { if (!ev || !['battleStart', 'battleScore', 'battleEnd', 'streamEnd', 'liveReset'].includes(ev.type)) return; CLOCK.see(ev); check() },
+    check,
     battle: () => battle,
     // the one button: Solo or Battle now, whatever the LIVE says, until the next battle starts or ends; 'auto' hands it back at once
     frame(f) { if (FRAMINGS.includes(f) && f !== framing) { framing = f; tell() } return view() },

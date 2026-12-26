@@ -52,6 +52,11 @@ try {
   ok(count() === '1,1,1,1,1', 'DROP-2 sent again after a drop: follow, share, comment, gift and battle result still count once', count())
   await tt('/emit', [say(W.FOLLOW, { user: user(25), common: common() }), say(W.FOLLOW, { user: user(26) }), say(W.FOLLOW, { user: user(27) })]); await sleep(300)
   ok(is('follow', '25').length === 1 && is('follow', '26').length === 1 && is('follow', '27').length === 1, 'new follows still count, also when TikTok gives the message no number')
+  // the hosts of that finished battle again under a new message number: no new battle (BAT-1)
+  const b4 = is('battleStart').length; await tt('/emit', [{ ...hosts, data: { ...hosts.data, common: common() } }]); await sleep(300); ok(is('battleStart').length === b4, 'BAT-1 the hosts of a finished battle do not start it again')
+  // MID-0: TikTok's 0 means no number: two viewers typing the same thing are two messages
+  await tt('/emit', [say(W.CHAT, { user: user(41), comment: '!go', common: { msgId: '0' } }), say(W.CHAT, { user: user(42), comment: '!go', common: { msgId: '0' } })]); await sleep(300)
+  ok(is('chat', '41').length === 1 && is('chat', '42').length === 1 && [...is('chat', '41'), ...is('chat', '42')].every(e => !e.mid), 'MID-0 two messages with number 0 both arrive, without a number that would make them look the same')
   // a guest in my own room is not an opponent once the LIVE with that battle is over
   await tt('/end', {}); await until(async () => (await tt('/state')).open === 1, 30000); await live(); await sleep(300)
   await tt('/emit', [{ ...gift(31, 2002), event: W.GIFT }]); await sleep(300); ok(is('gift', '31').length === 1, 'a new LIVE starts with no opponent: the old one is forgotten', is('oppGift', '31'))

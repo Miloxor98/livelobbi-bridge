@@ -76,7 +76,7 @@ if (RESCUED.length) console.log('   A damaged settings file was put back from it
 setInterval(() => { try { keepGood(HOME) } catch {} }, 600000).unref?.()
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
 let SETUP = null
-const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
+const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev), every: setInterval })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const DEVART = makeDevArt({ HOME, can: () => FEAT.can('diag') })
@@ -781,7 +781,9 @@ function startLive() {
   // second timer (the first one was left running and tore down the next connection a few seconds after it came up)
   let retrying = false
   const retryIn = ms => { if (my !== gen || retrying) return; retrying = true; clearTimeout(retryT); retryT = setTimeout(startLive, ms) }
-  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
+  // TikTok's own number of a message; it sends 0 when it has none, and two such messages are not the same message (MID-0)
+  const msgNo = d => { const m = String(d.common?.msgId ?? d.msgId ?? ''); return m === '0' ? '' : m }
+  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: msgNo(d) }))
   // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
   // Only the new level is in the notice; nothing is guessed here.
   on(WebcastEvent.BARRAGE, d => {
@@ -880,8 +882,8 @@ function startLive() {
     HOSTS.named(anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? HOSTS.seen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !ended.has(id)) { ended.add(id); if (ended.size > 500) ended.delete(ended.values().next().value); send({ type: 'battleEnd', battleId: id, results: fixResults(results) }); OPP.ended() }
-    else if (!results.length && Object.keys(anchors).length) {
+    if (results.length && (!id || !ended.has(id))) { ended.add(id); if (ended.size > 500) ended.delete(ended.values().next().value); send({ type: 'battleEnd', battleId: id, results: fixResults(results) }); OPP.ended() }
+    else if (!results.length && Object.keys(anchors).length && !(id && ended.has(id))) {   // the hosts of a battle that is over, sent late or again: no new battle (BAT-1)
       const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
       // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out
       OPP.battle(list.map(a => ({ ...a, me: mine(a.userId) || (!!a.handle && a.handle.toLowerCase() === String(username || '').toLowerCase()) })))

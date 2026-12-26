@@ -37,9 +37,12 @@ export function makeMoment({ onAir = () => null, now = () => Date.now(), afterMs
       if (!ev || !ev.type) return
       const id = String(ev.battleId || '')
       if (ev.type === 'battleStart' || ev.type === 'battleScore') { if (id && ended.has(id)) return; live = { id, end: Number(ev.end) || (live && live.id === id ? live.end : 0), seen: now() } }
-      else if (ev.type === 'battleEnd') { if (id) { if (ended.has(id)) return; ended.add(id); if (ended.size > 200) ended.delete(ended.values().next().value) } live = null; after = now() + afterMs }
+      else if (ev.type === 'battleEnd') { const other = id && live && live.id && live.id !== id   // the result of the battle before this one, late: this one goes on (BAT-1)
+        if (id) { if (ended.has(id)) return; ended.add(id); if (ended.size > 200) ended.delete(ended.values().next().value) } if (other) return; live = null; after = now() + afterMs }
       else if (ev.type === 'streamEnd' || ev.type === 'liveReset') { live = null; after = 0 }
     },
+    // the battle itself, without the minutes for its punishments: its id ('?' when TikTok gave none), or '' when there is none
+    battle() { this.now(); return live ? live.id || '?' : '' },
     now() {
       // a battle whose end never reached us: over once its own clock has run out and no score has come in for a while
       if (live && now() - live.seen > quietMs && now() > (live.end || live.seen + 360000)) { after = Math.max(after, (live.end || live.seen) + afterMs); live = null }
@@ -259,7 +262,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     if (!ev || !TRIGGERS.includes(ev.type) || ev.type === 'manual' || ev.type === 'battle') return null
     const u = ev.user && typeof ev.user === 'object' ? ev.user : { handle: ev.user }
     const role = u.mod ? 'mod' : u.sub ? 'sub' : u.fol ? 'follower' : 'viewer'
-    return handle({ id: ev.mid || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, before: ev.cont && ev.cont.before, text: ev.text, role })
+    return handle({ id: (ev.mid && String(ev.mid) !== '0' ? ev.mid : '') || ev.eid || '', type: ev.type, user: u.handle || u.name || u.id || '', gift: ev.gift, coins: ev.coinsEach != null ? ev.coinsEach : (ev.coins || 0) / Math.max(1, ev.count || 1), count: ev.count, before: ev.cont && ev.cont.before, text: ev.text, role })
   }
   // GET /api/flow (rules, status, history), POST /api/flow {op: set|remove|fire|cancel, rule|id}
   // ops: more POST ops from elsewhere (the catalog, flowcat.mjs), behind the same origin and key check. A handler gets the
