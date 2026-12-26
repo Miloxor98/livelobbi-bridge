@@ -19,6 +19,7 @@
 //   'gamenight'  only while Game Night is on stream
 // context() says what is going on: { battle: true | false, gamenight: true | false | null }. null means nobody knows (the
 // stream source has not reported yet): the rule is allowed. A rule started by hand is never held back by this.
+import { makeBattleOrder } from './battleOrder.mjs'
 export const LIMITS = { rules: 60, steps: 10, delayMs: 600000, tempMs: 3600000, cooldownSec: 86400, seen: 2000, queue: 20, waitMs: 600000 }
 const BUSY = ['interrupt', 'wait', 'skip']
 const TRIGGERS = ['gift', 'chat', 'follow', 'share', 'join', 'like', 'sub', 'battle', 'manual']
@@ -31,15 +32,15 @@ const str = (v, n = 80) => String(v == null ? '' : v).slice(0, n)
 // what is going on, from the Bridge's own events: see(ev) every event, now() -> the context makeFlow asks for
 export function makeMoment({ onAir = () => null, now = () => Date.now(), afterMs = 180000, quietMs = 90000 } = {}) {
   let live = null, after = 0   // live: { id, end, seen } the battle on now; after: until when its punishments still count
-  const ended = new Set()
+  const order = makeBattleOrder(now)   // which battle that is, when messages come late, twice or out of order (battleOrder.mjs)
   return {
     see(ev) {
       if (!ev || !ev.type) return
-      const id = String(ev.battleId || '')
-      if (ev.type === 'battleStart' || ev.type === 'battleScore') { if (id && ended.has(id)) return; live = { id, end: Number(ev.end) || (live && live.id === id ? live.end : 0), seen: now() } }
-      else if (ev.type === 'battleEnd') { const other = id && live && live.id && live.id !== id   // the result of the battle before this one, late: this one goes on (BAT-1)
-        if (id) { if (ended.has(id)) return; ended.add(id); if (ended.size > 200) ended.delete(ended.values().next().value) } if (other) return; live = null; after = now() + afterMs }
-      else if (ev.type === 'streamEnd' || ev.type === 'liveReset') { live = null; after = 0 }
+      const o = order(ev), id = String(ev.battleId || '')
+      if (o === 'drop' || o === 'late') return
+      if (o === 'off' || ev.type === 'streamEnd' || ev.type === 'liveReset') { live = null; after = 0 }
+      else if (ev.type === 'battleStart' || ev.type === 'battleScore') live = { id, end: Number(ev.end) || (live && live.id === id ? live.end : 0), seen: now() }
+      else if (ev.type === 'battleEnd') { live = null; after = now() + afterMs }
     },
     // the battle itself, without the minutes for its punishments: its id ('?' when TikTok gave none), or '' when there is none
     battle() { this.now(); return live ? live.id || '?' : '' },
@@ -249,6 +250,7 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     // Our side is the entry the Bridge marked as "me"; with no mark (it could not tell which host is the creator) nothing
     // runs, since guessing would celebrate a loss. An 'unknown' result runs nothing either. (FLOW-BATTLE-1)
     if (ev && ev.type === 'battleEnd') {
+      if (ev.late) return null   // an earlier battle's result, late: for the record, nothing starts during the battle that is on (QA-09)
       const mine = (Array.isArray(ev.results) ? ev.results : []).find(r => r && r.me), res = mine && ['win', 'lose', 'draw'].includes(mine.result) ? mine.result : ''
       return res ? handle({ id: ev.battleId ? 'battle-' + ev.battleId : '', type: 'battle', user: '', result: res }) : null
     }

@@ -81,8 +81,8 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
   const inBattle = () => framing === 'battle' ? true : framing === 'solo' ? false : battle
   const save = () => { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(F + '.tmp', JSON.stringify(D)); fs.renameSync(F + '.tmp', F) } catch {} }
   const rec = () => { const k = handleOf(who()); if (!D.creators[k]) D.creators[k] = { cur: fresh(), back: [] }; return D.creators[k] }
-  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, framing, profile: inBattle() ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
-  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle, framing }) } catch {} }
+  const view = () => { const r = rec(); return { ...copy(r.cur), creator: handleOf(who()), battle, battleId: battle && on !== '?' ? on : '', framing, profile: inBattle() ? 'battle' : 'regular', canUndo: r.back.length > 0, defaults: DEFAULTS, zones: ZONES } }
+  const tell = () => { try { send({ type: 'lllayout', at: rec().cur.at, battle, battleId: battle && on !== '?' ? on : '', framing }) } catch {} }
   // one change: the one before it is kept for Undo
   function change(next) {
     const r = rec(); r.back.push(copy(r.cur)); while (r.back.length > KEEP) r.back.shift()
@@ -97,7 +97,7 @@ export function makeLayout({ HOME, who = () => '', now = () => Date.now(), send 
     // one place for LobbiFlow and for this (makeMoment in flow.mjs): hosts or scores of a battle that is over change nothing, the late
     // result of the battle before does not end this one, a battle that was already on is picked up from its scores, the end of the
     // LIVE ends it, and one whose end never came is over soon after its own clock ran out (LAY-BATTLE).
-    seen(ev) { if (!ev || !['battleStart', 'battleScore', 'battleEnd', 'streamEnd', 'liveReset'].includes(ev.type)) return; CLOCK.see(ev); check() },
+    seen(ev) { if (!ev || !['battleStart', 'battleScore', 'battleEnd', 'battleOff', 'streamEnd', 'liveReset'].includes(ev.type)) return; CLOCK.see(ev); check() },
     check,
     battle: () => battle,
     // the one button: Solo or Battle now, whatever the LIVE says, until the next battle starts or ends; 'auto' hands it back at once

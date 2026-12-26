@@ -85,6 +85,7 @@
       "live.mjs",
       "track.mjs",
       "giftTarget.mjs",
+      "battleOrder.mjs",
       "flow.mjs",
       "flowcat.mjs",
       "voice.mjs",

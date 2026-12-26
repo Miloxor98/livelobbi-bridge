@@ -5,6 +5,7 @@
 // test drive it:
 //   GET  /state           how many connections were made, which are still open, listener counts
 //   POST /emit {event, data}       one TikTok message on the open connection (or a list of them, sent in order)
+//   POST /room {id}           the next connection is to this room (a different LIVE)
 //   POST /drop            the network drops (the library's 'disconnected', as its WebSocket close handler sends it)
 //   POST /end             TikTok says the LIVE ended (streamEnd, then the library disconnects itself, as it really does)
 //   POST /burst {n, from, kind} n messages of a busy LIVE (chat, likes, gifts, joins, viewer counts in turn, or only `kind`
@@ -23,12 +24,12 @@ if (!globalThis.__llFakeTT) {
 const real = await import('tiktok-live-connector')
 export const WebcastEvent = real.WebcastEvent, ControlEvent = real.ControlEvent
 const made = []
-let mode = 'ok'
+let mode = 'ok', room = '7400000000000000001'
 export class TikTokLiveConnection extends EventEmitter {
   constructor(username, opts) { super(); this.username = username; this.opts = opts; this.open = false; this.roomId = ''; made.push(this) }
   connect() {
     if (mode !== 'ok') return Promise.reject(new Error('connect ECONNREFUSED'))
-    this.open = true; this.roomId = '7400000000000000001'
+    this.open = true; this.roomId = room
     return Promise.resolve({ roomId: this.roomId, roomInfo: { owner: { id_str: '1001' } } })
   }
   async disconnect() { if (!this.open) return; this.open = false; this.emit(ControlEvent.DISCONNECTED, { code: 1000, reason: '' }) }
@@ -55,6 +56,7 @@ if (port) http.createServer((req, res) => {
     try {
       if (req.url === '/state') return out({ made: made.length, open: made.filter(x => x.open).length, listeners: made.map(counts), mode })
       if (req.url === '/mode') { mode = j.mode; return out({ ok: true }) }
+      if (req.url === '/room') { room = String(j.id); return out({ ok: true }) }   // the next connection is to another LIVE
       if (!c && req.url !== '/mem') return out({ ok: false, error: 'no open connection' })
       if (req.url === '/emit') { for (const x of Array.isArray(j) ? j : [j]) { c.emit(ControlEvent.DECODED_DATA, x.event, x.data); c.emit(x.event, x.data) } return out({ ok: true }) }   // like the real library: every message also comes through decodedData first   // one message, or a list in order
       if (req.url === '/drop') { c.open = false; c.emit(ControlEvent.DISCONNECTED, { code: 1006, reason: '' }); return out({ ok: true }) }

@@ -12,13 +12,17 @@ export function isOpponentGift(d, meId, anchors) {
 
 // Who the hosts are, and which one is this LIVE. TikTok names the hosts once, when a battle starts, so this is kept when the
 // connection drops and comes back (it used to be forgotten, and until the next battle the opponent's gifts counted as the
-// creator's, DROP-1). It is forgotten when the LIVE ends or the Bridge changes TikTok account.
+// creator's, DROP-1). It is forgotten when the LIVE ends, when a different LIVE begins (another room, QA-08) or the Bridge
+// changes TikTok account.
 export function makeHosts() {
-  let me = '', guessed = false, account = '', gifters = new Set(), seen = {}
+  let me = '', guessed = false, account = '', room = '', gifters = new Set(), seen = {}
   const id = v => { const s = String(v ?? ''); return s === '0' ? '' : s }
   const api = {
     get me() { return me }, get seen() { return seen },
-    start(name) { name = String(name || '').toLowerCase(); if (name !== account) { api.forget(); account = name } },
+    // true when this is another account than before
+    start(name) { name = String(name || '').toLowerCase(); if (name === account) return false; const was = !!account; api.forget(); account = name; room = ''; return was },
+    // the LIVE's own number, known once connected. Another one than before: a different LIVE. True when that is so
+    room(v) { v = id(v); if (!v || v === room) return false; const was = !!room; room = v; if (was) api.forget(); return was },
     forget() { me = ''; guessed = false; gifters = new Set(); seen = {} },
     // the room says who owns it: certain. Nothing in it: what is already known stays
     owner(v) { v = id(v); if (v) { me = v; guessed = false } },

@@ -22,7 +22,7 @@
 //   d     the connector's raw gift message
 //   base  what the Bridge already read from it: { user, giftId, gift, coinsEach, image }
 //   type  'gift' (default) or 'oppGift' for a gift to the other host in a battle; taps: false sends no 'giftTap'
-export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 20000, keepDone = 20000 } = {}) {
+export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 20000, keepDone = 60000 } = {}) {
   const wait = later || ((fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h })
   const stop = clear || (h => clearTimeout(h))
   const open = new Map()          // combos still running, by key

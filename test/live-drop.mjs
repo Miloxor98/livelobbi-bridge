@@ -17,8 +17,10 @@ const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== un
   const n = out.length; g('matt', 8, true, 'm1', 'g1'); g('matt', 8, true, 'm1-again', 'g1')
   ok(out.length === n, 'DROP-3 a combo of 8 sent again after 9,000 other gifts is not counted again', out.slice(n))
   g('matt', 3, true, 'm2', 'g2'); ok(out.length === n + 1, 'and a new combo from the same viewer counts')
+  const R = []; let u = 5e6; const C2 = makeGiftCombos({ send: e => { if (e.type === 'gift') R.push(e) }, now: () => u, later: () => 0, clear: () => {} }), g2 = (id, n, msg, gid) => C2.take({ common: { msgId: msg }, repeatCount: n, repeatEnd: true, groupId: gid, giftDetails: { giftType: 1 } }, { user: { id }, giftId: 9101, gift: 'Corn', coinsEach: 1 })
+  g2('matt', 5, 'a1', 'z1'); for (let i = 0; i < 20000; i++) { u += 20; g2('q' + i, 1, 'b' + i, 'zz' + i) } g2('matt', 5, 'a1-again', 'z1'); ok(R.filter(e => e.user.id === 'matt').length === 1, 'QA-03 the same after 20,000 other combos in 400 seconds')
   const t0 = Date.now(); for (let i = 0; i < 60000; i++) { t += 5; g('w' + i, 1, true, 'y' + i, 'h' + i) }
-  ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 20000, 'and the memory has a ceiling', C.stats()) }
+  ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 60000, 'and the memory has a ceiling', C.stats()) }
 
 // ---------- the real Bridge ----------
 if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test'); T.done(); process.exit(1) }
@@ -57,6 +59,16 @@ try {
   // MID-0: TikTok's 0 means no number: two viewers typing the same thing are two messages
   await tt('/emit', [say(W.CHAT, { user: user(41), comment: '!go', common: { msgId: '0' } }), say(W.CHAT, { user: user(42), comment: '!go', common: { msgId: '0' } })]); await sleep(300)
   ok(is('chat', '41').length === 1 && is('chat', '42').length === 1 && [...is('chat', '41'), ...is('chat', '42')].every(e => !e.mid), 'MID-0 two messages with number 0 both arrive, without a number that would make them look the same')
+  // QA-09, QA-10: B is on; a late score and then the late result of A
+  const H = [{ key: '1001', value: { user: { userId: '1001', nickName: 'Milo', displayId: 'miloxor' } } }, { key: '4004', value: { user: { userId: '4004', nickName: 'Fourth', displayId: 'fourth' } } }], frame = async () => got.filter(e => e.type === 'lllayout').at(-1) || {}
+  const sc = (b, o) => say(W.LINK_MIC_ARMIES, { battleId: b, armies: { 1001: { anchorIdStr: '1001', hostscore: 5, userArmies: [] }, [o]: { anchorIdStr: String(o), hostscore: 9, userArmies: [] } }, common: common() }), win = b => say(W.LINK_MIC_BATTLE, { battleId: b, battleResult: { 1001: { userId: '1001', result: 0, score: 50 } }, common: common() })
+  await tt('/emit', [say(W.LINK_MIC_BATTLE, { ...hosts.data, battleId: 'qa', common: common() }), sc('qa', 2002), say(W.LINK_MIC_BATTLE, { battleId: 'qb', anchorsInfo: H, common: common() }), sc('qb', 4004)]); await sleep(300); const n0 = is('battleScore').length
+  await tt('/emit', [sc('qa', 2002)]); await sleep(300); ok(is('battleScore').length === n0 && (await frame()).battleId === 'qb', 'QA-10 a late score of A during B goes nowhere: B stays on', await frame())
+  await tt('/emit', [win('qa')]); await sleep(300); const le = is('battleEnd').at(-1); ok(le.battleId === 'qa' && le.late === true && (await frame()).battle === true && (await frame()).battleId === 'qb', 'QA-09 the late result of A is passed on, marked late, and B stays on', le)
+  // QA-08: the connection drops without the LIVE ending, and the next one is a different LIVE
+  await tt('/room', { id: '7400000000000000002' }); await drop(); const f = await frame()
+  ok(!f.battle && is('battleOff').length === 1, 'QA-08 a different LIVE after a drop: no battle any more, and the pages are told', { battle: f.battle, off: is('battleOff').length })
+  await tt('/emit', [{ ...gift(32, 4004), event: W.GIFT }]); await sleep(300); ok(is('gift', '32').length === 1 && !is('oppGift', '32').length, 'QA-08 a gift to a guest who was the opponent in the LIVE before is a normal gift')
   // a guest in my own room is not an opponent once the LIVE with that battle is over
   await tt('/end', {}); await until(async () => (await tt('/state')).open === 1, 30000); await live(); await sleep(300)
   await tt('/emit', [{ ...gift(31, 2002), event: W.GIFT }]); await sleep(300); ok(is('gift', '31').length === 1, 'a new LIVE starts with no opponent: the old one is forgotten', is('oppGift', '31'))
