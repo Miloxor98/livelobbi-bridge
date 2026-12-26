@@ -22,21 +22,28 @@
 //   d     the connector's raw gift message
 //   base  what the Bridge already read from it: { user, giftId, gift, coinsEach, image }
 //   type  'gift' (default) or 'oppGift' for a gift to the other host in a battle; taps: false sends no 'giftTap'
-export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 4000 } = {}) {
+export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 20000, keepDone = 20000 } = {}) {
   const wait = later || ((fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h })
   const stop = clear || (h => clearTimeout(h))
   const open = new Map()          // combos still running, by key
   const done = new Map()          // combos that ended a moment ago, by key: { n, at, quiet }
   const seen = new Set(), seenQ = []
   const S = { messages: 0, combos: 0, steps: 0, repeats: 0, late: 0, quietEnds: 0 }
-  let seq = 0
+  const NUMBERED = Math.max(keepMs, 600000)   // how long a combo with TikTok's own number is remembered after it ended
+  let seq = 0, nextTidy = 3000
   const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
   function finish(key, o, quiet) {
     open.delete(key); if (o.timer) stop(o.timer)
     const count = Math.max(1, o.n - o.from)
     if (quiet) S.quietEnds++
-    done.set(key, { n: o.n, at: now(), quiet: !!quiet, id: o.id })
-    if (done.size > 3000) for (const [k, x] of done) { if (now() - x.at > keepMs) done.delete(k); if (done.size < 2000) break }
+    done.delete(key); done.set(key, { n: o.n, at: now(), quiet: !!quiet, id: o.id, numbered: o.numbered })   // newest last
+    // Tidy up now and then: a combo without a number after keepMs, a numbered one after its ten minutes (it was thrown out after
+    // keepMs too, so on a busy LIVE a drop could count a finished combo again, DROP-3). Never more than keepDone of them.
+    if (done.size > nextTidy) {
+      const t = now(); for (const [k, x] of done) if (t - x.at > (x.numbered ? NUMBERED : keepMs)) done.delete(k)
+      for (const k of done.keys()) { if (done.size <= keepDone * .9) break; done.delete(k) }
+      nextTidy = Math.min(keepDone, Math.max(3000, done.size + 2000))
+    }
     S.combos++
     send({ type: o.type, ...o.base, count, coins: o.base.coinsEach * count, combo: o.id, ...(o.from ? { cont: { of: o.of, before: o.from } } : {}) })
   }
@@ -64,7 +71,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     let from = 0, of = ''
     const prev = done.get(key), numbered = !!gid && gid !== '0'
     // a numbered combo is remembered longer: a slow reconnection can replay it well after it ended
-    if (prev && now() - prev.at <= (numbered ? Math.max(keepMs, 600000) : keepMs)) {
+    if (prev && now() - prev.at <= (numbered ? NUMBERED : keepMs)) {
       // the combo has its own number: anything up to where it ended is a repeat of what was already counted
       if (numbered && rc <= prev.n) { S.repeats++; return }
       // the end mark for a combo already counted when it went quiet, arriving late (a new combo starts without one)
@@ -73,7 +80,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
       if (prev.quiet && rc > prev.n) { from = prev.n; of = prev.id || ''; S.late++ }
     }
     S.steps++
-    o = { type, base: { ...base, coinsEach: num(base.coinsEach) }, n: rc, from, of, id: 'c' + now().toString(36) + '.' + (++seq), timer: 0 }
+    o = { type, base: { ...base, coinsEach: num(base.coinsEach) }, n: rc, from, of, numbered, id: 'c' + now().toString(36) + '.' + (++seq), timer: 0 }
     // the end of a combo, or a gift TikTok says can never be a combo (a type other than 1, sent once): counted at once
     const single = rc === 1 && kind > 1 && g.combo !== true
     if (end || single) return finish(key, o)
@@ -82,5 +89,5 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     if (taps) send({ type: 'giftTap', ...o.base, count: o.n - o.from, combo: o.id })
     arm(key, o)
   }
-  return { take, stats: () => ({ ...S, running: open.size }), open: () => open.size }
+  return { take, stats: () => ({ ...S, running: open.size, kept: done.size }), open: () => open.size }
 }

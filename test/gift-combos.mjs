@@ -30,8 +30,8 @@ function rig({ opp = false } = {}) {
   const send = ev => out.push(ev)
   const who = u => ({ id: String(u.userId ?? u.id ?? u.uniqueId ?? ''), handle: u.displayId || u.uniqueId || '', name: u.nickname || '', ...badgesOf(u) })
   const COMBOS = makeGiftCombos ? makeGiftCombos({ send, now: () => t, later, clear }) : null
-  const fn = new Function('who', 'send', 'isOpponentGift', 'meId', 'anchorsSeen', 'giftIds', 'GIFTS', 'COMBOS', 'return d => {' + body + '}')
-  const h = fn(who, send, () => opp, '', {}, new Set(), [], COMBOS)
+  const fn = new Function('who', 'send', 'HOSTS', 'GIFTS', 'COMBOS', 'return d => {' + body + '}')
+  const h = fn(who, send, { opponent: () => opp }, [], COMBOS)
   return { h, out, gifts: type => out.filter(e => e.type === (type || 'gift')), taps: () => out.filter(e => e.type === 'giftTap') }
 }
 const matt = user({ id: 7001, nick: 'Matt', gifter: 12 }), ann = user({ id: 7002, nick: 'Ann' })

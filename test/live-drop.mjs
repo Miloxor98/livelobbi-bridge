@@ -1,0 +1,59 @@
+// What a dropped TikTok connection may not do to a LIVE (found by the ChatGPT review of 2026-12-25, reproduced here on the real Bridge
+// with the stand-in for TikTok). After a drop TikTok sends the last messages again, and says nothing about the battle that is on.
+//   DROP-1  the opponent's gifts stay the opponent's when the connection drops in the middle of a battle
+//   DROP-2  a follow, a share, a comment or a battle result sent again is not counted again
+//   DROP-3  a finished combo sent again is not counted again, however busy the LIVE was in between
+import WebSocket from 'ws'
+import { tally } from './tally.mjs'
+import { startBridge, bridgeFree, sleep, until, cleanup, B } from './browser-kit.mjs'
+import { makeGiftCombos } from '../gifts.mjs'
+const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== undefined) console.log('     ', JSON.stringify(x).slice(0, 500)) }
+
+// ---------- DROP-3: the combo memory by itself (a clock moved by hand) ----------
+{ let t = 1e6; const out = [], C = makeGiftCombos({ send: e => { if (e.type === 'gift') out.push(e) }, now: () => t, later: () => 0, clear: () => {} })
+  const g = (id, n, end, msg, gid) => C.take({ common: { msgId: msg }, repeatCount: n, repeatEnd: end, groupId: gid, giftDetails: { giftType: 1 } }, { user: { id }, giftId: 9101, gift: 'Corn', coinsEach: 1 })
+  g('matt', 8, true, 'm1', 'g1'); let k = 0
+  for (let i = 0; i < 9000; i++) { t += 30; g('v' + i, 1, true, 'x' + ++k, 'gg' + i) }   // 4 and a half minutes of a very busy LIVE
+  const n = out.length; g('matt', 8, true, 'm1', 'g1'); g('matt', 8, true, 'm1-again', 'g1')
+  ok(out.length === n, 'DROP-3 a combo of 8 sent again after 9,000 other gifts is not counted again', out.slice(n))
+  g('matt', 3, true, 'm2', 'g2'); ok(out.length === n + 1, 'and a new combo from the same viewer counts')
+  const t0 = Date.now(); for (let i = 0; i < 60000; i++) { t += 5; g('w' + i, 1, true, 'y' + i, 'h' + i) }
+  ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 20000, 'and the memory has a ceiling', C.stats()) }
+
+// ---------- the real Bridge ----------
+if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test'); T.done(); process.exit(1) }
+const br = await startBridge({ site: 'http://localhost:1', cloud: 'http://localhost:2', username: 'miloxor', fakeTikTok: 8793 })
+ok(br.up, 'a test Bridge is running')
+const FP = 8793, tt = (p, b) => fetch('http://127.0.0.1:' + FP + p, b === undefined ? {} : { method: 'POST', body: JSON.stringify(b) }).then(r => r.json())
+const got = [], ws = new WebSocket('ws://localhost:8787'); ws.on('message', m => { try { got.push(JSON.parse(m)) } catch {} }); await new Promise(r => ws.once('open', r))
+const live = () => until(async () => (await (await fetch(B + '/api/state')).json()).state === 'live', 15000)
+const is = (type, id) => got.filter(e => e.type === type && (!id || (e.user && e.user.id === id)))
+const user = (id, n) => ({ userId: String(id), uniqueId: 'u' + id, nickname: n || 'Viewer ' + id }); let mid = 5e12
+const common = m => ({ msgId: String(m || ++mid) })
+const gift = (id, to, m, n = 1) => ({ event: 'gift', data: { user: user(id), toUser: to ? { userId: String(to) } : undefined, giftId: 9101, repeatCount: n, repeatEnd: true, groupId: String(8e6 + id), giftDetails: { giftName: 'Corn', diamondCount: 1, giftType: 1 }, common: common(m) } })
+const { WebcastEvent: W } = await import('tiktok-live-connector'); const say = (e, data) => ({ event: e, data })
+const drop = async () => { await tt('/drop', {}); await until(async () => (await tt('/state')).open === 0, 3000); await until(async () => (await tt('/state')).open === 1, 15000); await live(); await sleep(300) }
+try {
+  ok(await live(), 'and is reading the pretend LIVE')
+  const hosts = say(W.LINK_MIC_BATTLE, { battleId: 'b1', anchorsInfo: [{ key: '1001', value: { user: { userId: '1001', nickName: 'Milo', displayId: 'miloxor' } } }, { key: '2002', value: { user: { userId: '2002', nickName: 'Rival', displayId: 'rival' } } }], common: common() })
+  const scores = say(W.LINK_MIC_ARMIES, { battleId: 'b1', armies: { 1001: { anchorIdStr: '1001', hostscore: 5, userArmies: [] }, 2002: { anchorIdStr: '2002', hostscore: 9, userArmies: [] } }, common: common() })
+  await tt('/emit', [hosts, scores, { ...gift(11, 2002), event: W.GIFT }, { ...gift(12, 1001), event: W.GIFT }]); await sleep(400)
+  ok(is('oppGift', '11').length === 1 && !is('gift', '11').length && is('gift', '12').length === 1, 'before a drop: a gift to the opponent is theirs, a gift to me is mine')
+  await drop()
+  await tt('/emit', [{ ...gift(13, 2002), event: W.GIFT }]); await sleep(300)
+  ok(!is('gift', '13').length && is('oppGift', '13').length === 1, 'DROP-1 straight after a drop in a battle, a gift to the opponent is still theirs', is('gift', '13'))
+  await tt('/emit', [scores, { ...gift(14, 2002), event: W.GIFT }, { ...gift(15, 1001), event: W.GIFT }]); await sleep(300)
+  ok(!is('gift', '14').length && is('gift', '15').length === 1, 'DROP-1 the scores come back before the hosts: theirs is theirs, mine is mine', is('gift', '14'))
+  // the same messages again, as TikTok does after a drop
+  const M = [say(W.FOLLOW, { user: user(21), common: common(7001) }), say(W.SHARE, { user: user(22), common: common(7002) }), say(W.CHAT, { user: user(23), comment: 'A', common: common(7003) }), { ...gift(24, 1001, 7004, 5), event: W.GIFT },
+    say(W.LINK_MIC_BATTLE, { battleId: 'b1', battleResult: { 1001: { userId: '1001', result: 0, score: 50 }, 2002: { userId: '2002', result: 1, score: 9 } }, common: common(7005) })]
+  await tt('/emit', M); await sleep(300); const count = () => [is('follow', '21'), is('share', '22'), is('chat', '23'), is('gift', '24'), is('battleEnd')].map(l => l.length).join()
+  ok(count() === '1,1,1,1,1', 'each is counted once the first time', count()); await drop(); await tt('/emit', M); await sleep(400)
+  ok(count() === '1,1,1,1,1', 'DROP-2 sent again after a drop: follow, share, comment, gift and battle result still count once', count())
+  await tt('/emit', [say(W.FOLLOW, { user: user(25), common: common() }), say(W.FOLLOW, { user: user(26) }), say(W.FOLLOW, { user: user(27) })]); await sleep(300)
+  ok(is('follow', '25').length === 1 && is('follow', '26').length === 1 && is('follow', '27').length === 1, 'new follows still count, also when TikTok gives the message no number')
+  // a guest in my own room is not an opponent once the LIVE with that battle is over
+  await tt('/end', {}); await until(async () => (await tt('/state')).open === 1, 30000); await live(); await sleep(300)
+  await tt('/emit', [{ ...gift(31, 2002), event: W.GIFT }]); await sleep(300); ok(is('gift', '31').length === 1, 'a new LIVE starts with no opponent: the old one is forgotten', is('oppGift', '31'))
+} catch (e) { ok(false, 'the run finished: ' + (e && e.stack || e)) }
+ws.close(); cleanup(); const { fail } = T.done(); process.exit(fail ? 1 : 0)
