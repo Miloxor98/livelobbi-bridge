@@ -61,6 +61,22 @@ try {
     ok(!w.includes(H) && !/at .*\.mjs:\d+/.test(w), 'and shows no folder names or code')
     const gone = new Promise(r => app.process().on('exit', () => r(true))); await app.windows()[0].click('text=Turn it off').catch(() => {}); ok(await Promise.race([gone, wait(8000)]), '"Turn it off" closes the app'); await quit(app)
     fs.rmSync(A); fs.renameSync(keep, A) }
+  // ---------- 4b. what a page inside the app's windows can do (WIN-1 to 3): a page of somebody else in a frame, and our own ----------
+  { const http = await import('http'), evil = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<title>evil</title>somebody else') }).listen(9911, '127.0.0.1')
+    app = await open(H); await until(state, 25000); const w = app.windows()[0]; await until(async () => /localhost:8787/.test(w.url()), 8000)
+    await app.evaluate(({ shell }) => { globalThis.OUT = []; shell.openExternal = async u => { globalThis.OUT.push(u) } }); const out = () => app.evaluate(() => globalThis.OUT)
+    const ask = f => f.evaluate(async () => { const r = {}; r.notif = await Notification.requestPermission().catch(() => 'error'); r.full = await document.documentElement.requestFullscreen().then(() => document.exitFullscreen().then(() => 'yes'), () => 'no'); r.wake = await navigator.wakeLock.request('screen').then(l => (l.release(), 'yes'), e => 'no ' + e.name); return r })
+    const mine = await w.evaluate(() => 1) && await ask(w); ok(mine.wake === 'yes' && mine.full === 'yes', 'WIN-2 our own page may keep the screen awake and go full screen', mine)
+    await w.evaluate(() => { const f = document.createElement('iframe'); f.id = 'evil'; f.allow = 'fullscreen; screen-wake-lock; geolocation; microphone'; f.src = 'http://127.0.0.1:9911/'; document.body.appendChild(f) })
+    const fr = await until(() => w.frames().find(f => /9911/.test(f.url())), 8000); const theirs = await ask(fr)
+    ok(theirs.wake !== 'yes' && theirs.notif !== 'granted', 'WIN-2 a page of somebody else inside a frame gets neither, although the frame allows it', theirs)
+    await fr.evaluate(() => { for (let i = 0; i < 20; i++) window.open('https://spam.example/' + i) }); await wait(800)
+    ok((await out()).length <= 3 && app.windows().length === 1, 'WIN-3 it cannot open 20 browser windows, or one inside the app', await out())
+    await wait(10200); await w.evaluate(() => { location.href = 'http://localhost:8787@127.0.0.1:9911/' }); await wait(1200)
+    ok(/^http:\/\/localhost:8787\//.test(w.url()) && /LiveLobbi/i.test(await w.title() + await words(app)), 'WIN-1 an address dressed up as the Bridge does not open in the window', w.url())
+    await app.evaluate(() => { globalThis.OUT.length = 0 }); await w.evaluate(() => { location.href = 'https://livelobbi.com/app/' }); await wait(800)
+    ok((await out()).join() === 'https://livelobbi.com/app/' && /^http:\/\/localhost:8787\//.test(w.url()), 'a link to the website opens in the normal browser', await out())
+    await quit(app); evil.close() }
   // ---------- 5. very slow to start ----------
   { ok(/Still starting/.test(decodeURIComponent(START.slow())) && START.pressed(START.GO + 'again') === 'again' && START.pressed('http://localhost:8787/again') === '', 'a slow start has its own words, and only its own buttons are caught')
     ok(!/<img/.test(decodeURIComponent(START.failed(new Error('<img src=x onerror=1> /home/milo/x'), '/home/milo'))) && START.reason(new Error('at /home/milo/x'), '/home/milo') === 'at ~/x', 'an error is shown as text, without the person\'s folder') }

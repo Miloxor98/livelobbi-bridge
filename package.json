@@ -70,6 +70,7 @@
       "cloudsync.mjs",
       "syncfiles.mjs",
       "winsafe.cjs",
+      "winguard.cjs",
       "safefile.mjs",
       "setup.mjs",
       "battletools.mjs",

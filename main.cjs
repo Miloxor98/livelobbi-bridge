@@ -7,6 +7,8 @@ const os = require('os')
 const { safeBounds } = require('./winsafe.cjs')
 const { makePrivacy } = require('./privacy.cjs')
 const START = require('./startup.cjs')
+const G = require('./winguard.cjs')
+const openOut = G.makeOpener(u => shell.openExternal(u))
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
 let win = null, tray = null, port = 0, quitting = false
@@ -43,14 +45,35 @@ function create() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
-  // links to the website open in the normal browser
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (e, url) => { const k = !port && START.pressed(url); if (k) { e.preventDefault(); return startPress(k) } if (!url.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url) } })
+  win.webContents.on('will-navigate', (e, url) => { const k = !port && START.pressed(url); if (k) { e.preventDefault(); startPress(k) } })
   win.once('ready-to-show', () => { if (!floatOn) win.show() })
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); if (process.platform === 'darwin') app.dock && app.dock.hide() } })
   win.on('show', () => { if (process.platform === 'darwin') app.dock && app.dock.show() })
   if (port) win.loadURL('http://localhost:' + port + '/')
   else win.loadURL(NOTREADY || START.starting())
+}
+
+// ---------- the same rules for every window, from the moment it exists (winguard.cjs) ----------
+// A window never leaves the Bridge's own pages (a link to somewhere else opens in the normal browser), no page opens a second
+// window inside the app, and nothing can embed a <webview>. The Float bar and the hidden windows have no links at all.
+app.on('web-contents-created', (_e, wc) => {
+  wc.setWindowOpenHandler(({ url }) => { openOut(url); return { action: 'deny' } })
+  const leave = (e, url) => { if (G.isBridge(url, port)) return; e.preventDefault(); if (port) openOut(url) }
+  wc.on('will-navigate', leave)
+  wc.on('will-redirect', (e, url, _inPlace, isMainFrame) => { if (isMainFrame) leave(e, url) })
+  wc.on('will-attach-webview', e => e.preventDefault())
+})
+// What a page may ask for, decided by the address that asks. Set before any window opens: it used to be set when the Control Center
+// was opened for the first time, and until then Electron says yes to everything any page asks.
+// The microphone and camera: on a Mac, macOS is asked once through the app itself so the answer sticks.
+function guardPermissions(ses) {
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+    if (!G.mayAsk(perm, (details && (details.securityOrigin || details.requestingUrl)) || (wc && wc.getURL()), port)) return cb(false)
+    if (perm !== 'media' || process.platform !== 'darwin') return cb(true)
+    const t = (details && details.mediaTypes) || [], cam = t.includes('video'), mic = !t.length || t.includes('audio')
+    Promise.all([cam ? camOK() : true, mic ? micOK() : true]).then(([c, m]) => cb(!!c && !!m))
+  })
+  ses.setPermissionCheckHandler((wc, perm, origin) => G.mayAsk(perm, origin || (wc && wc.getURL()), port))
 }
 
 let studio = null, LLKEYS = '', sound = null, soundUser = '', ear = null
@@ -61,19 +84,6 @@ function openControl(tab) {
   const b = winBounds()
   studio = new BrowserWindow({ ...b, minWidth: 420, minHeight: 500, title: 'LiveLobbi Control Center', backgroundColor: '#0d0820', titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', autoHideMenuBar: true, icon: path.join(__dirname, 'icons', 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
   studio.webContents.setUserAgent(studio.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
-  studio.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
-  studio.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('http://localhost:' + port)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u) } })
-  // the mic (LobbiArcade noise): on a Mac, ask macOS once through the app itself so the answer sticks
-  studio.webContents.session.setPermissionRequestHandler((wc, perm, cb, details) => {
-    if (perm === 'media' && process.platform === 'darwin' && details && details.mediaTypes && details.mediaTypes.includes('video')) {
-      return Promise.all([camOK(), details.mediaTypes.includes('audio') ? micOK() : true]).then(([c, m]) => cb(!!c && !!m))
-    }
-    if (perm === 'media' && process.platform === 'darwin' && (!details || !details.mediaTypes || details.mediaTypes.includes('audio'))) {
-      return micOK().then(ok => cb(!!ok))
-    }
-    cb(['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm))
-  })
-  studio.webContents.session.setPermissionCheckHandler((wc, perm) => ['clipboard-sanitized-write', 'clipboard-read', 'media', 'notifications'].includes(perm))
   if (b.max) studio.maximize()
   // remember where it was (which monitor, size, maximized) so it reopens in the same spot
   const keep = () => { try { if (studio.isDestroyed() || studio.isMinimized() || studio.isFullScreen()) return; fs.writeFileSync(WINF, JSON.stringify({ ...(studio.isMaximized() ? (winBounds.last || studio.getNormalBounds()) : studio.getBounds()), max: studio.isMaximized() })) } catch {} }
@@ -91,7 +101,6 @@ function openLobbiView(user) {
   lv = new BrowserWindow({ ...b, minWidth: 600, minHeight: 400, title: 'LobbiView', backgroundColor: '#0d0820', autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
   lv.webContents.setUserAgent(lv.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
-  lv.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } })
   const keep = () => { try { if (!lv.isDestroyed() && !lv.isMinimized() && !lv.isFullScreen()) fs.writeFileSync(LVF(), JSON.stringify(lv.getBounds())) } catch {} }
   let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(keep, 400) }
   lv.on('move', soon); lv.on('resize', soon); lv.on('close', keep); lv.on('closed', () => { lv = null })
@@ -121,8 +130,6 @@ function openFloat() {
     title: 'LiveLobbi', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
   fltLimits(); setFloatTop(fltTop)
   flt.webContents.setUserAgent(flt.webContents.getUserAgent() + ' LiveLobbiBridge/' + app.getVersion())
-  flt.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  flt.webContents.on('will-navigate', e => e.preventDefault())
   let kt; const soon = () => { clearTimeout(kt); kt = setTimeout(fltKeep, 350) }
   flt.on('move', soon); flt.on('moved', soon); flt.on('resize', soon)
   flt.on('closed', () => { flt = null; if (floatOn && !quitting) { floatOn = false; saveFloat(); showFull() } })
@@ -299,6 +306,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'icons', 'icon.png'))
   Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }] : [{ role: 'editMenu' }]))
   process.env.LL_VERSION = app.getVersion() + (process.env.LL_STAGING === '1' ? '-staging' : '')
+  guardPermissions(session.defaultSession)
   // privacy for streaming: hide private details in the window, and (if chosen) keep every Bridge window out of screen capture
   PRIV = makePrivacy(path.join(app.getPath('userData'), 'privacy.json'))
   BrowserWindow.getAllWindows().forEach(w => PRIV.applyTo(w)); app.on('browser-window-created', (_e, w) => PRIV.applyTo(w))
@@ -358,7 +366,7 @@ app.whenReady().then(async () => {
       if (!on) { if (ear && !ear.isDestroyed()) ear.destroy(); ear = null; return }
       if (ear && !ear.isDestroyed()) return
       const ses = session.fromPartition('persist:llvoice')
-      const mine = wc => { try { return new URL(wc.getURL()).origin === 'http://localhost:' + port } catch { return false } }
+      const mine = wc => { try { return G.isBridge(wc.getURL(), port) } catch { return false } }
       ses.setPermissionRequestHandler((wc, perm, cb, details) => {
         if (perm !== 'media' || !mine(wc) || (details && details.mediaTypes && details.mediaTypes.includes('video'))) return cb(false)
         if (process.platform !== 'darwin') return cb(true)
@@ -367,8 +375,6 @@ app.whenReady().then(async () => {
       ses.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!wc && mine(wc))
       ear = new BrowserWindow({ show: false, width: 320, height: 200, webPreferences: { session: ses, backgroundThrottling: false, contextIsolation: true, sandbox: true, nodeIntegration: false } })
       ear.webContents.setAudioMuted(true)
-      ear.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      ear.webContents.on('will-navigate', e => e.preventDefault())
       ear.loadURL('http://localhost:' + port + '/voice-ear')
       ear.on('closed', () => { ear = null })
     },
