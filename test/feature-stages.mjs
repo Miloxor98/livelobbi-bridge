@@ -18,7 +18,7 @@ const T = tally('feature-stages'), ok = T.ok
 // ---- the rule ----
 ok(JSON.stringify(TEAM_ONLY) === '["capture","census","diag"]' && TEAM_ONLY.every(f => FEATURES[f] === 'dev' && !(f in NEEDS)), 'capture, census and diag are team only for good and never sold')
 { // the Control Center's own line, run as it is in the site
-  const SITE = process.env.LL_SITE_REPO || '/home/claude/livelobbi/', fs = await import('node:fs'), html = fs.readFileSync(SITE + 'bridge-ui/control.html', 'utf8'), line = (/^const gateOf=.*$/m.exec(html) || [''])[0]
+  const SITE = (process.env.LL_SITE_REPO || '/home/claude/livelobbi').replace(/\/*$/, '/'), fs = await import('node:fs'), html = fs.readFileSync(SITE + 'bridge-ui/control.html', 'utf8'), line = (/^const gateOf=.*$/m.exec(html) || [''])[0]
   const gate = (S, g) => new Function('S', 'g', line + ';return gateOf(g)')(S, g), cat = JSON.parse(fs.readFileSync(SITE + 'assets/games.json', 'utf8')).games, songs = cat.find(g => g.id === 'songs')
   ok(gate({ features: { fx: true } }, songs) === 'fx' && gate({ features: { fx: true, songs: false } }, songs) === 'songs' && gate({}, songs) === 'fx' && gate({ features: { songs: true } }, cat.find(g => g.id === 'connect4')) === 'gamenight',
     'STAGE-2 Control Center: Song Requests follows its own switch, and with an older Bridge that has none, Overlay FX as before')
