@@ -210,7 +210,7 @@ export async function localContext(browser, opts = {}) {
 export function watch(page, { ignore = [] } = {}) {
   const st = { errors: [], console: [], failed: [], bad: [], ws: [], frames: [], sent: [] }
   const skip = s => /\/favicon\.ico/.test(s) || ignore.some(r => r.test(s))   // (the browser asks for a favicon by itself; streaming apps do not show one)
-  page.on('pageerror', e => { const m = String(e.message).slice(0, 200); if (!skip(m)) st.errors.push(m) })
+  page.on('pageerror', e => { const at = (/https?:\/\/[^/]+(\/[^\s)]+)/.exec(String(e.stack || '')) || [])[1], m = String(e.message).slice(0, 200) + (at ? ' at ' + at.slice(0, 120) : ''); if (!skip(m)) st.errors.push(m) })
   page.on('console', m => { if (m.type() !== 'error') return; const t = m.text().slice(0, 200), loc = (m.location() || {}).url || ''
     if (/Failed to load resource|ERR_BLOCKED_BY_CLIENT/.test(t) && (!/localhost|127\.0\.0\.1/.test(loc) || skip(loc))) return   // outside addresses refused on purpose, counted in ctx.blocked
     if (/Failed to load resource/.test(t) && st.bad.some(b => b.includes(loc)) ) return   // counted below in st.bad
