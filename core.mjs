@@ -458,7 +458,7 @@ const COMBOS = makeGiftCombos({ send: ev => send(ev) })
 // also kept across reconnections: who the battle's hosts are, and which messages were already taken (giftTarget.mjs, DROP-1, DROP-2)
 const HOSTS = makeHosts(), once = makeOnce(), ORDER = makeBattleOrder()   // ORDER: which battle is on (battleOrder.mjs)
 // another LIVE than before (or another account): the battle and the opponents of the old one are over (QA-08)
-const otherLive = () => { ORDER({ type: 'battleOff' }); OPP.stop(); send({ type: 'battleOff' }) }
+const otherLive = () => { COMBOS.flush(); ORDER({ type: 'battleOff' }); OPP.stop(); send({ type: 'battleOff' }) }
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
 let testOn = false, ONAIR = null   // ONAIR: the game and layers on stream in the one source, as it last reported
 const CENSUS = {}, STARTED = Date.now()
@@ -882,11 +882,11 @@ function startLive() {
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}
     for (const a of d.anchorsInfo ?? []) { const u = a?.value?.user; if (u) anchors[String(u.userId ?? a.key)] = { name: u.nickName || u.displayId || 'Host', handle: u.displayId || '' } }
-    HOSTS.named(anchors)
     const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? HOSTS.seen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
     if (!results.length && !Object.keys(anchors).length) return
     const o = ORDER({ type: results.length ? 'battleEnd' : 'battleStart', battleId: id }); if (o === 'drop') return
+    if (o === 'go') HOSTS.named(anchors)   // not from a message about a battle that is over: its hosts are not opponents any more (QA-16)
     // the result of an earlier battle, late: marked, and the battle that is on keeps its opponent's chat (QA-09)
     if (results.length) { send({ type: 'battleEnd', battleId: id, results: fixResults(results), ...(o === 'late' ? { late: true } : {}) }); if (o !== 'late') OPP.ended() }
     else {   // the hosts of a battle that is over, sent late or again: no new battle (BAT-1)
@@ -898,7 +898,8 @@ function startLive() {
   // live battle points: each host's score and their top supporters
   on(WebcastEvent.LINK_MIC_ARMIES, d => {
     const raw = Object.entries(d.armies ?? {}), bid = String(d.battleId ?? d.battleSettings?.battleId ?? '')
-    if (raw.length && ORDER({ type: 'battleScore', battleId: bid }) === 'drop') return   // a late score of a battle that is over or was replaced (QA-10)
+    if (raw.length && ORDER({ type: 'battleScore', battleId: bid }) === 'drop') return
+    const back = ORDER.back   // a late score of a battle that is over or was replaced (QA-10)
     HOSTS.scores(raw.map(([k, v]) => ({ id: String(v?.anchorIdStr || k), top: (v?.userArmies ?? []).map(u => String(u.userIdStr || u.userId || '')) })))
     const hosts = raw.map(([k, v]) => {
       const id = String(v?.anchorIdStr || k), a = tagMe(id, HOSTS.seen[id] ?? {})
@@ -906,7 +907,7 @@ function startLive() {
       return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, score: Number(v?.hostscore ?? 0), top }
     })
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
-    if (hosts.length) send({ type: 'battleScore', battleId: bid, hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
+    if (hosts.length) send({ type: 'battleScore', battleId: bid, ...(back ? { back: true } : {}), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
   on(WebcastEvent.STREAM_END, () => { HOSTS.forget(); ORDER({ type: 'streamEnd' }); MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
   // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped

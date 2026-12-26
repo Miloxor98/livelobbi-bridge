@@ -4,13 +4,13 @@
 //   const see = makeBattleOrder(); see(m) -> 'go' (as usual) | 'late' (a result for the record only) | 'drop' (ignore) | 'off' (no battle any more)
 export function makeBattleOrder(now) {
   now = now || Date.now
-  let cur = '', at = 0, scored = false, again = 0
+  let cur = '', at = 0, scored = false, again = 0, was0 = ''
   const past = new Set(), done = new Set(), put = (s, id) => { s.add(id); if (s.size > 300) s.delete(s.values().next().value) }
   const begin = (id, score) => { cur = id; at = now(); scored = score; again = 0 }
   const see = m => {
     const t = m && m.type
-    if (t === 'battleOff') { if (cur) put(past, cur); cur = ''; return 'off' }       // the Bridge: a different LIVE began
-    if (t === 'streamEnd' || t === 'liveReset') { cur = ''; return 'go' }
+    if (t === 'battleOff') { for (const q of [cur, was0]) if (q) put(past, q); cur = was0 = ''; return 'off' }       // the Bridge: a different LIVE began
+    if (t === 'streamEnd' || t === 'liveReset') { was0 = cur || was0; cur = ''; return 'go' }   // was0: over for good once another LIVE begins
     if (t !== 'battleStart' && t !== 'battleScore' && t !== 'battleEnd') return 'go'
     const id = String(m.battleId || '')
     if (m.test || /^test/i.test(id)) return 'go'                                     // practice never touches the real battle's place in line
@@ -18,16 +18,19 @@ export function makeBattleOrder(now) {
       if (!id) { if (cur) { put(done, cur); put(past, cur); cur = '' } return m.late ? 'late' : 'go' }
       if (done.has(id)) return 'drop'
       const was = past.has(id); put(done, id); put(past, id)
-      if (id === cur) { cur = ''; return 'go' }
+      if (id === cur) { cur = ''; return m.late ? 'late' : 'go' }   // the Bridge says late: this page missed what came after (QA-15)
       return cur || was || m.late ? 'late' : 'go'
     }
     if (!id) return 'go'
     if (done.has(id)) return 'drop'
     if (id === cur) { if (t === 'battleScore') scored = true; return 'go' }
+    see.back = false
     if (past.has(id)) {
+      // the Bridge already decided that this one is on again: no counting of its own (QA-14)
+      if (m.back && t === 'battleScore') { past.delete(id); if (cur) put(past, cur); begin(id, true); see.back = true; return 'go' }
       // a battle that was announced but never scored did not happen: the one before it, still scoring 15 seconds later, is on
       if (t !== 'battleScore' || !cur || scored || now() - at < 15000 || ++again < 3) return 'drop'
-      past.delete(id); put(past, cur); begin(id, true); return 'go'
+      past.delete(id); put(past, cur); begin(id, true); see.back = true; return 'go'
     }
     if (cur) put(past, cur)
     begin(id, t === 'battleScore'); return 'go'

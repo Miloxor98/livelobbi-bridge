@@ -18,6 +18,16 @@ for (const [l, want, name] of CASES) { const got = walk(l); ok(got === want, nam
 ok(walk('s A,p A,s B,p A,p A,p A,p A', 8000).endsWith('go:A go:A') || walk('s A,p A,s B,p A,p A,p A,p A', 8000).endsWith('go:A'), 'a battle that was announced and never scored does not freeze the one that is still scoring', walk('s A,p A,s B,p A,p A,p A,p A', 8000))
 ok(!/A$/.test(walk('s A,p A,s B,p A,p A,p A,p A', 100)), 'and a burst of late scores right after B began does not count as that')
 { const see = makeBattleOrder(now); see(e('s A')); ok(see({ type: 'battleStart', battleId: 'test1' }) === 'go' && see.cur() === 'A' && see({ type: 'battleEnd', battleId: 'test1' }) === 'go' && see.cur() === 'A', 'a practice battle never takes the place of the real one') }
+ok(walk('s A,p A,x,o,p A') === 'go:A go:A go: off: drop:', 'QA-16 the LIVE ended, another began: a late score of the old battle does not come back', walk('s A,p A,x,o,p A'))
+{ const see = makeBattleOrder(now); see(e('s A')); see(e('p A')); ok(see({ ...e('r A'), late: true }) === 'late' && see.cur() === '', 'QA-15 a result the Bridge marks late is late, also when this page thinks that battle is on') }
+// the Bridge decides, everyone after it follows: pages and LobbiFlow only hear what the Bridge let through (QA-14)
+{ let bad = null, r = 777; const rnd = n => (r = (r * 1103515245 + 12345) & 0x7fffffff) % n, say = (m, o, see) => ({ ...m, ...(o === 'late' ? { late: true } : {}), ...(m.type === 'battleScore' && see.back ? { back: true } : {}) })
+  for (let i = 0; i < 4000 && !bad; i++) { const br = makeBattleOrder(now), page = box.LLBattleOrder(now), M = makeMoment({ now, quietMs: 1e12 }), log = []
+    for (let k = 0; k < 26; k++) { t += rnd(9000); const m = e(['s', 'p', 'p', 'p', 'p', 'r'][rnd(6)] + ' ' + ['A', 'B', 'C'][rnd(3)]), o = br(m); log.push(m.type.slice(6) + m.battleId + ':' + o); if (o === 'drop') continue; const x = say(m, o, br); page(x); M.see(x); if (page.cur() !== br.cur() || M.battle() !== br.cur()) { bad = log; break } } }
+  ok(!bad, 'QA-14 a page and LobbiFlow behind the Bridge are always in the same battle as the Bridge (4,000 random battles)', bad) }
+// streaks in the order the battles were fought (QA-17)
+{ const R = { streak: 0 }, N = box.LLBattleRun; N.begin(R, 'A'); N.begin(R, 'B'); N.end(R, 'B', 'lose'); N.end(R, 'A', 'win'); N.begin(R, 'C'); const top = N.end(R, 'C', 'win'); ok(R.streak === 1 && top === 1, 'QA-17 won A (told late), lost B, won C: a streak of 1', R)
+  const Q = { streak: 4 }; for (let i = 0; i < 40; i++) { N.begin(Q, 'q' + i); N.end(Q, 'q' + i, i % 9 === 8 ? 'draw' : 'win') } ok(Q.streak === 40 && Q.h.length === 30, 'a long run goes on past the thirty battles it remembers', Q.streak) }
 // the two copies, 4,000 random runs
 { let bad = null, r = 12345; const rnd = n => (r = (r * 1103515245 + 12345) & 0x7fffffff) % n
   for (let i = 0; i < 4000 && !bad; i++) { const a = makeBattleOrder(now), b = box.LLBattleOrder(now), log = []; for (let k = 0; k < 24; k++) { t += rnd(9000); const m = e(['s', 'p', 'p', 'p', 'r', 'o', 'x'][rnd(20) > 17 ? 5 + rnd(2) : rnd(5)] + ' ' + ['A', 'B', 'C', 'test1', ''][rnd(5)]); if (rnd(15) === 0) { a.is(m.battleId); b.is(m.battleId) } const x = a(m), y = b(m); log.push(m.type + m.battleId + x); if (x !== y || a.cur() !== b.cur()) { bad = log; break } } }

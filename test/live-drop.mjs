@@ -19,8 +19,10 @@ const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== un
   g('matt', 3, true, 'm2', 'g2'); ok(out.length === n + 1, 'and a new combo from the same viewer counts')
   const R = []; let u = 5e6; const C2 = makeGiftCombos({ send: e => { if (e.type === 'gift') R.push(e) }, now: () => u, later: () => 0, clear: () => {} }), g2 = (id, n, msg, gid) => C2.take({ common: { msgId: msg }, repeatCount: n, repeatEnd: true, groupId: gid, giftDetails: { giftType: 1 } }, { user: { id }, giftId: 9101, gift: 'Corn', coinsEach: 1 })
   g2('matt', 5, 'a1', 'z1'); for (let i = 0; i < 20000; i++) { u += 20; g2('q' + i, 1, 'b' + i, 'zz' + i) } g2('matt', 5, 'a1-again', 'z1'); ok(R.filter(e => e.user.id === 'matt').length === 1, 'QA-03 the same after 20,000 other combos in 400 seconds')
+  { const Q = []; let v = 9e6; const C3 = makeGiftCombos({ send: e => { if (e.type === 'gift') Q.push(e) }, now: () => v, later: () => 0, clear: () => {} }), g3 = (id, msg, gid) => C3.take({ common: { msgId: msg }, repeatCount: 5, repeatEnd: true, groupId: gid, giftDetails: { giftType: 1 } }, { user: { id }, giftId: 9101, gift: 'Corn', coinsEach: 1 }); g3('matt', 'a', 'z'); for (let i = 0; i < 60000; i++) { v += 5; g3('q' + i, 'b' + i, 'zz' + i) } g3('matt', 'again', 'z'); ok(Q.filter(e => e.user.id === 'matt').length === 1, 'QA-19 and after 60,000, as documented') }
+  { const Q = [], C4 = makeGiftCombos({ send: e => { if (e.type === 'gift') Q.push(e) }, later: () => 0, clear: () => {} }); C4.take({ common: { msgId: 'f1' }, repeatCount: 8, repeatEnd: false, groupId: 'g9', giftDetails: { giftType: 1 } }, { user: { id: 'x' }, giftId: 1, gift: 'Corn', coinsEach: 1 }); C4.flush(); ok(Q.length === 1 && Q[0].count === 8 && Q[0].late === true && C4.open() === 0, 'QA-16 a combo still open when another LIVE begins is counted at once, marked late', Q) }
   const t0 = Date.now(); for (let i = 0; i < 60000; i++) { t += 5; g('w' + i, 1, true, 'y' + i, 'h' + i) }
-  ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 60000, 'and the memory has a ceiling', C.stats()) }
+  ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 67000, 'and the memory has a ceiling', C.stats()) }
 
 // ---------- the LIVE recap by itself ----------
 { const fs = await import('fs'), os = await import('os'), path = await import('path'), { makeLive } = await import('../live.mjs'), HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'lllive-'))
@@ -33,6 +35,10 @@ const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== un
   await sleep(1000); let order = 0, wiped = 0; const L2 = makeLive({ HOME, send: e => sent.push(e), isTest: () => false, songs: () => ({ newLive: () => order++, fresh: () => wiped++ }) }); ok(L2.room('r1') === false && tot(L2) === 29, 'LIVE-1 the Bridge closed and opened during one LIVE: the recap goes on')
   ok(L2.room('r2') === true && tot(L2) === 0 && sent.some(e => e.type === 'liveReset'), 'LIVE-1 another LIVE starts its own recap at once'); L2.onEvent({ type: 'gift', user: { id: 'b', name: 'B' }, gift: 'Rose', coins: 7, count: 1 }); ok(tot(L2) === 7, 'LIVE-1 and counts from nothing')
   ok(order === 1 && wiped === 0, 'LIVE-1 the song order starts over, credits viewers earned stay')
+  // QA-17, QA-20: the order they were fought, and the whole record for a LobbiView that opens late
+  { const be = (id, res, late) => L2.onEvent({ type: 'battleEnd', battleId: id, late, results: [{ me: true, userId: '1', result: res, score: 1 }, { userId: '2', result: 'x', score: 0 }] }), bs = id => L2.onEvent({ type: 'battleStart', battleId: id })
+    bs('A'); bs('B'); be('B', 'lose'); be('A', 'win', true); bs('C'); be('C', 'win'); const b = L2.info().recap ? L2.info().recap.battles : L2.info().battles; ok(L2.totals().bt.streak === 1 && L2.totals().bt.w === 2 && L2.totals().bt.l === 1, 'QA-17 the recap: won A (told late), lost B, won C is a streak of 1', L2.totals().bt); void b
+    for (let i = 0; i < 230; i++) { bs('w' + i); be('w' + i, 'win') } ok(L2.totals().bt.w === 232 && L2.totals().bt.streak === 231, 'QA-20 the totals carry every battle, not the last 200', L2.totals().bt) }
   await sleep(1000); const H = JSON.parse(fs.readFileSync(path.join(HOME, 'live_history.json'), 'utf8')); ok(H.length === 1 && H[0].total === 29, 'LIVE-1 the LIVE before is kept in the history', H.map(h => h.total))
   fs.rmSync(HOME, { recursive: true, force: true }) }
 
@@ -82,6 +88,7 @@ try {
   // QA-08: the connection drops without the LIVE ending, and the next one is a different LIVE
   await tt('/room', { id: '7400000000000000002' }); await drop(); const f = await frame()
   ok(!f.battle && is('battleOff').length === 1, 'QA-08 a different LIVE after a drop: no battle any more, and the pages are told', { battle: f.battle, off: is('battleOff').length })
+  await tt('/emit', [say(W.LINK_MIC_BATTLE, { battleId: 'qb', anchorsInfo: H, common: common() }), sc('qb', 4004)]); await sleep(300); ok(!(await frame()).battle, 'QA-16 the hosts and scores of the old LIVE\'s battle, late: still no battle')
   await tt('/emit', [{ ...gift(32, 4004), event: W.GIFT }]); await sleep(300); { const R = (await (await fetch(B + '/api/live')).json()).recap; ok(R.total === 1, 'LIVE-1 on the real Bridge: the new LIVE has its own recap', R.total) }
   ok(is('gift', '32').length === 1 && !is('oppGift', '32').length, 'QA-08 a gift to a guest who was the opponent in the LIVE before is a normal gift')
   // a guest in my own room is not an opponent once the LIVE with that battle is over

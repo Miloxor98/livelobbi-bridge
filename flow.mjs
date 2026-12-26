@@ -249,8 +249,9 @@ export function makeFlow({ actions, now = () => Date.now(), later = setTimeout, 
     // a battle ended (the Bridge's own battleEnd, sent once per battle): the creator's side's result starts 'battle' rules.
     // Our side is the entry the Bridge marked as "me"; with no mark (it could not tell which host is the creator) nothing
     // runs, since guessing would celebrate a loss. An 'unknown' result runs nothing either. (FLOW-BATTLE-1)
+    if (ev && ev.late) return null
     if (ev && ev.type === 'battleEnd') {
-      if (ev.late) return null   // an earlier battle's result, late: for the record, nothing starts during the battle that is on (QA-09)
+      // late: an earlier battle's result, late: for the record, nothing starts during the battle that is on (QA-09)
       const mine = (Array.isArray(ev.results) ? ev.results : []).find(r => r && r.me), res = mine && ['win', 'lose', 'draw'].includes(mine.result) ? mine.result : ''
       return res ? handle({ id: ev.battleId ? 'battle-' + ev.battleId : '', type: 'battle', user: '', result: res }) : null
     }

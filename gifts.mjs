@@ -22,7 +22,7 @@
 //   d     the connector's raw gift message
 //   base  what the Bridge already read from it: { user, giftId, gift, coinsEach, image }
 //   type  'gift' (default) or 'oppGift' for a gift to the other host in a battle; taps: false sends no 'giftTap'
-export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 20000, keepDone = 60000 } = {}) {
+export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () => Date.now(), later, clear, keepSeen = 20000, keepDone = 67000 } = {}) {
   const wait = later || ((fn, ms) => { const h = setTimeout(fn, ms); h.unref?.(); return h })
   const stop = clear || (h => clearTimeout(h))
   const open = new Map()          // combos still running, by key
@@ -32,7 +32,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
   const NUMBERED = Math.max(keepMs, 600000)   // how long a combo with TikTok's own number is remembered after it ended
   let seq = 0, nextTidy = 3000
   const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
-  function finish(key, o, quiet) {
+  function finish(key, o, quiet, late) {
     open.delete(key); if (o.timer) stop(o.timer)
     const count = Math.max(1, o.n - o.from)
     if (quiet) S.quietEnds++
@@ -45,7 +45,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
       nextTidy = Math.min(keepDone, Math.max(3000, done.size + 2000))
     }
     S.combos++
-    send({ type: o.type, ...o.base, count, coins: o.base.coinsEach * count, combo: o.id, ...(o.from ? { cont: { of: o.of, before: o.from } } : {}) })
+    send({ type: o.type, ...o.base, count, coins: o.base.coinsEach * count, combo: o.id, ...(late ? { late: true } : {}), ...(o.from ? { cont: { of: o.of, before: o.from } } : {}) })
   }
   function arm(key, o) { if (o.timer) stop(o.timer); o.timer = wait(() => { if (open.get(key) === o) finish(key, o, true) }, quietMs) }
   function take(d, base, { type = 'gift', taps = true } = {}) {
@@ -89,5 +89,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     if (taps) send({ type: 'giftTap', ...o.base, count: o.n - o.from, combo: o.id })
     arm(key, o)
   }
-  return { take, stats: () => ({ ...S, running: open.size, kept: done.size }), open: () => open.size }
+  // another LIVE begins: what is still open belonged to the one before. Counted there, now; marked late, so nothing starts for it (QA-16)
+  const flush = () => { for (const [k, o] of [...open]) finish(k, o, true, true) }
+  return { take, flush, stats: () => ({ ...S, running: open.size, kept: done.size }), open: () => open.size }
 }

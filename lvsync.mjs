@@ -10,7 +10,7 @@
 //   - Nothing is invented: a replay is the events as they were sent, with their original time.
 //   - A beat every few seconds tells pages the Bridge is alive and which event number it is at, so a page notices a quiet
 //     connection that died, or a gap, without waiting for the next viewer.
-export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'streamEnd'])
+export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'battleOff', 'streamEnd'])
 // Answers to "what did I miss?" for pages that listen through the cloud. Every listener hears each answer, so there is one at a
 // time, spread out so the relay is not flooded. A page that asks while one is on its way would only hear the end of it: it gets
 // a whole one of its own as soon as that is finished (QA-N5).
