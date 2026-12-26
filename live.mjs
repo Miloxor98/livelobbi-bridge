@@ -25,7 +25,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   if (!SETS.token) { SETS.token = crypto.randomBytes(9).toString('base64url'); saveSets() }
   SETS.keys = Object.assign({}, KEYS_DEF, SETS.keys || {})
   let saveT = 0
-  function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { writeAtomic(F, JSON.stringify(S)) } catch {} }, 800) }
+  // at most 0.8 s behind: the timer is not started over by the next event, or a busy LIVE would never be saved (SAVE-1)
+  function save() { if (!saveT) saveT = setTimeout(() => { saveT = 0; try { writeAtomic(F, JSON.stringify(S)) } catch {} }, 800) }
   function saveSets() { try { writeAtomic(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
@@ -54,7 +55,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     // pretend activity never reaches the recap: a winner from Bridge Test mode or from pretend viewers, and moderation rows
     // that came from a page's test buttons (real ones only ever come from TikTok itself, never relayed by a page)
     if (ev.type === 'llwin') return (ev.test || isTest()) ? undefined : win(ev)
-    if (ev.test || (isTest() && ev.type !== 'battleEnd')) return
+    // (everything Practice makes is marked test: a real gift that arrives while Practice is on still counts, PRAC-1)
+    if (ev.test) return
     if (ev.type === 'mod' && ev.sim) return
     // moderation activity (private to the creator): who a deleted message belonged to is looked up from the message id,
     // never guessed; `by` stays null when TikTok did not say who acted

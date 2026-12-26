@@ -35,7 +35,9 @@ export class TikTokLiveConnection extends EventEmitter {
   async disconnect() { if (!this.open) return; this.open = false; this.emit(ControlEvent.DISCONNECTED, { code: 1000, reason: '' }) }
   async fetchAvailableGifts() { return [] }
 }
-const cur = () => { const c = made[made.length - 1]; return c && c.open ? c : null }
+// the creator's own connection: the newest one for the account that connected first (the others are opponents' rooms, for LobbiView)
+const own = () => made.filter(x => x.username === made[0].username)
+const cur = () => { const c = made.length ? own().at(-1) : null; return c && c.open ? c : null }
 const counts = c => c.eventNames().reduce((n, e) => n + c.listenerCount(e), 0)
 function burst(c, n, from, kind) {
   for (let i = 0; i < n; i++) {
@@ -54,7 +56,7 @@ if (port) http.createServer((req, res) => {
   let b = ''; req.on('data', d => b += d); req.on('end', async () => {
     const j = b ? JSON.parse(b) : {}, c = cur(), out = o => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
     try {
-      if (req.url === '/state') return out({ made: made.length, open: made.filter(x => x.open).length, listeners: made.map(counts), mode })
+      if (req.url === '/state') { const o = made.length ? own() : []; return out({ made: o.length, open: o.filter(x => x.open).length, listeners: o.map(counts), others: made.length - o.length, othersOpen: made.filter(x => !o.includes(x) && x.open).length, mode }) }
       if (req.url === '/mode') { mode = j.mode; return out({ ok: true }) }
       if (req.url === '/room') { room = String(j.id); return out({ ok: true }) }   // the next connection is to another LIVE
       if (!c && req.url !== '/mem') return out({ ok: false, error: 'no open connection' })

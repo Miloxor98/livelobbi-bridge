@@ -22,6 +22,14 @@ const T = tally('live-drop'), ok = (c, m, x) => { T.ok(c, m); if (!c && x !== un
   const t0 = Date.now(); for (let i = 0; i < 60000; i++) { t += 5; g('w' + i, 1, true, 'y' + i, 'h' + i) }
   ok(Date.now() - t0 < 4000, 'DROP-3 remembering costs nothing you can notice (60,000 gifts in ' + (Date.now() - t0) + ' ms)'); ok(C.stats().kept <= 60000, 'and the memory has a ceiling', C.stats()) }
 
+// ---------- the LIVE recap by itself ----------
+{ const fs = await import('fs'), os = await import('os'), path = await import('path'), { makeLive } = await import('../live.mjs'), HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'lllive-'))
+  let practice = false; const L = makeLive({ HOME, send: () => {}, isTest: () => practice, songs: () => null }), gift = (c, x) => L.onEvent({ type: 'gift', user: { id: 'a', name: 'A' }, gift: 'Rose', coins: c, count: 1, ...x })
+  for (let i = 0; i < 24; i++) { gift(1); await sleep(100) }   // a gift every tenth of a second: never 0.8 s of quiet
+  let saved = 0; try { saved = JSON.parse(fs.readFileSync(path.join(HOME, 'live.json'), 'utf8')).total } catch {} ok(saved >= 12, 'SAVE-1 a busy LIVE is saved while it goes on (' + saved + ' of 24 coins on disk)')
+  practice = true; gift(5); gift(100, { test: true }); ok(L.info().total === 29 || L.info().recap?.total === 29 || (L.recap && L.recap().total === 29), 'PRAC-1 with Practice on, a real gift counts and a pretend one does not', L.info())
+  await sleep(1000); fs.rmSync(HOME, { recursive: true, force: true }) }
+
 // ---------- the real Bridge ----------
 if (!(await bridgeFree())) { ok(false, 'port 8787 is free for this test'); T.done(); process.exit(1) }
 const br = await startBridge({ site: 'http://localhost:1', cloud: 'http://localhost:2', username: 'miloxor', fakeTikTok: 8793 })
