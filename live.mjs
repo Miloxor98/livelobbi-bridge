@@ -34,7 +34,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   // the whole LIVE in numbers, for a LobbiView that opens late (lvsync.mjs)
-  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, users: topList(n) } : null
+  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 || S.battles.length ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, battles: S.battles.slice(-200).map(b => [b.id, b.res]), users: topList(n) } : null
   let topT = 0, topKey = ''
   function top(now) {
     const go = () => { topT = 0; const list = topList(10), k = JSON.stringify(list.map(p => p.id + p.coins)); if (!now && k === topKey) return; topKey = k; send({ type: 'liveTop', sid: S.sid, top: list, total: S.total, since: S.since }) }
