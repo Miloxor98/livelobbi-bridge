@@ -40,7 +40,8 @@ export function openPage({ url, broker, clock, rpc, bridge, config = {}, net, st
   ctx.window = ctx; ctx.globalThis = ctx
   ctx.supabase = { createClient: () => broker.client() }
   vm.createContext(ctx)
-  vm.runInContext(SRC[0], ctx); Object.assign(ctx.LL_CONFIG, config); vm.runInContext(SRC[1], ctx)
+  vm.runInContext(SRC[0], ctx); Object.assign(ctx.LL_CONFIG, { legacyRelay: true, legacyAccess: true }, config)   // the state before the lockdown unless a test says otherwise, whatever the site ships
+  vm.runInContext(SRC[1], ctx)
   const got = [], state = { open: false, closes: 0 }
   const connect = () => { const ws = ctx.LLSocket(ctx.LL_RELAY); ws.onopen = () => { state.open = true }; ws.onclose = () => { state.open = false; state.closes++ }; ws.onmessage = e => got.push(JSON.parse(e.data)); return ws }
   return { ctx, relay: ctx.LL_RELAY, connect, got, state, sockets, fetched, core: ctx.LL_RELAYCORE, access: () => ctx.LL_ACCESS() }

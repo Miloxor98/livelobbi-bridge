@@ -47,7 +47,7 @@ export function startSite({ port, cloud, lockdown = true, root = SITE }) {
       let text = body.toString()
       if (p === '/assets/config.js') {
         text = text.replace(/supabaseUrl: '[^']*'/, `supabaseUrl: '${cloud}'`).replace(/supabaseKey: '[^']*'/, `supabaseKey: '${ANON_KEY}'`).replace(/(stripe[A-Za-z]*): '[^']*'/g, "$1: ''")
-        if (lockdown) text = text.replace('legacyRelay: true', 'legacyRelay: false').replace('legacyAccess: true', 'legacyAccess: false')
+        text = text.replace(/legacyRelay: (true|false)/, 'legacyRelay: ' + !lockdown).replace(/legacyAccess: (true|false)/, 'legacyAccess: ' + !lockdown)
       }
       if (text.includes(PROD)) { res.writeHead(500); return res.end('still names production: not served') }
       body = Buffer.from(text)
