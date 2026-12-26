@@ -44,8 +44,8 @@ async function move(from, to, HOME, label, drops = /^$/) {
   const b = open(to, HOME), now = rules(b)
   ok(b.loaded.loaded === 6 && b.loaded.skipped === 0 && !kept(was.rules, now).filter(k => !drops.test(k)).length, label + ': every automation is there with its gift, limits, delays and "put back"', { loaded: b.loaded, diff: kept(was.rules, now) })
   // .zones is the list of names, .defaults the areas the Bridge suggests to someone who has marked none (they changed with the layout
-  // system: head in the middle), .framing the Solo or Battle button, which is never saved. None of them is the creator's own.
-  const L = kept(was.lay, copy(b.layout.get())).filter(k => k !== '.at' && k !== '.framing' && !/^\.(zones|defaults)\./.test(k))
+  // system: head in the middle), .framing the Solo or Battle button and .battleId the battle that is on, which are never saved. None of them is the creator's own.
+  const L = kept(was.lay, copy(b.layout.get())).filter(k => k !== '.at' && k !== '.framing' && k !== '.battleId' && !/^\.(zones|defaults)\./.test(k))
  ; ok(!L.length, label + ': the screen areas and the layout mode', L)
   ok(!kept(was.test, copy(b.tm.config())).length, label + ': the Test mode settings', kept(was.test, copy(b.tm.config())))
   ok(!kept(was.cmds, copy(b.voice.state().commands)).length && was.cmds.some(c => c.name === 'Doubles'), label + ': the voice commands')
