@@ -9,7 +9,8 @@ export function makeBattleOrder(now) {
   const begin = (id, score) => { cur = id; at = now(); scored = score; again = 0 }
   const see = m => {
     const t = m && m.type
-    if (t === 'battleOff') { for (const q of [cur, was0]) if (q) put(past, q); cur = was0 = ''; return 'off' }       // the Bridge: a different LIVE began
+    if (t === 'battleOff') { for (const q of [...past, cur, was0]) if (q) { put(done, q); put(past, q) } cur = was0 = ''; return 'off' }   // nothing of the LIVE before counts any more (QA-22)
+            // the Bridge: a different LIVE began
     if (t === 'streamEnd' || t === 'liveReset') { was0 = cur || was0; cur = ''; return 'go' }   // was0: over for good once another LIVE begins
     if (t !== 'battleStart' && t !== 'battleScore' && t !== 'battleEnd') return 'go'
     const id = String(m.battleId || '')

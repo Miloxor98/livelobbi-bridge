@@ -618,7 +618,7 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 // Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
 // already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
-const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
+const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : ''), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
 setInterval(() => {
@@ -645,7 +645,7 @@ wss.on('connection', (ws, req) => {
     try {
       const m = JSON.parse(raw)
       // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
-      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null)) { try { ws.send(j) } catch {} } return }
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : '')) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
@@ -907,6 +907,7 @@ function startLive() {
       return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, score: Number(v?.hostscore ?? 0), top }
     })
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
+    if (back && hosts.length) OPP.battle(hosts)   // the battle that is on again: its opponent's chat, not the other one's (QA-27)
     if (hosts.length) send({ type: 'battleScore', battleId: bid, ...(back ? { back: true } : {}), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
   on(WebcastEvent.STREAM_END, () => { HOSTS.forget(); ORDER({ type: 'streamEnd' }); MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })

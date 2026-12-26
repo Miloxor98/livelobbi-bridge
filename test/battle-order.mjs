@@ -20,6 +20,8 @@ ok(!/A$/.test(walk('s A,p A,s B,p A,p A,p A,p A', 100)), 'and a burst of late sc
 { const see = makeBattleOrder(now); see(e('s A')); ok(see({ type: 'battleStart', battleId: 'test1' }) === 'go' && see.cur() === 'A' && see({ type: 'battleEnd', battleId: 'test1' }) === 'go' && see.cur() === 'A', 'a practice battle never takes the place of the real one') }
 ok(walk('s A,p A,x,o,p A') === 'go:A go:A go: off: drop:', 'QA-16 the LIVE ended, another began: a late score of the old battle does not come back', walk('s A,p A,x,o,p A'))
 { const see = makeBattleOrder(now); see(e('s A')); see(e('p A')); ok(see({ ...e('r A'), late: true }) === 'late' && see.cur() === '', 'QA-15 a result the Bridge marks late is late, also when this page thinks that battle is on') }
+{ const w = walk('s A,p A,o,s B,r A', 8000); ok(w.endsWith('go:B drop:B'), 'QA-22 a result from the LIVE before is not this LIVE\'s', w); const v = walk('s A,p A,o,s B,p A,p A,p A,p A', 8000); ok(v.endsWith('drop:B drop:B drop:B drop:B'), 'QA-22 and its scores never bring it back', v)
+  const u = walk('s A,p A,s B,p B,o,r A', 8000); ok(u.endsWith('drop:'), 'QA-22 also a battle that was already replaced in the LIVE before', u) }
 // the Bridge decides, everyone after it follows: pages and LobbiFlow only hear what the Bridge let through (QA-14)
 { let bad = null, r = 777; const rnd = n => (r = (r * 1103515245 + 12345) & 0x7fffffff) % n, say = (m, o, see) => ({ ...m, ...(o === 'late' ? { late: true } : {}), ...(m.type === 'battleScore' && see.back ? { back: true } : {}) })
   for (let i = 0; i < 4000 && !bad; i++) { const br = makeBattleOrder(now), page = box.LLBattleOrder(now), M = makeMoment({ now, quietMs: 1e12 }), log = []
@@ -27,6 +29,7 @@ ok(walk('s A,p A,x,o,p A') === 'go:A go:A go: off: drop:', 'QA-16 the LIVE ended
   ok(!bad, 'QA-14 a page and LobbiFlow behind the Bridge are always in the same battle as the Bridge (4,000 random battles)', bad) }
 // streaks in the order the battles were fought (QA-17)
 { const R = { streak: 0 }, N = box.LLBattleRun; N.begin(R, 'A'); N.begin(R, 'B'); N.end(R, 'B', 'lose'); N.end(R, 'A', 'win'); N.begin(R, 'C'); const top = N.end(R, 'C', 'win'); ok(R.streak === 1 && top === 1, 'QA-17 won A (told late), lost B, won C: a streak of 1', R)
+  { const Z = { streak: 0, best: 0 }; for (const [id, r] of [['A', 'win'], ['B', ''], ['C', 'win'], ['B', 'lose']]) { N.begin(Z, id); if (r) Z.best = N.end(Z, id, r) } ok(Z.streak === 1 && Z.best === 1, 'QA-28 won A, won C, then the loss of B between them: best streak 1', Z) }
   const Q = { streak: 4 }; for (let i = 0; i < 40; i++) { N.begin(Q, 'q' + i); N.end(Q, 'q' + i, i % 9 === 8 ? 'draw' : 'win') } ok(Q.streak === 40 && Q.h.length === 30, 'a long run goes on past the thirty battles it remembers', Q.streak) }
 // the two copies, 4,000 random runs
 { let bad = null, r = 12345; const rnd = n => (r = (r * 1103515245 + 12345) & 0x7fffffff) % n

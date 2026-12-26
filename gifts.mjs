@@ -72,6 +72,7 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     const prev = done.get(key), numbered = !!gid && gid !== '0'
     // a numbered combo is remembered longer: a slow reconnection can replay it well after it ended
     if (prev && now() - prev.at <= (numbered ? NUMBERED : keepMs)) {
+      if (prev.old) { S.repeats++; return }   // a combo of the LIVE before goes on: not this LIVE's (QA-23)
       // the combo has its own number: anything up to where it ended is a repeat of what was already counted
       if (numbered && rc <= prev.n) { S.repeats++; return }
       // the end mark for a combo already counted when it went quiet, arriving late (a new combo starts without one)
@@ -90,6 +91,6 @@ export function makeGiftCombos({ send, quietMs = 3000, keepMs = 10000, now = () 
     arm(key, o)
   }
   // another LIVE begins: what is still open belonged to the one before. Counted there, now; marked late, so nothing starts for it (QA-16)
-  const flush = () => { for (const [k, o] of [...open]) finish(k, o, true, true) }
+  const flush = () => { for (const [k, o] of [...open]) finish(k, o, true, true); for (const x of done.values()) x.old = true }
   return { take, flush, stats: () => ({ ...S, running: open.size, kept: done.size }), open: () => open.size }
 }

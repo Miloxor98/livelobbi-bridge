@@ -17,7 +17,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   // past LIVEs: the recap of each one, newest first, so LobbiView can show session history
   let H = []; try { H = JSON.parse(fs.readFileSync(FH, 'utf8')) || [] } catch {}
   function archive() {
-    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); writeAtomic(FH, JSON.stringify(H)) } catch {}
+    try { const r = recap(); if (!(r.total > 0 || r.follows > 0 || r.shares > 0 || S.battles.length || S.wins.length || S.songs.length || r.mins >= 5) || H.some(x => x.sid === r.sid)) return; H.unshift(r); H = H.slice(0, 40); writeAtomic(FH, JSON.stringify(H)) } catch {}
   }
   const fresh = () => ({ sid: crypto.randomBytes(4).toString('hex'), since: Date.now(), last: Date.now(), ended: 0, coins: {}, total: 0, likes: 0, follows: 0, shares: 0, peak: 0, gifts: 0, likeN: 0, viewN: 0, viewSum: 0, songs: [], wins: [], battles: [], order: [] })
   let S = fresh(); try { const raw = JSON.parse(fs.readFileSync(F, 'utf8')); S = Object.assign(fresh(), raw); if (!('likeN' in raw)) { delete S.likeN; delete S.viewN } } catch {}
@@ -30,11 +30,13 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   function saveSets() { try { writeAtomic(FS, JSON.stringify(SETS)) } catch {} }
   const uid = u => String(u?.id || u?.handle || u?.name || '').toLowerCase()
   function touch() { if (!S.room && Date.now() - S.last > QUIET) reset(true); S.last = Date.now() }
-  function reset(quiet) { archive(); S = fresh(); coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
+  function reset(quiet) { archive(); const r = S.room; S = fresh(); if (r) S.room = r   // started over by hand: still the same LIVE (QA-26)
+    coinN = 0; save(); top(true); send({ type: 'liveReset', sid: S.sid }); if (!quiet && songs()) songs().fresh() }
   // One recap per LIVE (Milo, 2026-12-26). TikTok gives every LIVE its own number, told here at each connection: another number than
   // the recap has is a new LIVE. The same one (a dropped connection, a Bridge that was closed and opened) goes on where it was.
   function room(id) {
-    id = String(id ?? ''); if (!id || id === '0' || id === S.room) return false
+    id = String(id ?? ''); if (!id || id === '0') return false
+    if (id === S.room) { if (S.ended) { S.ended = 0; save() } return false }   // it goes on after all
     const next = S.room ? true : !!S.ended || Date.now() - S.last > QUIET   // a recap from a Bridge that did not keep the number yet
     if (next) { reset(true); const s = songs(); if (s && s.newLive) s.newLive() }
     S.room = id; if (next || S.total > 0) save(); return next
@@ -42,7 +44,7 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   const coinsOf = id => (S.coins[String(id || '').toLowerCase()] || {}).c || 0
   const topList = n => Object.entries(S.coins).map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, coins: p.c })).sort((a, b) => b.coins - a.coins).slice(0, n)
   // the whole LIVE in numbers, for a LobbiView that opens late (lvsync.mjs)
-  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 || S.battles.length ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, battles: S.battles.slice(-200).map(b => [b.id, b.res]), bt: { w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, streak: streaks().now }, users: topList(n) } : null
+  const totals = (n = 300) => S.total > 0 || S.follows > 0 || S.shares > 0 || S.battles.length ? { sid: S.sid, since: S.since, coins: S.total, gifts: S.gifts, follows: S.follows, shares: S.shares, peak: S.peak, battles: S.battles.slice(-200).map(b => [b.id, b.res]), bt: { w: S.battles.filter(b => b.res === 'win').length, l: S.battles.filter(b => b.res === 'lose').length, d: S.battles.filter(b => b.res === 'draw').length, streak: streaks().now, ...tail() }, users: topList(n) } : null
   let topT = 0, topKey = ''
   function top(now) {
     const go = () => { topT = 0; const list = topList(10), k = JSON.stringify(list.map(p => p.id + p.coins)); if (!now && k === topKey) return; topKey = k; send({ type: 'liveTop', sid: S.sid, top: list, total: S.total, since: S.since }) }
@@ -57,6 +59,8 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
   const COINS_MAX = 10000
   let coinN = Object.keys(S.coins || {}).length
   function trimCoins() { const keep = Object.entries(S.coins).sort((a, b) => b[1].c - a[1].c).slice(0, Math.floor(COINS_MAX * 0.8)); S.coins = Object.fromEntries(keep); coinN = keep.length + 1 }
+  // the last battles in the order they were fought, results still to come included, and the streak before them (QA-28)
+  function tail() { const O = S.order || [], k = Math.max(0, O.length - 30), res = Object.fromEntries(S.battles.map(b => [b.id, b.res])); let hb = 0; for (const id of O.slice(0, k)) hb = res[id] === 'win' ? hb + 1 : res[id] === 'lose' ? 0 : hb; return { h: O.slice(k).map(id => [id, res[id] || '']), hb } }
   function began(id) { if (!Array.isArray(S.order)) S.order = S.battles.map(b => b.id); if (id && !S.order.includes(id)) { S.order.push(id); save() } }
   function onEvent(ev) {
     if (!ev || !ev.type) return
@@ -234,5 +238,5 @@ export function makeLive({ HOME, send, isTest, songs, act = null, actsOk = () =>
     if (!(opts.keep && SETS.cur && SETS.list.some(x => x.id === SETS.cur && x.id !== s.id))) SETS.cur = s.id   // Guided Setup passes keep: a set it adds never switches the one the creator is using
     saveSets(); return { ok: true, id: s.id }
   }
-  return { room, sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
+  return { room, sid: () => S.sid, sets: { save: saveSet, get: id => SETS.list.find(x => x.id === id) || null, del: id => { SETS.list = SETS.list.filter(x => x.id !== id); saveSets(); return { ok: true } }, list: () => SETS.list.map(x => ({ id: x.id, name: x.name })) }, onEvent, route, syncKeys, coinsOf, song, top, recap, totals, reset: () => reset(true), info: () => ({ sid: S.sid, ended: S.ended, since: S.since, set: SETS.cur }), MSG, token: () => SETS.token, okOrigin: r => OK_ORIGIN.test(String(r.headers.origin || '')) }
 }
