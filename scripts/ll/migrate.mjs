@@ -61,6 +61,7 @@ export const MANIFEST = {
   manual: [
     'supabase/migrations/2026-12-security-lockdown.sql',
     'supabase/fixes/2026-12-profiles-grants.sql',
+    'supabase/fixes/2026-12-theme-owners.sql',
     'supabase/admin-grant.sql',
     'supabase/founder-grant.sql',
   ],

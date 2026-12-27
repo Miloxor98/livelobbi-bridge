@@ -10,7 +10,7 @@
 //   - Nothing is invented: a replay is the events as they were sent, with their original time.
 //   - A beat every few seconds tells pages the Bridge is alive and which event number it is at, so a page notices a quiet
 //     connection that died, or a gap, without waiting for the next viewer.
-export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'streamEnd'])
+export const KEEP = new Set(['chat', 'gift', 'join', 'follow', 'share', 'levelup', 'banner', 'battleStart', 'battleEnd', 'battleOff', 'streamEnd'])
 // Answers to "what did I miss?" for pages that listen through the cloud. Every listener hears each answer, so there is one at a
 // time, spread out so the relay is not flooded. A page that asks while one is on its way would only hear the end of it: it gets
 // a whole one of its own as soon as that is finished (QA-N5).
@@ -65,11 +65,12 @@ export function makeCatchup(opts = {}) {
     // the messages that bring a page up to date: what the room looks like now, then what happened, oldest first.
     // Each message stays small enough for the relay (60 000 characters).
     // totals: { sid, since, coins, gifts, follows, shares, peak, users: [{ id, name, avatar, coins }] } (or nothing: none are sent)
-    replay(state, totals) {
+    // sid: which LIVE all this is about, on every message (QA-24)
+    replay(state, totals, sid = (totals && totals.sid) || '') {
       const t = now(), live = ring.filter(r => t - r.at <= keepMs).map(r => r.json), msgs = []
       const head = [conn, top, viewers].filter(Boolean)
       let cur = [], size = 0
-      const flush = last => { msgs.push('{"type":"lvSync","boot":"' + boot + '","seq":' + seq + ',"state":"' + state + '","time":' + t + ',"last":' + (last ? 'true' : 'false') + ',"events":[' + cur.join(',') + ']}'); cur = []; size = 0 }
+      const flush = last => { msgs.push('{"type":"lvSync","boot":"' + boot + '","seq":' + seq + ',"state":"' + state + '","sid":' + JSON.stringify(String(sid)) + ',"time":' + t + ',"last":' + (last ? 'true' : 'false') + ',"events":[' + cur.join(',') + ']}'); cur = []; size = 0 }
       for (const j of head.concat(live)) {
         if (size + j.length > 40000 || cur.length >= 30) flush(false)
         cur.push(j); size += j.length + 1
@@ -78,7 +79,7 @@ export function makeCatchup(opts = {}) {
       if (cur.length) flush(false)
       const users = [], T = { ...totals, users }; let room = 40000
       for (const u of totals.users || []) { room -= JSON.stringify(u).length + 1; if (room < 0) break; users.push(u) }
-      msgs.push(JSON.stringify({ type: 'lvSync', boot, seq, state, time: t, last: true, events: [], totals: T }))
+      msgs.push(JSON.stringify({ type: 'lvSync', boot, seq, state, sid: String(sid), time: t, last: true, events: [], totals: T }))
       return msgs
     },
     reset() { ring = []; held = { chat: 0, join: 0, support: 0 }; viewers = null; top = null; joined.clear() },

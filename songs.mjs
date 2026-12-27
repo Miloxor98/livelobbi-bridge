@@ -21,7 +21,7 @@ export function makeSongs({ HOME, send, live, provider = 'spotify' }) {
   const FILE = path.join(HOME, 'songs.json')
   let S = {}; try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
   S.opts = Object.assign({}, DEF, S.opts || {}); S.coins = S.coins || {}; S.coinsAt = S.coinsAt || 0
-  // coins each viewer sent this LIVE (resets after 4 quiet hours, or with Start fresh)
+  // coins each viewer sent this LIVE (resets with a new LIVE, after 4 quiet hours, or with Start fresh)
   if (Date.now() - S.coinsAt > 4 * 3600000) S.coins = {}
   // the Bridge keeps one count of coins this LIVE for every tool (top gifter crown, recap, song priority)
   const coinsOf = id => live && live() ? live().coinsOf(id) : (S.coins[id] || 0)
@@ -311,5 +311,6 @@ export function makeSongs({ HOME, send, live, provider = 'spotify' }) {
   }
 
   if (S.refresh) { who(); setTimeout(pump, 1500) }
-  return { onEvent, route, state: pub, allows: k => allows(k), act: j => act(j).catch(() => {}), fresh: () => { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; save(); emit(true) } }
+  return { onEvent, route, state: pub, allows: k => allows(k), act: j => act(j).catch(() => {}), newLive: () => { S.coins = {}; S.coinsAt = 0; save(); emit(true) },   // another LIVE: the coins that decide the order start over, credits viewers earned stay
+    fresh: () => { S.coins = {}; S.coinsAt = 0; S.credits = {}; S.last = {}; save(); emit(true) } }
 }

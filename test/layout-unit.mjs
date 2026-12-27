@@ -50,6 +50,15 @@ const L2 = makeLayout({ HOME, who: () => 'miloxor' }); ok(L2.get().calibrated, '
 sent.length = 0; L.seen({ type: 'battleStart', battleId: 1 }); ok(L.get().battle && L.get().profile === 'battle' && sent.some(e => e.type === 'lllayout' && e.battle), 'a battle switches to the Battle profile and tells overlays')
 L.seen({ type: 'chat' }); ok(L.battle(), 'other events change nothing')
 L.seen({ type: 'battleEnd' }); ok(!L.get().battle && L.get().profile === 'regular', 'the battle ends: back to Regular')
+// ---- one battle at a time (LAY-BATTLE; ChatGPT QA-06, 2026-12-25) ----
+{ let t = 5e6, tick = null; const W = makeLayout({ HOME, who: () => 'battler', now: () => t, every: f => { tick = f } }), S = (type, battleId, more) => { W.seen({ type, battleId, ...more }); return W.get().profile }
+  ok(S('battleStart', 'A') === 'battle' && S('battleEnd', 'A') === 'regular' && S('battleStart', 'A') === 'regular' && S('battleScore', 'A') === 'regular' && S('battleEnd', 'A') === 'regular', 'hosts, scores and the result of a finished battle, late or again: Solo stays')
+  ok(S('battleStart', 'B') === 'battle' && S('battleEnd', 'A') === 'battle' && S('battleStart', 'C') === 'battle' && S('battleEnd', 'B') === 'battle' && S('battleEnd', 'C') === 'regular', 'the late result of the battle before does not end the one that is on')
+  ok(S('battleStart', 'D') === 'battle' && S('streamEnd') === 'regular', 'the LIVE ends in the middle of a battle: Solo')
+  ok(S('battleScore', 'E', { end: t + 200000 }) === 'battle', 'a battle that was already on (the Bridge started late, or came back) is picked up from its scores')
+  t += 150000; tick(); ok(W.get().profile === 'battle', 'and stays Battle while its clock runs, with no message for a while')
+  t += 60000; tick(); ok(W.get().profile === 'regular', 'its end never came (the connection was down): Solo again by itself after its clock ran out')
+  S('battleStart', 'F'); W.frame('solo'); ok(S('battleScore', 'F') === 'regular' && W.get().framing === 'solo', 'Solo by hand is not taken back by the scores of the same battle'); W.seen({ type: 'streamEnd' }) }
 // ---- the Solo or Battle button ----
 { const undo0 = L.get().canUndo, at0 = L.get().at; sent.length = 0
   let f = L.frame('battle'); ok(f.framing === 'battle' && f.profile === 'battle' && f.battle === false && sent.some(e => e.type === 'lllayout' && e.framing === 'battle'), 'Battle by hand: the Battle framing with no battle on, and overlays are told')

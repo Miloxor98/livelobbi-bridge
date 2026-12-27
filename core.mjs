@@ -21,7 +21,8 @@ import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import net from 'net'
 import { makeRelay, privateClient } from './relay.mjs'
-import { isOpponentGift } from './giftTarget.mjs'
+import { makeHosts, makeOnce } from './giftTarget.mjs'
+import { makeBattleOrder } from './battleOrder.mjs'
 import { makeDevArt } from './devart.mjs'
 import { makeMedia } from './media.mjs'
 import { makeSchool } from './school.mjs'
@@ -76,7 +77,7 @@ if (RESCUED.length) console.log('   A damaged settings file was put back from it
 setInterval(() => { try { keepGood(HOME) } catch {} }, 600000).unref?.()
 const FLOAT = makeFloat({ HOME, desk: DESK })   // Float's page and its preferences (float.mjs)
 let SETUP = null
-const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev) })   // the creator's safe zones per computer (layout.mjs, dev only)
+const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev), every: setInterval })   // the creator's safe zones per computer (layout.mjs, dev only)
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const DEVART = makeDevArt({ HOME, can: () => FEAT.can('diag') })
@@ -454,6 +455,10 @@ let lastSpoken = ''
 const safe = (k, v) => typeof v === 'bigint' ? v.toString() : v
 // gift combos, kept across reconnections so a replayed message is not counted twice (gifts.mjs)
 const COMBOS = makeGiftCombos({ send: ev => send(ev) })
+// also kept across reconnections: who the battle's hosts are, and which messages were already taken (giftTarget.mjs, DROP-1, DROP-2)
+const HOSTS = makeHosts(), once = makeOnce(), ORDER = makeBattleOrder()   // ORDER: which battle is on (battleOrder.mjs)
+// another LIVE than before (or another account): the battle and the opponents of the old one are over (QA-08)
+const otherLive = () => { COMBOS.flush(); ORDER({ type: 'battleOff' }); OPP.stop(); send({ type: 'battleOff' }) }
 let likeTotal = 0, LIKES = makeLikeLedger(), likeRoom = ''   // the room's like count, and the team-only like diagnostic
 let testOn = false, ONAIR = null   // ONAIR: the game and layers on stream in the one source, as it last reported
 const CENSUS = {}, STARTED = Date.now()
@@ -613,7 +618,7 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 // Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
 // already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
-const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
+const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : ''), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
 setInterval(() => {
@@ -640,7 +645,7 @@ wss.on('connection', (ws, req) => {
     try {
       const m = JSON.parse(raw)
       // LobbiView (or any page) asks what it missed: it alone gets the answer, and nothing is passed on to other pages
-      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null)) { try { ws.send(j) } catch {} } return }
+      if (m.type === 'lvsync?' || (m.type === 'sim' && m.event?.type === 'lvsync?')) { for (const j of CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : '')) { try { ws.send(j) } catch {} } return }
       // a page's own messages go to the other pages; Essentials' ones only while the account has Essentials (the page
       // script is not the lock)
       if (m.type === 'sim' && m.event?.type && !(/^es(state|hello)?$/.test(m.event.type) && !FEAT.can('essentials'))) send({ ...m.event, sim: true })
@@ -773,12 +778,15 @@ function startLive() {
   setState('connecting', retry ? lastError : '')
   const c = new TikTokLiveConnection(username, { processInitialData: false })
   conn = c
-  const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); try { fn(d) } catch {} })
+  // (gifts and likes have ledgers of their own, which know what a repeated step of a combo or a total means)
+  const on = (ev, fn) => c.on(ev, d => { if (my !== gen) return; last = Date.now(); if (ev !== WebcastEvent.GIFT && ev !== WebcastEvent.LIKE && !once(ev, d)) return; try { fn(d) } catch {} })
   // one retry per connection: TikTok's "stream ended" is followed by its own "disconnected", and the second must not start a
   // second timer (the first one was left running and tore down the next connection a few seconds after it came up)
   let retrying = false
   const retryIn = ms => { if (my !== gen || retrying) return; retrying = true; clearTimeout(retryT); retryT = setTimeout(startLive, ms) }
-  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: String(d.common?.msgId ?? d.msgId ?? '') }))
+  // TikTok's own number of a message; it sends 0 when it has none, and two such messages are not the same message (MID-0)
+  const msgNo = d => { const m = String(d.common?.msgId ?? d.msgId ?? ''); return m === '0' ? '' : m }
+  on(WebcastEvent.CHAT, d => send({ type: 'chat', user: who(d.user ?? d), text: d.comment || d.content || '', mid: msgNo(d) }))
   // Level-ups: TikTok announces these itself (a "barrage" notice). 8 = gifter level went up, 10 = fan club level went up.
   // Only the new level is in the notice; nothing is guessed here.
   on(WebcastEvent.BARRAGE, d => {
@@ -798,13 +806,12 @@ function startLive() {
   try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { if (my === gen && capOn()) CAP.tiktok(ev, data) }) } catch {}
   try { c.on(ControlEvent.DECODED_DATA, (ev, data) => { const k = String(ev) + (data && data.action != null ? ':a' + Number(data.action) : '') + (data && data.operator ? ':op' : '') + (data && data.isSetToAdmin ? ':admin' : '') + (data && Number(data.kickSource) ? ':kick' + Number(data.kickSource) : ''); if (FEAT.can('census')) CENSUS[k] = (CENSUS[k] || 0) + 1 }) } catch {}
   // which battle host is this LIVE: the room owner's id, or failing that the host whose top supporters gifted here
-  let meId = ''; const giftIds = new Set()
-  const mine = id => !!meId && id === meId
+  if (HOSTS.start(username)) otherLive()
+  const mine = id => !!HOSTS.me && id === HOSTS.me
   const tagMe = (id, a) => mine(id) ? { name: a.name || username, handle: username, me: true } : a
   on(WebcastEvent.GIFT, d => {
     const g = d.giftDetails ?? d.gift ?? {}, each = Number(g.diamondCount ?? d.diamondCount ?? 0)
-    const opp = isOpponentGift(d, meId, anchorsSeen)
-    if (!opp) try { const uid = String(d.user?.userId ?? d.userId ?? ''); if (uid && giftIds.size < 5000) giftIds.add(uid) } catch {}
+    const opp = HOSTS.opponent(d, String(d.user?.userId ?? d.userId ?? ''))
     // the gift's picture: TikTok puts it in different places on different gifts and versions; the room's gift list is the backup
     const gname = g.giftName ?? g.name ?? 'gift', pic = l => (Array.isArray(l?.url) ? l.url[0] : '') || (l?.urlList || l?.url_list || [])[0] || ''
     const image = pic(g.giftImage) || pic(g.icon) || pic(g.image) || pic(g.previewImage) || (GIFTS.find(x => x.name.toLowerCase() === String(gname).toLowerCase()) || {}).img || ''
@@ -821,7 +828,7 @@ function startLive() {
   // a power-up card (glove, critical strike, wave...) names the host it was used for. mine: true for this LIVE's side,
   // false for the opponent's (so their glove never fires this streamer's animations), null when TikTok did not say
   const cardAnchor = d => { try { for (const k of Object.keys(d || {})) if (/^use/.test(k) && d[k] && d[k].anchorId != null && String(d[k].anchorId) !== '0') return String(d[k].anchorId) } catch {} return '' }
-  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => { const anchor = cardAnchor(d); send({ type: 'battleItem', text: brief(d), anchor, mine: anchor && meId ? mine(anchor) : null }) })
+  on(WebcastEvent.LINK_MIC_BATTLE_ITEM_CARD, d => { const anchor = cardAnchor(d); send({ type: 'battleItem', text: brief(d), anchor, mine: anchor && HOSTS.me ? mine(anchor) : null }) })
   // battle missions: the offer (start), progress (update) and the result (settle). A bonus only happens when the settle message has a reward start time
   on(WebcastEvent.LINK_MIC_BATTLE_TASK, d => {
     const ev = { type: 'battleTask', text: brief(d), battleId: String(d.battleId ?? '') }
@@ -871,15 +878,18 @@ function startLive() {
   on(WebcastEvent.SUB_NOTIFY, d => recogSend(subNotifyOf(d, who)))
   on(WebcastEvent.RANK_TEXT, d => recogSend(rankTextOf(d)))
   on(WebcastEvent.ROOM_USER, d => { const V = viewersOf(d, who), n = V.now, came = V.came; if (n) send({ type: 'viewers', count: n, came, top: V.top, seats: V.seats, anon: V.anon }) })
-  const done = new Set(), RES = { 0: 'win', 1: 'lose', 2: 'draw' }, anchorsSeen = {}
+  const RES = { 0: 'win', 1: 'lose', 2: 'draw' }
   on(WebcastEvent.LINK_MIC_BATTLE, d => {
     const anchors = {}
     for (const a of d.anchorsInfo ?? []) { const u = a?.value?.user; if (u) anchors[String(u.userId ?? a.key)] = { name: u.nickName || u.displayId || 'Host', handle: u.displayId || '' } }
-    Object.assign(anchorsSeen, anchors)
-    const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? anchorsSeen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
+    const results = Object.entries(d.battleResult ?? {}).map(([k, r]) => { const id = String(r?.userId || k), a = tagMe(id, anchors[id] ?? HOSTS.seen[id] ?? {}); return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, result: RES[r?.result] ?? 'unknown', score: Number(r?.score ?? 0) } })
     const id = String(d.battleId ?? '')
-    if (results.length && !done.has(id)) { done.add(id); send({ type: 'battleEnd', battleId: id, results: fixResults(results) }); OPP.ended() }
-    else if (!results.length && Object.keys(anchors).length) {
+    if (!results.length && !Object.keys(anchors).length) return
+    const o = ORDER({ type: results.length ? 'battleEnd' : 'battleStart', battleId: id }); if (o === 'drop') return
+    if (o === 'go') HOSTS.named(anchors)   // not from a message about a battle that is over: its hosts are not opponents any more (QA-16)
+    // the result of an earlier battle, late: marked, and the battle that is on keeps its opponent's chat (QA-09)
+    if (results.length) { send({ type: 'battleEnd', battleId: id, results: fixResults(results), ...(o === 'late' ? { late: true } : {}) }); if (o !== 'late') OPP.ended() }
+    else {   // the hosts of a battle that is over, sent late or again: no new battle (BAT-1)
       const list = Object.entries(anchors).map(([userId, a]) => ({ userId, ...a })); send({ type: 'battleStart', battleId: id, anchors: list })
       // the other hosts' chats, for LobbiView (read-only, never as 'chat'); the creator's own room is left out
       OPP.battle(list.map(a => ({ ...a, me: mine(a.userId) || (!!a.handle && a.handle.toLowerCase() === String(username || '').toLowerCase()) })))
@@ -887,23 +897,26 @@ function startLive() {
   })
   // live battle points: each host's score and their top supporters
   on(WebcastEvent.LINK_MIC_ARMIES, d => {
-    const raw = Object.entries(d.armies ?? {})
-    if (!meId) { const hit = raw.find(([, v]) => (v?.userArmies ?? []).some(u => giftIds.has(String(u.userIdStr || u.userId || '')))); if (hit) meId = String(hit[1]?.anchorIdStr || hit[0]) }
+    const raw = Object.entries(d.armies ?? {}), bid = String(d.battleId ?? d.battleSettings?.battleId ?? '')
+    if (raw.length && ORDER({ type: 'battleScore', battleId: bid }) === 'drop') return
+    const back = ORDER.back   // a late score of a battle that is over or was replaced (QA-10)
+    HOSTS.scores(raw.map(([k, v]) => ({ id: String(v?.anchorIdStr || k), top: (v?.userArmies ?? []).map(u => String(u.userIdStr || u.userId || '')) })))
     const hosts = raw.map(([k, v]) => {
-      const id = String(v?.anchorIdStr || k), a = tagMe(id, anchorsSeen[id] ?? {})
+      const id = String(v?.anchorIdStr || k), a = tagMe(id, HOSTS.seen[id] ?? {})
       const top = (v?.userArmies ?? []).map(u => ({ id: String(u.userIdStr || u.userId || ''), name: u.nickname || 'Viewer', avatar: u.avatarThumb?.url?.[0] ?? '', score: Number(u.score ?? 0) })).sort((x, y) => y.score - x.score).slice(0, 10)
       return { userId: id, name: a.name ?? '', handle: a.handle ?? '', me: !!a.me, score: Number(v?.hostscore ?? 0), top }
     })
     const st = d.battleSettings ?? {}, start = Number(st.startTimeMs ?? 0), dur = Number(st.duration ?? 0) + Number(st.extraDurationSecond ?? 0)
-    if (hosts.length) send({ type: 'battleScore', battleId: String(d.battleId ?? st.battleId ?? ''), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
+    if (back && hosts.length) OPP.battle(hosts)   // the battle that is on again: its opponent's chat, not the other one's (QA-27)
+    if (hosts.length) send({ type: 'battleScore', battleId: bid, ...(back ? { back: true } : {}), hosts, start, end: Number(st.endTimeMs ?? 0) || (start && dur ? start + dur * 1000 : 0), now: Number(d.common?.createTime ?? 0) || Date.now() })
   })
-  on(WebcastEvent.STREAM_END, () => { MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
+  on(WebcastEvent.STREAM_END, () => { HOSTS.forget(); ORDER({ type: 'streamEnd' }); MOMENTS.ended(); OPP.stop(); send({ type: 'streamEnd' }); setState('offline', 'not-live'); retryIn(20000) })
   // The connector names this event in ControlEvent. WebcastEvent has no DISCONNECTED, so listening there heard nothing: a dropped
   // connection was only noticed by the 45-second watchdog below, and pages said "Reading chat" while nothing came in.
   c.on(ControlEvent.DISCONNECTED, () => { if (my !== gen || retrying) return; setState('offline', state === 'live' ? 'reconnecting' : lastError); retryIn(4000) })
   c.connect()
     .then(st => { if (my === gen) { loadGifts(c); try { if (FEAT.can('moments')) MOMENTS.live(st?.roomInfo) } catch {} } return st })
-    .then(st => { if (my !== gen) return; try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; meId = String(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id || '') } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
+    .then(st => { if (my !== gen) return; { const rid = st?.roomId || c.roomId || st?.roomInfo?.id_str; if (HOSTS.room(rid)) otherLive(); if (LIVE) try { LIVE.room(rid) } catch {} } try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner; HOSTS.owner(o?.id_str || o?.idStr || o?.id || st?.roomInfo?.owner_user_id) } catch {} try { const o = st?.roomInfo?.owner || st?.roomInfo?.data?.owner, p = o?.avatar_thumb?.url_list || o?.avatar_medium?.url_list; const url = Array.isArray(p) && p.find(x => !/\.heic/i.test(x)); if (url) setPic(url) } catch {} retry = 0; last = Date.now(); { const rid = String(st?.roomId || c.roomId || st?.roomInfo?.id_str || ''); if (rid && rid !== likeRoom) { likeRoom = rid; LIKES = makeLikeLedger(); likeTotal = 0 } } setState('live'); if (TRACK) try { TRACK.live(st?.roomId || c.roomId || st?.roomInfo?.id_str || '', username) } catch {}; say(`   Connected to @${username}'s LIVE. Chat is flowing to your games.`) })
     .catch(err => {
       if (my !== gen) return
       retry++

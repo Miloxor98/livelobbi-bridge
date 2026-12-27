@@ -47,7 +47,7 @@ export function startSite({ port, cloud, lockdown = true, root = SITE }) {
       let text = body.toString()
       if (p === '/assets/config.js') {
         text = text.replace(/supabaseUrl: '[^']*'/, `supabaseUrl: '${cloud}'`).replace(/supabaseKey: '[^']*'/, `supabaseKey: '${ANON_KEY}'`).replace(/(stripe[A-Za-z]*): '[^']*'/g, "$1: ''")
-        if (lockdown) text = text.replace('legacyRelay: true', 'legacyRelay: false').replace('legacyAccess: true', 'legacyAccess: false')
+        text = text.replace(/legacyRelay: (true|false)/, 'legacyRelay: ' + !lockdown).replace(/legacyAccess: (true|false)/, 'legacyAccess: ' + !lockdown)
       }
       if (text.includes(PROD)) { res.writeHead(500); return res.end('still names production: not served') }
       body = Buffer.from(text)
@@ -210,7 +210,7 @@ export async function localContext(browser, opts = {}) {
 export function watch(page, { ignore = [] } = {}) {
   const st = { errors: [], console: [], failed: [], bad: [], ws: [], frames: [], sent: [] }
   const skip = s => /\/favicon\.ico/.test(s) || ignore.some(r => r.test(s))   // (the browser asks for a favicon by itself; streaming apps do not show one)
-  page.on('pageerror', e => { const m = String(e.message).slice(0, 200); if (!skip(m)) st.errors.push(m) })
+  page.on('pageerror', e => { const at = (/https?:\/\/[^/]+(\/[^\s)]+)/.exec(String(e.stack || '')) || [])[1], m = String(e.message).slice(0, 200) + (at ? ' at ' + at.slice(0, 120) : ''); if (!skip(m)) st.errors.push(m) })
   page.on('console', m => { if (m.type() !== 'error') return; const t = m.text().slice(0, 200), loc = (m.location() || {}).url || ''
     if (/Failed to load resource|ERR_BLOCKED_BY_CLIENT/.test(t) && (!/localhost|127\.0\.0\.1/.test(loc) || skip(loc))) return   // outside addresses refused on purpose, counted in ctx.blocked
     if (/Failed to load resource/.test(t) && st.bad.some(b => b.includes(loc)) ) return   // counted below in st.bad
