@@ -54,7 +54,7 @@ for (const [w, h, min, touch] of SIZES) {
   const ctx = await localContext(browser, touch ? { viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } : { viewport: { width: w, height: h } })
   await ctx.addInitScript(() => { try { localStorage.setItem('ll-tour-done', '1') } catch {} })
   for (const p of PAGES) {
-    const page = await ctx.newPage(), st = watch(page), views = {}
+    const page = await ctx.newPage(), st = watch(page, { ignore: [/\/dev-art\/\w+-next\/(dark|light)\/set\.json/] }), views = {}   // the new theme art lives only on the team's computers, never in the repo: a page may ask for it, is told no, and keeps the published look
     try {
       await page.goto(p === 'CC' ? B + '/control' : S + p, { waitUntil: 'load' }); await sleep(1600)
       for (const t of ['Skip', 'Got it', 'Not now', 'Skip the tour']) { const b = page.getByRole('button', { name: t, exact: true }); if (await b.count()) await b.first().click({ timeout: 700 }).catch(() => {}) }
