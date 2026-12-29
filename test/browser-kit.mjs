@@ -207,16 +207,18 @@ export async function localContext(browser, opts = {}) {
   return ctx
 }
 // what went wrong on a page: script errors, console errors, failed requests and error answers from this computer
-export function watch(page, { ignore = [] } = {}) {
+// (missing: files that may be absent, by design: only a plain 404 for them is let through, never another error)
+export function watch(page, { ignore = [], missing = [] } = {}) {
   const st = { errors: [], console: [], failed: [], bad: [], ws: [], frames: [], sent: [] }
   const skip = s => /\/favicon\.ico/.test(s) || ignore.some(r => r.test(s))   // (the browser asks for a favicon by itself; streaming apps do not show one)
   page.on('pageerror', e => { const at = (/https?:\/\/[^/]+(\/[^\s)]+)/.exec(String(e.stack || '')) || [])[1], m = String(e.message).slice(0, 200) + (at ? ' at ' + at.slice(0, 120) : ''); if (!skip(m)) st.errors.push(m) })
   page.on('console', m => { if (m.type() !== 'error') return; const t = m.text().slice(0, 200), loc = (m.location() || {}).url || ''
+    if (/status of 404/.test(t) && missing.some(r => r.test(loc))) return
     if (/Failed to load resource|ERR_BLOCKED_BY_CLIENT/.test(t) && (!/localhost|127\.0\.0\.1/.test(loc) || skip(loc))) return   // outside addresses refused on purpose, counted in ctx.blocked
     if (/Failed to load resource/.test(t) && st.bad.some(b => b.includes(loc)) ) return   // counted below in st.bad
     if (!skip(t) && !skip(loc)) st.console.push(t + (loc ? ' @ ' + loc.replace(/^https?:\/\/[^/]+/, '') : '')) })
   page.on('requestfailed', q => { const u = q.url(), f = (q.failure() || {}).errorText || ''; if (!/localhost|127\.0\.0\.1/.test(u) || /blockedbyclient|ERR_BLOCKED_BY_CLIENT/i.test(f) || /ERR_ABORTED/.test(f) || skip(u)) return; st.failed.push(f + ' ' + u.replace(/^https?:\/\/[^/]+/, '').slice(0, 120)) })
-  page.on('response', r => { const u = r.url(); if (r.status() >= 400 && /localhost|127\.0\.0\.1/.test(u) && !skip(u)) st.bad.push(r.status() + ' ' + u.replace(/^https?:\/\/[^/]+/, '').slice(0, 120)) })
+  page.on('response', r => { const u = r.url(); if (r.status() === 404 && missing.some(x => x.test(u))) return; if (r.status() >= 400 && /localhost|127\.0\.0\.1/.test(u) && !skip(u)) st.bad.push(r.status() + ' ' + u.replace(/^https?:\/\/[^/]+/, '').slice(0, 120)) })
   page.on('websocket', w => { st.ws.push(w.url()); w.on('framereceived', f => { try { st.frames.push(JSON.parse(f.payload)) } catch {} }); w.on('framesent', f => { try { st.sent.push(JSON.parse(f.payload)) } catch {} }) })
   st.clean = () => !st.errors.length && !st.console.length && !st.failed.length && !st.bad.length
   st.why = () => [st.errors[0] && 'script error: ' + st.errors[0], st.console[0] && 'console: ' + st.console[0], st.failed[0] && 'failed: ' + st.failed[0], st.bad[0] && 'answer: ' + st.bad[0]].filter(Boolean).join('; ')
