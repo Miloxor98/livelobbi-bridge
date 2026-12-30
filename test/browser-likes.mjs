@@ -37,6 +37,7 @@ try {
   await pg.goto(`${B}/play/tug/?u=miloxor`); await sleep(2500)
   const state = async () => { const m = await P.mark(); await P.send({ type: 'tughello' }); const f = await P.wait(f => f.type === 'tugstate', 4000, m); return f && f.state }
   const opt = async (k, v) => { await P.send({ type: 'tug', cmd: 'opt', k, v }); await sleep(150) }
+  await opt('fill', false)   // these rounds check the exact count of named taps; sharing the missing ones (LIKE-1) has its own test in the site, ops/tests/likefill.mjs
   await opt('goal', 1e12); await opt('cap', 0); await opt('time', 0); await opt('ways', { tap: { on: true, pts: PTS } })
   const st0 = await state(); ok(st0 && st0.phase === 'join' && st0.likeCheck, 'local: the overlay is open, in the joining phase, and reports its like check')
 
