@@ -81,7 +81,7 @@ const LAYOUT = makeLayout({ HOME, who: () => username, send: ev => send(ev), eve
 const UI_DIR = process.env.LL_UI_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui')
 fs.mkdirSync(HOME, { recursive: true })
 const DEVART = makeDevArt({ HOME, can: () => FEAT.can('diag') })
-const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
+const MEDIA = makeMedia({ HOME }), SCHOOL = makeSchool({ HOME }), MOMENTS = makeMoments({ HOME, send: ev => send(ev), canExp: () => FEAT.can('capture'), fresh: () => conn ? conn.fetchRoomInfo() : null, liveSid: () => { try { return LIVE ? LIVE.info().sid : '' } catch { return '' } } })
 let CLOUD = null   // settings between this account's computers, set up below once the link is known (cloudsync.mjs)
 const SYNC = makeSync({ HOME, version: VERSION, send: ev => { send(ev); if (ev && ev.type === 'llsync') { try { if (typeof BT !== 'undefined') setImmediate(() => BT.arrived(ev.k)) } catch {} if (CLOUD) try { CLOUD.poke() } catch {} try { SYNCFILES.changed(ev.k) } catch {} } } })
 // Layout sets, Song Requests options, Moments preferences and Float's pins live in files of their own: syncfiles.mjs keeps

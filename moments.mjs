@@ -37,7 +37,7 @@ export function streamUrlOf(roomInfo) {
   return typeof hls === 'string' && /^https?:\/\//.test(hls) ? hls : ''
 }
 
-export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5, desk = () => globalThis.LLD, pollMs = 5000, canExp = () => true, liveSid = () => '', fonts = null }) {
+export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5, desk = () => globalThis.LLD, pollMs = 5000, canExp = () => true, liveSid = () => '', fonts = null, fresh = async () => null, playMs = 5000 }) {
   const DIR = path.join(HOME, 'moments'), RING = path.join(HOME, 'moments', '.ring'), CFG = path.join(DIR, 'moments.json')
   try { fs.mkdirSync(RING, { recursive: true }) } catch {}
   // exp: the direct TikTok playback recording is experimental and only switched on from the dev controls, until TikTok's
@@ -54,7 +54,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   let held = false   // access to Moments was taken away while running: everything stops until it is given back
   const obsWanted = () => !held && C.on && C.src === 'obs'
   const syncObs = () => { if (obsWanted()) OBS.start(); else OBS.stop() }
-  const active = () => !!proc || (obsWanted() && OBS.ready()) || (!held && C.on && C.src === 'folder' && FOLD.state === 'recording')
+  const active = () => (!!proc && (!PLAY.t || PLAY.state === 'recording')) || (obsWanted() && OBS.ready()) || (!held && C.on && C.src === 'folder' && FOLD.state === 'recording')
   const VID = /\.(mkv|mp4|mov|flv|ts|m4v)$/i
   const run = args => new Promise(res => { let e = '', q; try { q = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] }) } catch { return res({ code: 1, err: '' }) } q.stderr.on('data', d => { e = (e + d).slice(-8000) }); q.on('close', c => res({ code: c, err: e })); q.on('error', () => res({ code: 1, err: e })) })
   const runOut = args => new Promise(res => { let o = '', q; try { q = spawn(ffmpeg, args, { stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return res('') } q.stdout.on('data', d => { o += d }); q.on('close', () => res(o)); q.on('error', () => res('')) })
@@ -321,16 +321,41 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   }
   const slots = () => Math.ceil((Math.max(C.sec, 60) + (C.max || 300) + (C.pre || 15)) / segSec) + 3
   function clean() { for (const f of fs.readdirSync(RING)) try { fs.unlinkSync(path.join(RING, f)) } catch {} }
+  // MOM-3: the playback recording used to get one try, at the moment the LIVE connected. A missing address, or a stream that was not
+  // ready or dropped once, left the whole LIVE without clips, with nothing said. Now, for as long as the LIVE lasts, it asks TikTok's
+  // room info for a fresh address and tries again, and the page is told what is happening.
+  const PLAY = { state: 'off', msg: '', tries: 0, t: null, busy: false, size: -1, moved: 0 }
+  const playWanted = () => !held && C.on && C.exp && C.src === 'tiktok' && canExp() && !!room
+  const setPlay = (state, msg = '') => { if (PLAY.state === state && PLAY.msg === msg) return; PLAY.state = state; PLAY.msg = msg; send({ type: 'momentsState', on: state === 'recording', ...(msg ? { error: msg } : {}), source: { kind: 'tiktok', state, msg } }) }
+  const playStop = () => { clearTimeout(PLAY.t); PLAY.t = null; PLAY.tries = 0; PLAY.size = -1; setPlay('off') }
+  const playNext = ms => { clearTimeout(PLAY.t); PLAY.t = setTimeout(playCheck, ms); PLAY.t.unref?.() }
+  const ringSize = () => { let n = 0; try { for (const f of fs.readdirSync(RING)) if (/^r\d+\.mkv$/.test(f)) { const st = fs.statSync(path.join(RING, f)); n += st.size + st.mtimeMs } } catch {} return n }
+  async function playCheck() {
+    if (PLAY.busy) return; if (!playWanted()) return playStop()
+    const z = ringSize()
+    if (proc && z !== PLAY.size) { PLAY.size = z; PLAY.moved = Date.now(); if (z > 0) { PLAY.tries = 0; setPlay('recording') } return playNext(playMs) }
+    if (proc && Date.now() - PLAY.moved < playMs * 4) return playNext(playMs)   // connected, and the first pictures are on their way
+    PLAY.busy = true
+    try {
+      stop(); PLAY.tries++
+      setPlay('trying', !ffmpeg ? 'This computer cannot cut clips.' : 'Your LIVE is not being recorded right now. Trying again by itself. Your moments are remembered.')
+      let info = PLAY.tries > 1 ? null : room; const mine = room
+      if (!streamUrlOf(info)) { try { info = await fresh() } catch { info = null } }
+      const u = streamUrlOf(info); if (u && room === mine && playWanted() && !proc) { start(u); PLAY.size = ringSize(); PLAY.moved = Date.now() }
+    } finally { PLAY.busy = false }
+    if (playWanted()) playNext(proc ? playMs : Math.min(30000, playMs * Math.min(6, PLAY.tries))); else playStop()
+  }
   // input: a playback URL, or ffmpeg input arguments (tests)
   function start(inp, enc) {
     if (!ffmpeg || proc) return false
     input = inp; clean(); startedAt = Date.now()
     const args = ['-hide_banner', '-loglevel', 'error', ...(Array.isArray(inp) ? inp : ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', inp]),
       ...(enc || ['-c', 'copy']), '-f', 'segment', '-segment_time', String(segSec), '-segment_wrap', String(slots()), '-segment_format', 'matroska', '-reset_timestamps', '1', path.join(RING, 'r%03d.mkv')]
-    proc = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
-    let err = ''; proc.stderr.on('data', d => { err = (err + d).slice(-2000) })
-    proc.on('close', () => { proc = null; if (err) send({ type: 'momentsState', on: false, error: err.split('\n').filter(Boolean).pop() }) })
-    send({ type: 'momentsState', on: true }); return true
+    const me = proc = spawn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''; me.stderr.on('data', d => { err = (err + d).slice(-2000) })
+    me.on('error', e => { err = String(e && e.message || 'The recorder could not start.') })
+    me.on('close', () => { if (proc !== me) return; proc = null; if (PLAY.t) playNext(Math.min(1000, playMs)); else if (err) send({ type: 'momentsState', on: false, error: err.split('\n').filter(Boolean).pop() }) })
+    if (Array.isArray(inp)) send({ type: 'momentsState', on: true }); return true
   }
   function stop() { if (proc) { try { proc.kill('SIGTERM') } catch {} proc = null } input = null }
   // the finished pieces, oldest first (the newest one may still be written, so it is left out)
@@ -425,7 +450,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // automatic moments from LIVE events. A qualifying gift (a big gift, or a gift from this LIVE's MVP) opens a moment that
   // starts `pre` seconds before it; every further qualifying gift keeps it open until `post` seconds after the last one;
   // then it is saved as one clip with every supporter and gift in it.
-  let mvp = { id: '', c: 0 }, coins = {}, W = null, sid = String(Date.now()), people = {}
+  let began = 0, mvp = { id: '', c: 0 }, coins = {}, W = null, sid = String(Date.now()), people = {}
   // this LIVE's top three supporters, with what each one sent (kept in the session log for the recap and MVP moments)
   const topNow = () => Object.keys(coins).filter(id => id && coins[id] > 0).sort((a, b) => coins[b] - coins[a]).slice(0, 3).map(id => ({ id, name: (people[id] || {}).name || '', avatar: (people[id] || {}).avatar || '', coins: coins[id], gifts: (people[id] || {}).g || {} }))
   // OBS: while a moment stays open longer than the replay buffer holds, save the buffer in parts so the start is kept
@@ -446,7 +471,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // a battle that ends makes one moment, even if the same end is delivered again (a reconnect or a LobbiView replay)
   const seenB = new Set(), seenBattle = ev => { const id = String(ev.battleId || ''); if (!id) return false; if (seenB.has(id)) return true; seenB.add(id); if (seenB.size > 200) seenB.delete(seenB.values().next().value); return false }
   function onEvent(ev) {
-    if (ev.type === 'liveReset') { if (W) { clearTimeout(W.t); closeWindow() } saveSes(); mvp = { id: '', c: 0 }; coins = {}; people = {}; sid = String(Date.now()); rsNow = String(ev.sid || ''); return }
+    if (ev.type === 'liveReset') { if (W) { clearTimeout(W.t); closeWindow() } saveSes(); mvp = { id: '', c: 0 }; coins = {}; people = {}; sid = String(Date.now()); rsNow = String(ev.sid || ''); if (room && began) { ses().liveStart = began; saveSes() } return }   // a new LIVE is noticed just after it connects: its real start goes with it
     if (ev.test || ev.sim) return   // practice and simulated events never make moments
     if (ev.type === 'gift') {
       const u = ev.user || {}, id = String(u.id || u.handle || ''), c = Number(ev.coins || 0)
@@ -597,7 +622,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     const p = url.pathname
     const m = p.match(/^\/mo\/([A-Za-z0-9_-]{8,400})\.mp4$/); if (m) { serve(m[1], req, res, url.searchParams.has('draft'), cors); return true }
     const json = (o, code = 200) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
-    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, source: C.src === 'folder' ? { kind: 'folder', state: FOLD.state, msg: FOLD.msg, file: FOLD.file ? path.basename(FOLD.file) : '' } : { kind: C.src }, canPick: !!(desk() && desk().pickRecording), working, lastClipAt: items[0] ? items[0].at : 0, storage: storage(), canCard: cardCan ? cardCan.ok : null, sessions: Object.values(SES).filter(S => S.marks.length || S.sid === sid || items.some(i => i.live === S.sid)).sort((a, b) => b.since - a.since).slice(0, 15).map(S => ({ sid: S.sid, rs: S.rs || '', since: S.liveStart || S.since, recs: (S.recs || []).map(r => ({ name: r.name, t0: r.t0, dur: r.dur, done: !!r.done, imp: !!r.imp })), spans: S.marks.map(m => ({ from: m.from, to: m.to, label: m.label, has: !!(m.clip && items.some(i => i.id === m.clip)) })), marks: S.marks.length, pending: pendingOf(S).length, clips: items.filter(i => i.live === S.sid).length, top: (S.sid === sid && Object.keys(coins).length ? topNow() : S.top || []).slice(0, 3).map(t => ({ name: t.name, coins: t.coins })) })), pending: pendingOf(SES[url.searchParams.get('live') || sid]).map(m => ({ id: m.id, from: m.from, to: m.to, why: m.why, label: m.label, who: (m.who || []).map(w => ({ id: w.id, name: w.name, coins: w.coins })) })), folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
+    if (p === '/api/moments' && req.method === 'GET') { json({ cfg: C, recording: active(), can: !!ffmpeg, obs: { ...OBS.info(), ...OBS.state() }, source: C.src === 'folder' ? { kind: 'folder', state: FOLD.state, msg: FOLD.msg, file: FOLD.file ? path.basename(FOLD.file) : '' } : C.src === 'tiktok' ? { kind: 'tiktok', state: PLAY.state, msg: PLAY.msg } : { kind: C.src }, canPick: !!(desk() && desk().pickRecording), working, lastClipAt: items[0] ? items[0].at : 0, storage: storage(), canCard: cardCan ? cardCan.ok : null, sessions: Object.values(SES).filter(S => S.marks.length || S.sid === sid || items.some(i => i.live === S.sid)).sort((a, b) => b.since - a.since).slice(0, 15).map(S => ({ sid: S.sid, rs: S.rs || '', since: S.liveStart || S.since, recs: (S.recs || []).map(r => ({ name: r.name, t0: r.t0, dur: r.dur, done: !!r.done, imp: !!r.imp })), spans: S.marks.map(m => ({ from: m.from, to: m.to, label: m.label, has: !!(m.clip && items.some(i => i.id === m.clip)) })), marks: S.marks.length, pending: pendingOf(S).length, clips: items.filter(i => i.live === S.sid).length, top: (S.sid === sid && Object.keys(coins).length ? topNow() : S.top || []).slice(0, 3).map(t => ({ name: t.name, coins: t.coins })) })), pending: pendingOf(SES[url.searchParams.get('live') || sid]).map(m => ({ id: m.id, from: m.from, to: m.to, why: m.why, label: m.label, who: (m.who || []).map(w => ({ id: w.id, name: w.name, coins: w.coins })) })), folder: DIR, live: sid, open: W ? { from: W.from, to: W.to, who: Object.values(W.who) } : null, mvps: mvps(url.searchParams.get('live') || sid), items: items.map(pub) }); return true }
     if (!p.startsWith('/api/moments/') || req.method !== 'POST') return false
     let body = ''; req.on('data', d => { body += d; if (body.length > 60000) req.destroy() })
     req.on('end', async () => {
@@ -628,7 +653,7 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
         if ('keep' in j) C.keep = Math.max(0, Math.min(5000, Math.round(+j.keep || 0)))   // how many clips that are not favourites; 0 is no limit
         if ('maxMb' in j) C.maxMb = Math.max(0, Math.min(2000000, Math.round(+j.maxMb || 0)))   // megabytes for everything; 0 is no limit
         for (const k of ['mvp', 'win']) if (k in j) C[k] = !!j[k]
-        save(); if (!C.on || C.src !== 'tiktok') stop(); syncObs(); syncFold(); return json({ ok: true, cfg: C, obs: { ...OBS.info(), ...OBS.state() }, storage: storage() })
+        save(); if (!C.on || C.src !== 'tiktok') stop(); if (playWanted() ? !PLAY.t : PLAY.t) playCheck(); syncObs(); syncFold(); return json({ ok: true, cfg: C, obs: { ...OBS.info(), ...OBS.state() }, storage: storage() })
       }
       if (p === '/api/moments/obs') {   // the creator's own buttons: try again, or turn the replay buffer on in OBS
         if (j.do === 'retry') { OBS.retry(); return json({ ok: true }) }
@@ -658,8 +683,8 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
     return true
   }
   // called by the Bridge when the room connects (with TikTok's room info) and when the LIVE ends
-  function live(roomInfo) { room = roomInfo || room; syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.rs) S.rs = rsNow || String(liveSid() || ''); if (!S.liveStart) { S.liveStart = ct > 1e9 ? ct * 1000 : Date.now(); saveSes() } } catch {} if (held || !C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
-    const u = streamUrlOf(roomInfo); if (!u) return false; stop(); return start(u) }
+  function live(roomInfo) { room = roomInfo || room; syncObs(); syncFold(); try { const ct = Number((roomInfo?.data || roomInfo || {}).create_time || 0); const S = ses(); if (!S.rs) S.rs = rsNow || String(liveSid() || ''); began = ct > 1e9 ? ct * 1000 : 0; if (!S.liveStart) { S.liveStart = began || Date.now(); saveSes() } } catch {} if (held || !C.on || !C.exp || C.src !== 'tiktok' || !canExp()) return false;   // the playback recording is experimental: only with that feature
+    room = room || {}; PLAY.tries = 0; PLAY.size = -1; PLAY.moved = 0; stop(); playCheck(); return true }
   syncObs(); syncFold()
   // stop every kind of recording and watching at once (used when the account loses access); resume puts back what the settings ask for
   const suspend = () => { held = true; if (W) { clearTimeout(W.t); clearTimeout(W.pt); W = null } stop(); try { clean() } catch {} syncObs(); syncFold(); saveSes() }
@@ -669,10 +694,10 @@ export function makeMoments({ HOME, send = () => {}, ffmpeg = FFMPEG, segSec = 5
   // before the first answer), the creator's choice is kept and the recording comes back with the permission.
   const capOff = (refused = true) => { const was = C.src === 'tiktok', running = !!proc; stop(); try { clean() } catch {} if (was && refused) { C.src = 'obs'; C.exp = false; save(); send({ type: 'momentsState', on: false, error: 'The experimental playback recording is off for this account. Pick another source.' }) } else if (was && running) send({ type: 'momentsState', on: false, error: 'Playback recording is paused until LiveLobbi can confirm your access. Your source is kept.' }); return was }
   const capOn = () => { if (room && !proc) live(room) }   // permission is back during the same LIVE
-  const ended = () => { room = null; stop() }
-  const resume = () => { if (!held) return; held = false; syncObs(); syncFold() }
+  const ended = () => { room = null; began = 0; stop(); playStop() }
+  const resume = () => { if (!held) return; held = false; syncObs(); syncFold(); if (playWanted() && !PLAY.t) playCheck() }
   // the clip settings Guided Setup may set (never on/off, the source or the folder: those need the creator's own OBS and folder)
   const clipCfg = () => ({ pre: C.pre, post: C.post, sec: C.sec, mvp: !!C.mvp, win: !!C.win })
   function clipSet(j) { for (const k of ['pre', 'post']) if (k in j) C[k] = Math.max(5, Math.min(60, +j[k] || 15)); if ('sec' in j) C.sec = Math.max(10, Math.min(120, +j.sec || 30)); for (const k of ['mvp', 'win']) if (k in j) C[k] = !!j[k]; save(); return clipCfg() }
-  return { clipCfg, clipSet, suspend, resume, capOff, capOn, ended, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
+  return { clipCfg, clipSet, suspend, resume, capOff, capOn, ended, held: () => held, working: () => !held && !!C.on, press, route, onEvent, live, start, stop, clip, mvps, compile, compileX, trim, trimDone, storage, plan, free, covering, obs: OBS, syncObs, importFile, scanFolder, sessions: () => SES, fold: () => FOLD, close: () => { clearTimeout(PLAY.t); PLAY.t = null; stop(); OBS.stop(); clearInterval(foldT); saveSes() }, recording: () => active(), cfg: () => C, list: () => items.map(pub) }
 }
