@@ -13,7 +13,7 @@ import { WebSocketServer } from 'ws'
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
 export const sign = (secret, claims, header = { alg: 'HS256', typ: 'JWT' }) => { const hb = b64(header) + '.' + b64(claims); return hb + '.' + crypto.createHmac('sha256', secret).update(hb).digest('base64url') }
 export async function makeHosted({ secret, publishable = 'sb_publishable_WIRETEST', keys = {}, devices = {}, role = 'authenticated', publicAllowed = true }) {
-  const H = { joins: [], refreshes: [], sent: [], dropped: [], secret, publishable, publicAllowed, tokenLife: 300, madeUp: 0 }
+  const H = { joins: [], refreshes: [], sent: [], dropped: [], secret, publishable, publicAllowed, tokenLife: 300, madeUp: 0, billed: 0, legacy: false }
   const subs = new Set()
   const check = token => {
     if (!token) return { err: 'none' }
@@ -28,7 +28,7 @@ export async function makeHosted({ secret, publishable = 'sb_publishable_WIRETES
   const kind = t => !t ? 'none' : t === publishable ? 'publishable' : check(t).claims ? 'relay' : 'other'
   const may = (token, topic, list) => { const r = check(token); return !H.denyAll && !!(r.claims && Array.isArray(r.claims[list]) && r.claims[list].includes(topic)) }
   const mint = (sub, room, listen, send) => { const n = Math.floor(Date.now() / 1000)
-    return { ok: true, token: sign(H.secret, { role, aud: 'authenticated', iss: 'livelobbi-relay', sub, iat: n, exp: n + H.tokenLife, ll_listen: listen.map(t => t + ':' + room), ll_send: send.map(t => t + ':' + room) }), exp: n + H.tokenLife, now: n, room, listen, send, legacy: false } }
+    return { ok: true, token: sign(H.secret, { role, aud: 'authenticated', iss: 'livelobbi-relay', sub, iat: n, exp: n + H.tokenLife, ll_listen: listen.map(t => t + ':' + room), ll_send: send.map(t => t + ':' + room) }), exp: n + H.tokenLife, now: n, room, listen, send, legacy: !!H.legacy } }
   H.mint = mint
   const srv = http.createServer((req, res) => { let body = ''; req.on('data', d => body += d); req.on('end', () => {
     const out = (s, o) => { res.writeHead(s, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); res.end(typeof o === 'string' ? o : JSON.stringify(o)) }
@@ -77,7 +77,8 @@ export async function makeHosted({ secret, publishable = 'sb_publishable_WIRETES
       if (event === 'broadcast') { if (ref) reply('ok', {})
         if (s.priv && !may(s.token, name, 'll_send')) { H.dropped.push({ topic: name, type: payload?.payload?.type }); return }
         H.sent.push({ topic: name, private: s.priv, type: payload?.payload?.type })
-        for (const o of subs) if (o.topic === name && o.priv === s.priv && (o !== s || s.self)) o.push('broadcast', payload, null, topic, o.jref) } })
+        H.billed++   // counted the way hosted Realtime counts: one for the send and one for each listener
+        for (const o of subs) if (o.topic === name && o.priv === s.priv && (o !== s || s.self)) H.billed++, o.push('broadcast', payload, null, topic, o.jref) } })
   })
   await new Promise(r => srv.listen(0, '127.0.0.1', r))
   H.url = 'http://127.0.0.1:' + srv.address().port

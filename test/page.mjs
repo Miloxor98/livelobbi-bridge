@@ -16,17 +16,23 @@ export const onClock = (clock, j) => { if (!j || !j.token) return j
   const [h, b] = j.token.split('.'), c = JSON.parse(Buffer.from(b, 'base64url')), shift = Math.floor(clock.t / 1000) - c.iat
   c.iat += shift; c.exp += shift; const nb = Buffer.from(JSON.stringify(c)).toString('base64url')
   return { ...j, token: h + '.' + nb + '.' + crypto.createHmac('sha256', RELAY_SECRET).update(h + '.' + nb).digest('base64url'), exp: c.exp, now: c.iat } }
-export function openPage({ url, broker, clock, rpc, bridge, config = {}, net, storage }) {
+export function openPage({ url, broker, clock, rpc, bridge, config = {}, net, storage, local = null, ua = 'Mozilla/5.0 (Macintosh)' }) {
   const u = new URL(url), sockets = [], fetched = []
   const ctx = { console, JSON, Math, Promise, Set, Map, Object, Array, Number, String, Error, RegExp, URLSearchParams, AbortController,
     Date: class extends Date { static now() { return clock.t } },
-    setTimeout: (f, ms) => clock.set(f, ms), clearTimeout: id => clock.clear(id), setInterval: (f, ms) => { const again = () => { clock.set(again, ms); f() }; return clock.set(again, ms) },
+    setTimeout: (f, ms) => clock.set(f, ms), clearTimeout: id => clock.clear(id), setInterval: (f, ms) => { let id; const again = () => { const t = clock.timers; clock.set(again, ms); clock.timers[clock.timers.length - 1].id = id; f() }; id = clock.set(again, ms); return id },
     location: { search: u.search, hash: u.hash, hostname: u.hostname, host: u.host, pathname: u.pathname },
     document: {}, addEventListener() {}, removeEventListener() {},   // (relay.js loads LobbiSync, which listens for the page closing)
     // a browser's storage for this site (shared between page loads when the test passes the same object)
     localStorage: storage ? { getItem: k => k in storage ? storage[k] : null, setItem: (k, v) => { storage[k] = String(v) }, removeItem: k => { delete storage[k] } } : undefined,
     Storage: { prototype: { setItem() {} } }, XMLHttpRequest: class { open() {} send() { throw new Error('no Bridge') } },
-    WebSocket: class { constructor(url) { this.url = url; this.readyState = 0; sockets.push(this) } send() {} close() {} },
+    // this computer: refuses the connection at once, as a browser does where no Bridge runs, unless the test gives one (local: { name, hear(ws) })
+    WebSocket: class { constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this)
+      setTimeout(() => { const L = typeof local === 'function' ? local() : local; if (!L) { this.readyState = 3; this.onerror && this.onerror({}); return this.onclose && this.onclose({}) }
+        this.readyState = 1; L.hear && L.hear(this); this.say({ type: 'hello', username: L.name, app: 'livelobbi-bridge' }) }, 1) }
+      say(m) { this.onmessage && this.onmessage({ data: JSON.stringify(m) }) } send(t) { this.sent.push(JSON.parse(t)) }
+      close() { if (this.readyState === 3) return; this.readyState = 3; this.onclose && this.onclose({}) } },
+    clearInterval: id => clock.clear(id), navigator: { userAgent: ua },
     fetch: async (target, opts = {}) => {
       fetched.push({ url: String(target), body: opts.body || '' })
       if (net && net.down) throw new Error('offline')

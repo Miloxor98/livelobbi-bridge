@@ -38,6 +38,20 @@ export function makeGuard(opts) {
     return out
   } }
 }
+// RELAY-COST: who is listening through the cloud. Every message there is counted (one for the send and one for each listener), and the
+// Bridge used to send everything twice, to the old room and to the private one, with nobody there. Now each of the two is sent to only
+// while a page on it has been heard: a page says "here?" once a minute, and its place is kept for three. A page from before this only
+// says "bridgeHello?" when it opens, so it is kept for twelve hours. After a start each room is served for three minutes, in which every
+// page that was already open says it is here.
+export function makeNeed({ now = () => Date.now(), keep, old = 12 * 3600000 } = {}) {
+  keep = keep || 180000; const until = {}, last = {}
+  const to = (k, ms) => { until[k] = Math.max(until[k] || 0, now() + ms) }
+  const wants = k => (until[k] || 0) > now()
+  return { wants, start: k => to(k, keep),
+    // returns true when this room was not being sent to until now
+    heard(k, type) { const was = wants(k), t = now(); if (type === 'here?') last[k] = t
+      to(k, type === 'bridgeHello?' && !(t - (last[k] ?? -1e15) < 3000) ? old : keep); return !was } }
+}
 // A Supabase client for the private relay. The relay token has to be the library's own token source: if it is only handed over
 // with setAuth(), the library goes back to its default source (the project's public key) as soon as the first channel has
 // joined, and every later channel is refused (found on hosted staging, QA-045). Before a token exists the source is empty,

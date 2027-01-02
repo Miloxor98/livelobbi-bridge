@@ -20,7 +20,7 @@ import { makeOpp } from './opp.mjs'
 import { makeTrack } from './track.mjs'
 import { createClient } from '@supabase/supabase-js'
 import net from 'net'
-import { makeRelay, privateClient } from './relay.mjs'
+import { makeRelay, makeNeed, privateClient } from './relay.mjs'
 import { makeHosts, makeOnce } from './giftTarget.mjs'
 import { makeBattleOrder } from './battleOrder.mjs'
 import { makeDevArt } from './devart.mjs'
@@ -528,12 +528,16 @@ const SB_URL_ = process.env.LL_SB_URL || SB_URL
 const sbc = createClient(SB_URL_, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WS } })
 // the private relay (linked computers only) has its own connection, so its token never touches the old public room
 const sbp = privateClient(createClient, SB_URL_, SB_KEY, { transport: WS })
+const NEED = makeNeed({ keep: Number(process.env.LL_NEED_MS) || undefined })   // who listens through the cloud: nothing is sent where nobody does
+NEED.start('pub'); NEED.start('priv')
 let legacyRoom = true   // the old public room is served until LiveLobbi says it is closed
 const RELAY = makeRelay({ client: sbp, getToken: () => TRACK ? TRACK.relayToken() : null, onLegacy: on => { if (on !== legacyRoom) { legacyRoom = on; roomName = ''; joinRoom() } },
   onMessage: (m, ch) => {
     // from a private link (a phone, another computer): commands and page state, already checked and marked as not-real-activity
     // What each channel may do here is fixed: a question can only be answered, a command needs the control channel, and
     // winners and tool state for the recap and the stats are taken only from pages allowed to report (never from a view link).
+    const back = NEED.heard('priv', m.type)
+    if (m.type === 'here?') { if (back) cloudHello(); return }
     if (m.type === 'bridgeHello?') return cloudHello()
     if (m.type === 'lvsync?') return cloudReplay()
     if (m.type === 'reconnect') { if (ch === 'cmd') startLive(); return }
@@ -582,7 +586,7 @@ const askServer = async () => {
 // Ask again a little before the answer runs out, so a linked computer always holds a recent answer (the playback
 // recording depends on that) and a change made on the website arrives without anyone opening a page.
 setInterval(() => { try { if (TRACK && TRACK.status().linked && Date.now() - ACCESS.at > ACC_TTL * 0.6) askAccess().catch(() => {}) } catch {} }, Math.max(250, Math.min(30000, ACC_TTL / 5))).unref?.()
-if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} RELAY.restart() })
+if (TRACK) TRACK.onLink(() => { accGen++; forgetAccess(); accWait = 0; try { followAccess() } catch {} if (CLOUD) try { CLOUD.relinked() } catch {} NEED.start('priv'); RELAY.restart() })
 RELAY.start()
 let room = null, roomName = '', roomOk = false
 function joinRoom() {
@@ -593,6 +597,8 @@ function joinRoom() {
   const ch = sbc.channel('room:' + username, { config: { broadcast: { self: false, ack: false } } })
   ch.on('broadcast', { event: 'm' }, ({ payload: m }) => {
     if (!m) return
+    const back = NEED.heard('pub', m.type)
+    if (m.type === 'here?') { if (back) cloudHello(); return }
     if (m.type === 'bridgeHello?') cloudHello()
     if (m.type === 'lvsync?') cloudReplay()
     if (m.type === 'reconnect') startLive()
@@ -601,15 +607,18 @@ function joinRoom() {
     if (m.type === 'livesrcstate') ONAIR = { game: String(m.game || ''), extra: (m.extra || []).map(String).slice(0, 20), always: m.always && typeof m.always === 'object' ? m.always : {}, cleared: m.cleared === true, at: Date.now() }   // what is on stream: the voice page shows which game commands apply now
     if (m.type === 'livesrcstate' && TRACK) try { TRACK.onSource(m) } catch {}
   })
-  ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) cloudHello() })
+  ch.subscribe(st => { roomOk = st === 'SUBSCRIBED'; if (roomOk) { NEED.start('pub'); cloudHello() } })
   room = ch
 }
-function cloudHello() { cloudSend({ type: 'hello', mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }) }
-const emit = payload => { if (room && roomOk) { try { room.send({ type: 'broadcast', event: 'm', payload }) } catch {} } RELAY.send(payload) }
-const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => !!((room && roomOk) || RELAY.ready()) })
+function cloudHello() { cloudSend({ type: 'hello', near: 1, mode: testOn ? 'test' : 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }) }
+const pubOn = () => !!(room && roomOk && NEED.wants('pub')), privOn = () => RELAY.ready() && NEED.wants('priv')
+const emit = payload => { if (pubOn()) { try { room.send({ type: 'broadcast', event: 'm', payload: { ...payload, _b: 1 } })   // _b: passed on by this Bridge, so a page that already has it from here does not take it twice
+   } catch {} } if (privOn()) RELAY.send(payload) }
+const LIKE_BUNDLE = makeLikeBundler({ emit: b => emit(JSON.parse(JSON.stringify(b, safe))), ready: () => pubOn() || privOn() })
 function cloudSend(ev) {
+  if (!NEED.wants('pub') && !NEED.wants('priv')) return   // nobody is listening through the cloud
   if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // likes wait through a short relay outage (likes.mjs)
-  if (!(room && roomOk) && !RELAY.ready()) return
+  if (!pubOn() && !privOn()) return
   if (ev.type === 'giftTap') return                      // only the final gift goes up, taps stay local
   if (ev.type === 'mod') return                          // moderation activity is private: it never leaves this computer
   if (ev.type === 'like') { LIKE_BUNDLE.add(ev); return }   // bundled every 2 seconds, every viewer kept (likes.mjs)
@@ -618,13 +627,13 @@ function cloudSend(ev) {
 setInterval(() => { joinRoom(); if (roomOk) cloudHello() }, 10000)
 // Pages on the cloud ask what they missed with the same question; the answer goes to every listener once (a page that
 // already has an event ignores it by its id), at most one answer every 8 seconds, spread out so the relay is not flooded.
-const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : ''), emit: ev => emit(ev), ready: () => (room && roomOk) || RELAY.ready() })
+const cloudReplay = makeAnswers({ replay: () => CATCH.replay(state === 'live' ? 'live' : 'connecting', LIVE ? LIVE.totals() : null, LIVE ? LIVE.sid() : ''), emit: ev => emit(ev), ready: () => pubOn() || privOn() })
 // A beat every 15 seconds: this computer's pages and the cloud learn that the Bridge is alive, its state, and the number of
 // the last event, so a connection that died quietly, or a gap, is noticed without waiting for the next viewer.
 setInterval(() => {
   const b = CATCH.beat(state === 'live' ? 'live' : 'connecting', { mode: testOn ? 'test' : 'live', username }), msg = JSON.stringify(b)
   for (const c of wss.clients) if (c.readyState === 1 && !c.isEar) try { c.send(msg) } catch {}
-  if ((room && roomOk) || RELAY.ready()) try { emit(b) } catch {}
+  if (pubOn() || privOn()) try { emit(b) } catch {}
 }, Number(process.env.LL_BEAT_MS) || 15000).unref?.()
 const PAGE_TYPES = new Set(['livesrc', 'livesrcstate', 'arcadestate'])
 wss.on('connection', (ws, req) => {
@@ -639,7 +648,7 @@ wss.on('connection', (ws, req) => {
   if (!isLocal(req.socket)) { const ck = /(?:^|;\s*)ll_lan=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie || '')), q = new URL(req.url, 'http://x').searchParams.get('lan') || ''; if (!lanOk(q) && !(ck && lanOk(ck[1]))) { try { ws.close(1008, 'key') } catch {} return } }
   // a page from any other website may not send test events or commands into the stream (QA-023)
   const o = String(req?.headers?.origin || ''); if (o && !ACC_ORIGIN.test(o)) { try { ws.close(1008, 'origin') } catch {} return }
-  ws.send(JSON.stringify({ type: 'hello', mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
+  ws.send(JSON.stringify({ type: 'hello', near: 1, mode: 'live', app: 'livelobbi-bridge', version: VERSION, update: latest, username, state: state === 'live' ? 'live' : 'connecting', likeTotal, boot: CATCH.boot, seq: CATCH.seq, time: Date.now() }))
   try { const tr = SETUP && FEAT.can('setup') && SETUP.themeReplay(); if (tr) ws.send(JSON.stringify(tr)) } catch {}   // Guided Setup's theme, for a source opened after it was chosen (never over a newer pick: the page compares setupAt)
   ws.on('message', raw => {
     try {
